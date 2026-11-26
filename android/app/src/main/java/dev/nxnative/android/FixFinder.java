@@ -6,7 +6,8 @@ import java.util.List;
 /**
  * The fix finder ("Try this setting"): dm/tools/advanced_fix.tsv as the launcher reads it (the APK's assets/advanced/; build.gradle copies it; dm/tools/advanced_fix.py checks
  * it and writes wiki/Troubleshooting.md's table from it). A run's end (the log digest's rule, or for an end no log line explains the verdict's kind as "exit:&lt;kind&gt;") picks
- * the first row of the table for it whose Advanced row the player can set for this game, takes its value, is still Auto, and was not offered for this game before. Pure Java:
+ * the first row of the table for it whose Advanced row the player can set for this game, takes its value, is still Auto, was not offered for this game before, and whose needs
+ * (another row set to a value for the game, or for every game when the game has none) hold. Pure Java:
  * dm/tools/tests/test_android_fixfinder.py runs it on the JVM; FixOffer puts it on the exit notice.
  */
 final class FixFinder {
@@ -16,7 +17,7 @@ final class FixFinder {
     static final String EXIT = "exit:";
 
     static final class Fix {
-        String rule = "", name = "", value = "", scope = "", sentence = "";
+        String rule = "", name = "", value = "", scope = "", sentence = "", needs = "";
         boolean global() { return scope.equals("global"); }
     }
 
@@ -35,7 +36,7 @@ final class FixFinder {
             String[] f = line.split("\t", -1);
             if (head == null) { head = f; continue; }
             Fix x = new Fix();
-            x.rule = col(head, f, "rule_id"); x.name = col(head, f, "advanced_id"); x.value = col(head, f, "value"); x.scope = col(head, f, "scope"); x.sentence = col(head, f, "sentence");
+            x.rule = col(head, f, "rule_id"); x.name = col(head, f, "advanced_id"); x.value = col(head, f, "value"); x.scope = col(head, f, "scope"); x.sentence = col(head, f, "sentence"); x.needs = col(head, f, "needs");
             if (!x.rule.isEmpty() && !x.name.isEmpty() && !x.value.isEmpty()) out.add(x);
         }
         return out;
@@ -58,7 +59,7 @@ final class FixFinder {
         for (Fix f : fixes) {
             if (!f.rule.equals(key)) continue;
             AdvancedTable.Row r = row(table, f, titleId);
-            if (r == null || !auto(s, f.name, titleId) || s.offered(f.name, titleId)) continue;
+            if (r == null || !auto(s, f.name, titleId) || s.offered(f.name, titleId) || !needs(s, f, titleId)) continue;
             return f;
         }
         return null;
@@ -73,6 +74,17 @@ final class FixFinder {
 
     /** Whether the row is Auto for this game: neither its own value nor the one for every game is set */
     static boolean auto(State s, String name, String titleId) { return s.own(name, titleId) == null && s.own(name, null) == null; }
+
+    /** Whether the fix's needs hold: none, or the row it names ("NAME=value") is that value for this game, or for every game when the game has no value of its own (a second step that
+     * acts only once the first is on, as Soft texture levels with Soft textures) */
+    static boolean needs(State s, Fix f, String titleId) {
+        if (f.needs.isEmpty()) return true;
+        int i = f.needs.indexOf('=');
+        if (i <= 0) return false;
+        String name = f.needs.substring(0, i).trim(), v = s.own(name, titleId);
+        if (v == null) v = s.own(name, null);
+        return f.needs.substring(i + 1).trim().equals(v);
+    }
 
     /** Where the fix writes: the game's title ID, or null for every game */
     static String target(Fix f, String titleId) { return f.global() ? null : titleId; }

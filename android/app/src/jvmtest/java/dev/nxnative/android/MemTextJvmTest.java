@@ -11,6 +11,7 @@ import java.nio.file.Paths;
  * rss &lt;file&gt;                       → "rss &lt;VmRSS in bytes, or -1&gt;"
  * app &lt;bytes&gt;                      → "app &lt;the overlay's game line&gt;"
  * system &lt;total&gt; &lt;avail&gt;          → "system &lt;the overlay's phone line&gt;"
+ * saver &lt;totalMem&gt;                → "saver &lt;RAM saver's default level&gt;"
  * </pre>
  */
 public final class MemTextJvmTest {
@@ -19,6 +20,7 @@ public final class MemTextJvmTest {
             case "rss": System.out.println("rss " + MemText.vmRss(new String(Files.readAllBytes(Paths.get(a[1])), StandardCharsets.US_ASCII))); break;
             case "app": System.out.println("app " + MemText.app(Long.parseLong(a[1]))); break;
             case "system": System.out.println("system " + MemText.system(Long.parseLong(a[1]), Long.parseLong(a[2]))); break;
+            case "saver": System.out.println("saver " + MemText.ramSaverDefault(Long.parseLong(a[1]))); break;
             default: throw new IllegalArgumentException(a[0]);
         }
     }

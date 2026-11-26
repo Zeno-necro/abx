@@ -148,6 +148,22 @@ public final class RecommendJvmTest {
             thorOld.put("driver.version", c[0]);
             check("y".equals(c[1]) == "system".equals(Recommend.driver(oot, thorOld)), "Ocarina of Time gate at " + c[0] + ": " + Recommend.driver(oot, thorOld));
         }
+        // The launcher's own driver row (Recommend.BUILTIN, Prefs.recommendedDriver): Qualcomm's own driver before 512.800 → a Turnip, read before the profile's rows so theirs win
+        thorOld.put("driver.version", "0x802a4035");
+        check("18".equals(Recommend.driver(Recommend.BUILTIN, thorOld)) && "18".equals(Recommend.driver(Recommend.withBuiltin(Recommend.parse(""), true), thorOld)), "built-in: 0x802a4035 (512.676) → a Turnip");
+        check("b-turnip".equals(Recommend.resolveDriver(Recommend.driver(Recommend.BUILTIN, thorOld), thorOld, inst, "")), "built-in: an installed, checked Turnip");
+        check(Recommend.resolveDriver(Recommend.driver(Recommend.BUILTIN, thorOld), thorOld, Map.of("d-unknown", facts()), "") == null && Recommend.resolveDriver(Recommend.driver(Recommend.BUILTIN, thorOld), thorOld, Map.of(), "") == null,
+              "built-in: no checked Turnip installed, nothing changes");
+        check("18".equals(Recommend.driver(Recommend.withBuiltin(oot, true), thorOld)), "built-in with Ocarina of Time's rows on 0x802a4035: its row does not match, a Turnip");
+        check(Recommend.driver(Recommend.withBuiltin(oot, false), thorOld) == null && Recommend.withBuiltin(oot, false) == oot, "the main screen's GPU driver set (System included): no built-in row");
+        check("system".equals(Recommend.driver(Recommend.withBuiltin(Recommend.parse("driver.id=8|driver=system"), true), thorOld)), "a profile's driver row that matches wins over the built-in one");
+        check(Recommend.values(Recommend.withBuiltin(Recommend.parse(""), true), thorOld).isEmpty() && Recommend.values(Recommend.withBuiltin(oot, true), thorOld).equals(Recommend.values(oot, thorOld)), "the built-in row sets only the driver");
+        thorOld.put("driver.version", "0x80320040");
+        check(Recommend.driver(Recommend.BUILTIN, thorOld) == null && "system".equals(Recommend.driver(Recommend.withBuiltin(oot, true), thorOld)), "built-in: 0x80320040 (512.800) no");
+        check(Recommend.driver(Recommend.BUILTIN, gf) == null, "built-in: the tested phone's 512.842 no");
+        check(Recommend.driver(Recommend.BUILTIN, facts("gpu.vendor", "0x5143", "driver.id", "18", "driver.version", "0x802a4035")) == null
+              && Recommend.driver(Recommend.BUILTIN, facts("gpu.vendor", "0x5143", "driver.id", "13")) == null, "built-in: a Turnip (Mesa) system driver no");
+        check(Recommend.driver(Recommend.BUILTIN, Readiness.facts("")) == null, "built-in: no facts, no row");
         check(Recommend.values(oot, Readiness.facts("")).equals(Map.of("res_preset", "performance", "vegetation", "off")) && Recommend.driver(oot, Readiness.facts("")) == null, "no facts at all: the any row (Performance, Full vegetation off) and no driver");
         check(Recommend.glFacts("Qualcomm", "OpenGL ES 3.2 Mesa 25.1.0").equals("gpu.vendor=0x5143\ndriver.id=13\n"), "Mesa on an Adreno");
         check(Recommend.glFacts("ARM", "OpenGL ES 3.2 v1.r44p0-01eac0").equals("gpu.vendor=0x13b5\ndriver.id=9\n"), "Arm's own driver");

@@ -61,6 +61,26 @@ public final class FixFinderJvmTest {
         f = FixFinder.pick(fx, table, "lmk-kill", id, s);
         check(f != null && f.name.equals("DM_VK_TEX_SOFT_LEVELS"), "a row set for every game is not Auto either");
         check(FixFinder.pick(fx, table, "exit:out_of_memory", id, new Mem()) == null, "a value the row does not accept is never offered");
+
+        // needs: a second step offered only once the row it names is that value (for the game, else for every game)
+        List<FixFinder.Fix> nx = FixFinder.parse("rule_id\tadvanced_id\tvalue\tscope\tsentence\tneeds\n"
+                + "lmk-kill\tDM_VK_TEX_SOFT\t1\tgame\tFirst.\t\n"
+                + "lmk-kill\tDM_VK_TEX_SOFT_LEVELS\t2\tgame\tSecond.\tDM_VK_TEX_SOFT=1\n");
+        check(nx.size() == 2 && nx.get(0).needs.isEmpty() && nx.get(1).needs.equals("DM_VK_TEX_SOFT=1"), "parse: the needs column");
+        Mem n = new Mem();
+        n.offered.add(FixFinder.offeredKey("DM_VK_TEX_SOFT", id));
+        check(FixFinder.pick(nx, table, "lmk-kill", id, n) == null, "needs: the first step offered and left at Auto, no second step");
+        n.vals.put("DM_VK_TEX_SOFT@-", "0");
+        check(FixFinder.pick(nx, table, "lmk-kill", id, n) == null, "needs: Off for every game, no second step");
+        n.vals.put("DM_VK_TEX_SOFT@" + id, "1");
+        f = FixFinder.pick(nx, table, "lmk-kill", id, n);
+        check(f != null && f.name.equals("DM_VK_TEX_SOFT_LEVELS"), "needs: On for the game wins over Off for every game");
+        n.vals.clear();
+        n.vals.put("DM_VK_TEX_SOFT@-", "1");
+        f = FixFinder.pick(nx, table, "lmk-kill", id, n);
+        check(f != null && f.name.equals("DM_VK_TEX_SOFT_LEVELS"), "needs: On for every game");
+        n.vals.put("DM_VK_TEX_SOFT@" + id, "0");
+        check(FixFinder.pick(nx, table, "lmk-kill", id, n) == null, "needs: Off for the game wins over On for every game");
         check(FixFinder.pick(fx, table, "gpu-hang", id, new Mem()) == null, "no row for the rule");
         check(FixFinder.pick(fx, table, "lmk-kill", null, new Mem()) == null, "no game, no fix");
         FixFinder.Fix g = FixFinder.pick(fx, table, "heat-throttle", id, new Mem());

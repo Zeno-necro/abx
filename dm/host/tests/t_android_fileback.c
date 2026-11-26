@@ -2,7 +2,8 @@
 // File-backed guest ranges (dm/gfx/vk_android/vka_fileback.h; vka_mem.c "File-backed pools", DM_MEM_FILEBACK) on a real file in TMPDIR: an anonymous range moves to a
 // MAP_SHARED mapping of an unlinked sparse file with its bytes (untouched and all-zero pages stay holes), a writer that faults on the read-only range during the move
 // waits in the fault handler and its write lands in the new mapping, a write-protected page of the shared mapping (the dirty tracker's mprotect) faults and is written
-// after the handler opens it, a part taken by a placement is cut out and its file blocks punched, and the rest goes back to anonymous memory with its bytes
+// after the handler opens it, a part taken by a placement is cut out and its file blocks punched, and the rest goes back to anonymous memory with its bytes;
+// and the texture kind's smallest pool from MemTotal (vkfb_tex_floor_mb)
 #define _GNU_SOURCE 1
 #include "../../gfx/vk_android/vka_fileback.h"
 #include <pthread.h>
@@ -118,6 +119,17 @@ int main(void) {
     CHECK(u.n == 2 && u.p[0].hi == 0x18000 && u.p[1].lo == 0x34000 && u.p[1].off == 0x104000, "their rests");
     CHECK(vkfb_cut(&u, 0x12000, 0x13000, o, 4) == 1 && u.n == 3 && u.p[1].lo == 0x13000 && u.p[1].off == 0x3000, "a middle cut splits: n %d", u.n);
     CHECK(vkfb_cut(&u, 0, 0x100000, o, 4) == 3 && u.n == 0, "everything");
+
+    // the texture kind's floor (vkfb_tex_floor_mb): 8 MiB at MemTotal 12 GiB or less, 64 above it, not known or with no class (the Linux host), DM_MEM_FILEBACK_MB over both (0 or less: none)
+    const uint64_t G = 1ull << 30, LOW = 12 * G;   // (vka_lowram.h VKLR_MEM_TOTAL_MAX)
+    CHECK(vkfb_tex_floor_mb(NULL, 7 * G + G / 2, LOW) == 8 && vkfb_tex_floor_mb("", 11 * G, LOW) == 8 && vkfb_tex_floor_mb(NULL, LOW, LOW) == 8, "12 GiB or less: 8 MiB");
+    CHECK(vkfb_tex_floor_mb(NULL, LOW + 1, LOW) == 64 && vkfb_tex_floor_mb(NULL, 15 * G, LOW) == 64 && vkfb_tex_floor_mb(NULL, 0, LOW) == 64, "over 12 GiB or not known: 64 MiB");
+    CHECK(vkfb_tex_floor_mb(NULL, 7 * G, 0) == 64, "no class (the Linux host): 64 MiB");
+    CHECK(vkfb_tex_floor_mb("64", 7 * G, LOW) == 64 && vkfb_tex_floor_mb("1", 15 * G, LOW) == 1 && vkfb_tex_floor_mb("0", 15 * G, LOW) == 0 && vkfb_tex_floor_mb("-1", 7 * G, LOW) == 0, "DM_MEM_FILEBACK_MB wins");
+    // the floor's arithmetic only (dm_gfx_pool_fileback is not in this test): a 16 MiB pool is under 64 and from 8, a 4 MiB one under both
+    const uint64_t big = 16ull << 20, small = 4ull << 20;
+    CHECK(big < (uint64_t)vkfb_tex_floor_mb(NULL, 15 * G, LOW) << 20 && big >= (uint64_t)vkfb_tex_floor_mb(NULL, 7 * G, LOW) << 20, "the floor's arithmetic: a 16 MiB pool");
+    CHECK(small < (uint64_t)vkfb_tex_floor_mb(NULL, 7 * G, LOW) << 20, "the floor's arithmetic: a 4 MiB pool stays under it");
     free(u.p); free(tab.p);
     close(fd); if (pm >= 0) close(pm);
     printf("t_android_fileback: %s (%d failures)\n", fails ? "FAIL" : "ok", fails);

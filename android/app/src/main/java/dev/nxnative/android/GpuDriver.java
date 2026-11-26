@@ -35,7 +35,7 @@ final class GpuDriver {
 
     /** The driver the picker and the download list mark " (recommended)": the Qualcomm build 891.14 of StevenMXZ/Adreno-Tools-Drivers (release tag v891.14; the best results seen on
      *  Qualcomm GPUs, wiki GPU-Drivers). An installed driver matches by "891.14" in its meta.json name or its folder name (a zip without a name takes the asset's, "v891.14").
-     *  It is only marked: the app never picks a driver by itself, a game's recommend row still decides the default */
+     *  It is only marked: this mark picks nothing; a game's recommend row, or the launcher's own driver row (Recommend.BUILTIN: an installed Turnip), still decides the default */
     static final String RECOMMENDED_VERSION = "891.14", RECOMMENDED_REPO = "StevenMXZ/Adreno-Tools-Drivers", RECOMMENDED_TAG = "v891.14";
     static boolean recommended(Info i) { return i.name.contains(RECOMMENDED_VERSION) || i.dir.getName().contains(RECOMMENDED_VERSION); }
 

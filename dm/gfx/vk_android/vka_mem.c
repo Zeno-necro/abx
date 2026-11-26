@@ -875,14 +875,17 @@ static pthread_mutex_t g_pmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t 
 static _Atomic int g_nlazy; static uint64_t g_lazy_bytes, g_pool_id;   // pools not (wholly) placed yet and their bytes not placed (g_lazy_bytes, g_pool_id under g_pmu)
 static _Atomic uint64_t g_lzgen = 1;   // bumped when a pool not placed yet comes (mtl_pool_add): mtl_pool_need's per-thread record of ranges with nothing left to place holds while it stands
 static int lazy_on(void) { static int v = -1; if (v < 0) { v = VKA_ENV("DM_VK_PLACE_LAZY", 1) != 0; if (!v) VLOG("DM_VK_PLACE_LAZY=0: every memory pool is placed when it is made"); } return v; }
-// The default is 1024, or the profile's low_ram_place_part_mb on a low-RAM device (vka_lowram.h)
+// The default is the profile's low_ram_place_part_mb on a low-RAM device, else 256 on the 8 GB class (MemTotal 9 GiB or less, or DM_VK_LOW_RAM=1; =0 keeps 1024), else 1024
+// (vka_lowram.h vklr_part_default). One line names where the size came from
 static uint64_t part_min(void) {
     static int64_t v = -1;
     if (v < 0) {
-        int lr = vka_low_ram_place_part_mb();
-        v = (int64_t)VKA_ENV("DM_VK_PLACE_PART_MB", lr ? lr : 1024) << 20; if (v < 0) v = 0;
+        int lr = vka_low_ram_place_part_mb(), force = VKA_ENV("DM_VK_LOW_RAM", -1); uint64_t total = vka_mem_total(); int def = vklr_part_default(lr, total, force);
+        v = (int64_t)VKA_ENV("DM_VK_PLACE_PART_MB", def) << 20; if (v < 0) v = 0;
         if (!v) VLOG("DM_VK_PLACE_PART_MB=0: every memory pool is placed whole");
-        else if (lr && v == (int64_t)lr << 20) VLOG("memory pools of %d MiB or more are placed by parts (the profile's low_ram_place_part_mb on a low-RAM device)", lr);
+        else if (v != (int64_t)def << 20) VLOG("memory pools of %lld MiB or more are placed by parts (DM_VK_PLACE_PART_MB)", (long long)(v >> 20));
+        else VLOG("memory pools of %d MiB or more are placed by parts (%s; MemTotal %.0f MiB)", def, lr ? "the profile's low_ram_place_part_mb on a low-RAM device" : def != VKLR_PART_MB ? (force > 0 ? "DM_VK_LOW_RAM=1" : "the 8 GB class: MemTotal 9 GiB or less")
+             : !force ? "DM_VK_LOW_RAM=0" : total ? "the default: MemTotal over 9 GiB" : "the default: MemTotal not known", total / 1048576.0);
     }
     return (uint64_t)v;
 }
@@ -1588,8 +1591,8 @@ int vka_mod_off(uint64_t addr, const char **name, uint64_t *off) {
 // has its pages replaced by the placed map as any pool's (the bytes copied first), and that part of the file is punched out (fb_placed). At nvnMemoryPoolFinalize
 // (mtl_pool_del) what is still the file's goes back to anonymous memory with its bytes (the file's data extents) and the file range is punched; a release of guest memory
 // under it (vka_mem_release) drops it (the host maps fresh pages there next). Kinds: shader = NVN_MEMORY_POOL_FLAGS_SHADER_CODE; texture = any other pool of
-// DM_MEM_FILEBACK_MB (64) MiB or more that is neither virtual, physical nor compressible (a game's large texture pools: each area load writes what it streams into them to
-// flash, so only when chosen). The shader kind needs a shader-code pool that stays unplaced: hle_nvn.c "Shader-code pools" (DM_VK_PLACE_SHADER_POOLS=0, the default)
+// DM_MEM_FILEBACK_MB MiB or more (fb_tex_mb: 8 at MemTotal 12 GiB or less, 64 above and on the Linux host) that is neither virtual, physical nor compressible (a game's texture
+// pools: each area load writes what it streams into them to flash, so only with the launcher's RAM saver, on by default on the 8 GB class, or the Linux AppRun's default). The shader kind needs a shader-code pool that stays unplaced: hle_nvn.c "Shader-code pools" (DM_VK_PLACE_SHADER_POOLS=0, the default)
 // places one only for a command that hands the GPU data in it, not for the program addresses the game takes; with DM_VK_PLACE_SHADER_POOLS=1 its address places it and
 // punches it out of the file at once, so the kind is off then (the copy and the flash writes would be for nothing). Shader code is written once per load and read on the
 // CPU only (keys_hash), so its flash writes are about the game's shader code a boot. A failure
@@ -1635,9 +1638,28 @@ static int fb_runs(uintptr_t lo, uintptr_t hi, prun *pr, int *npr, vkfb_run *rr,
     for (int i = 0; i < *npr; i++) if (pr[i].prot & PROT_READ) rr[(*nrr)++] = (vkfb_run){pr[i].lo, pr[i].hi};
     return 1;
 }
+// The texture kind's smallest pool in MiB (vka_fileback.h vkfb_tex_floor_mb): DM_MEM_FILEBACK_MB (0 or less: none), else 8 at MemTotal 12 GiB or less (the class of vka_low_ram) and 64
+// above. The Linux host keeps 64 on every device: its AppRun turns the texture kind on for every game, not only with a RAM saver the player chose. Decided once (MemTotal does
+// not change) and logged once, the first time a pool of the texture kind is offered
+static int64_t fb_tex_mb(void) {
+    static _Atomic int64_t mb = INT64_MIN;
+    int64_t v = atomic_load(&mb); if (v != INT64_MIN) return v;
+#ifdef NX_LINUX
+    const uint64_t low_max = 0;
+#else
+    const uint64_t low_max = VKLR_MEM_TOTAL_MAX;
+#endif
+    const char *e = getenv("DM_MEM_FILEBACK_MB"); uint64_t total = vka_mem_total();
+    v = vkfb_tex_floor_mb(e, total, low_max);
+    int64_t exp = INT64_MIN;
+    if (atomic_compare_exchange_strong(&mb, &exp, v))
+        VLOG("file-backed pools: texture pools of %lld MiB or more (%s%s; MemTotal %.0f MiB)", (long long)v, e && *e ? "DM_MEM_FILEBACK_MB=" : "default: ", e && *e ? e : !low_max ? "the Linux host" : total && total <= low_max ? "12 GiB or less" : total ? "over 12 GiB" : "MemTotal not known",
+             total / 1048576.0);
+    return atomic_load(&mb);
+}
 void dm_gfx_pool_fileback(const void *mem, uint64_t size, int kind) {   // hle_nvn.c nvnMemoryPoolInitialize, after mtl_pool_add; kind 1 shader code, 2 other
     int k = fb_kinds(); if (!(k & kind) || !size) return;
-    if (kind == 2) { static int64_t mb = -1; if (mb < 0) { const char *e = getenv("DM_MEM_FILEBACK_MB"); mb = e && *e ? atoll(e) : 64; } if (size < (uint64_t)mb << 20) return; }
+    if (kind == 2) { int64_t mb = fb_tex_mb(); if (mb > 0 && size < (uint64_t)mb << 20) return; }
     uintptr_t lo = (uintptr_t)mem, hi = lo + size; const char *what = kind == 1 ? "shader code" : "texture";
     if ((lo | size) & (VKFB_PG - 1)) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VLOG("file-backed pools: pool %#lx+%#llx is not page aligned: stays anonymous", (unsigned long)lo, (unsigned long long)size); return; }
     uint64_t t0 = mono_ns();

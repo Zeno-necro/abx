@@ -168,3 +168,14 @@ static inline int vkfb_cut(vkfb_tab *t, uintptr_t lo, uintptr_t hi, vkfb_piece *
     return k;
 }
 static inline uint64_t vkfb_tab_bytes(const vkfb_tab *t) { uint64_t b = 0; for (int i = 0; i < t->n; i++) b += t->p[i].hi - t->p[i].lo; return b; }
+// The texture kind's smallest pool in MiB (vka_mem.c dm_gfx_pool_fileback, DM_MEM_FILEBACK_MB): env = the switch (NULL or empty: unset; 0 or less: no floor), mem_total = MemTotal in
+// bytes (0 = not known), low_max = the 12 GB class (vka_lowram.h VKLR_MEM_TOTAL_MAX; 0 = no class, the Linux host). Switch 2 engines make hundreds of texture pools of 1-11 MiB
+// (040057C02159A000/README.md: 143 MiB of 1.77 GB moved at 64, 2.98 GB at 1), which a 64 MiB floor skips, so at 12 GiB or less the floor is 8 MiB: most of those bytes, while the
+// pools under it, mostly small pools the CPU rewrites (video textures, buffers), stay anonymous, since each rewrite of a file page is a flash write and nothing yet moves a
+// piece written often back. Above it, or MemTotal not known, the floor stays 64 MiB (fewer flash writes)
+#define VKFB_TEX_MB 64
+#define VKFB_TEX_MB_LOW 8
+static inline int64_t vkfb_tex_floor_mb(const char *env, uint64_t mem_total, uint64_t low_max) {
+    if (env && *env) { int64_t v = atoll(env); return v > 0 ? v : 0; }
+    return mem_total && mem_total <= low_max ? VKFB_TEX_MB_LOW : VKFB_TEX_MB;
+}

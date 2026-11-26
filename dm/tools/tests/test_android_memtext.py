@@ -1,5 +1,5 @@
 """The in-game overlay's memory lines (android/README.md, Overlay; MemText.java with android/app/src/jvmtest's MemTextJvmTest): VmRSS read from a
-/proc/self/status text, and the game's and the phone's lines, in GiB. The JVM part is skipped without a JDK."""
+/proc/self/status text, the game's and the phone's lines, in GiB, and RAM saver's default level from MemTotal. The JVM part is skipped without a JDK."""
 import shutil
 import subprocess
 import tempfile
@@ -46,6 +46,10 @@ class MemText(unittest.TestCase):
         self.assertEqual(self.java('system', int(14.7 * GIB), int(4.9 * GIB)), 'RAM 9.8/14.7 GiB')
         self.assertEqual(self.java('system', 0, 0), 'RAM ?')
         self.assertEqual(self.java('system', 2 * GIB, 3 * GIB), 'RAM 0.0/2.0 GiB')   # availMem above totalMem never reads negative
+
+    def test_ram_saver_default(self):   # Prefs.ramSaver for a game the player has not set: on at MemTotal 9 GiB or less (the 8 GB class), never Strong
+        for total, want in ((int(7.4 * GIB), '1'), (9 * GIB, '1'), (9 * GIB + 1, '0'), (11 * GIB, '0'), (15 * GIB, '0'), (0, '0'), (-1, '0')):
+            self.assertEqual(self.java('saver', total), want, total)
 
 
 if __name__ == '__main__':

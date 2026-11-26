@@ -3,7 +3,7 @@ package dev.nxnative.android;
 import java.util.Locale;
 
 /**
- * The memory figures the in-game overlay shows (top right, Overlay), as text (pure Java: dm/tools/tests/test_android_memtext.py runs it on the JVM). The game's own memory is its process's
+ * The memory figures the in-game overlay shows (top right, Overlay), as text, and RAM saver's default from MemTotal (pure Java: dm/tools/tests/test_android_memtext.py runs it on the JVM). The game's own memory is its process's
  * resident set, VmRSS in /proc/self/status (what is in RAM now, shared pages counted whole: cheap to read, unlike Debug.getPss, which walks every mapping); the
  * phone's is ActivityManager.MemoryInfo: totalMem - availMem in use of totalMem, and lowMemory. All in GiB, as the readiness check's ram_gib (a 16 GB phone reports
  * about 14.5-15.5 GiB).
@@ -42,4 +42,13 @@ final class MemText {
         if (totalBytes <= 0) return "RAM ?";
         return "RAM " + gib(Math.max(0, totalBytes - Math.max(0, availBytes))) + "/" + gib(totalBytes) + " GiB";
     }
+
+    /** The 8 GB class: MemTotal (ActivityManager's totalMem) of 9 GiB or less. An 8 GB phone reports about 7.3-7.6 GiB, a 12 GB one about 11 */
+    static final long RAM_SAVER_MAX = 9L << 30;
+
+    /**
+     * RAM saver's level for a game the player has not set it for (Prefs.ramSaver): 1 on the 8 GB class, where the game's texture pools as anonymous memory and zram are what
+     * Android's low-memory killer ends it for, else 0; never 2 (Strong's softer textures and single background compile are not measured on a phone). 0 when not known
+     */
+    static int ramSaverDefault(long totalBytes) { return totalBytes > 0 && totalBytes <= RAM_SAVER_MAX ? 1 : 0; }
 }

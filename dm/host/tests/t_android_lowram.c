@@ -1,6 +1,7 @@
 // A profile's low-RAM keys (dm/gfx/vk_android/vka_lowram.h): they apply only for a profile that sets them and a MemTotal of 12 GiB or less (the texture cache's 12 GB
 // class, vka_texlimit.h), not when MemTotal is unknown; DM_VK_LOW_RAM=0 turns them off and =1 applies them on any device, never for a profile without them; the image
-// cache's ceiling only lowers the measured limit
+// cache's ceiling only lowers the measured limit; the part size of placed pools (vklr_part_default) is the profile's where its keys apply, else 256 for every game at MemTotal
+// 9 GiB or less (or DM_VK_LOW_RAM=1; =0 and MemTotal unknown keep 1024), else 1024
 #include <stdio.h>
 #include "../../gfx/vk_android/vka_lowram.h"
 
@@ -38,6 +39,18 @@ int main(void) {
     in.img_bytes = 900 * MIB; in.ws_bytes = 700 * MIB; in.psi_some10 = 30.0;
     CHECK(vklr_ceiling(vktl_limit(&in, &fix, 1), 1024 * MIB) == 900 * MIB - (900 * MIB - 700 * MIB) / VKTL_PSI_STEP, "pressure gives back an eighth of what is not the working set, under the ceiling");
     CHECK(vklr_ceiling(vktl_limit(&in, &off, 1), 1024 * MIB) == 1024 * MIB, "with the pressure term off the measured rule is upstream's, and the ceiling holds it");
+    // The part size of placed pools (vka_mem.c part_min): the 8 GB class takes 256 for every game, below the 12 GB class so the 11 GiB phones keep what they are measured with
+    CHECK(VKLR_SMALL_MAX == 9 * GIB && VKLR_SMALL_MAX < VKLR_MEM_TOTAL_MAX, "8 GB class %llu", (unsigned long long)VKLR_SMALL_MAX);
+    CHECK(vklr_part_default(0, 7480 * MIB, -1) == 256, "an 8 GB device (MemTotal about 7.3 GiB)");
+    CHECK(vklr_part_default(0, 9 * GIB, -1) == 256, "exactly 9 GiB");
+    CHECK(vklr_part_default(0, 9 * GIB + 4096, -1) == 1024, "just over 9 GiB");
+    CHECK(vklr_part_default(0, 11265 * MIB, -1) == 1024, "an 11 GiB device (AYN Thor) keeps 1024");
+    CHECK(vklr_part_default(0, 15433 * MIB, -1) == 1024, "a 16 GB device keeps 1024");
+    CHECK(vklr_part_default(0, 0, -1) == 1024, "MemTotal not known keeps 1024");
+    CHECK(vklr_part_default(0, 7480 * MIB, 0) == 1024, "DM_VK_LOW_RAM=0 on an 8 GB device keeps 1024");
+    CHECK(vklr_part_default(0, 15433 * MIB, 1) == 256 && vklr_part_default(0, 0, 1) == 256, "DM_VK_LOW_RAM=1 on a 16 GB device and with MemTotal not known");
+    CHECK(vklr_part_default(256, 11265 * MIB, -1) == 256 && vklr_part_default(512, 7480 * MIB, -1) == 512 && vklr_part_default(128, 15433 * MIB, 1) == 128, "the profile's size wins");
+    CHECK(VKLR_PART_MB_SMALL <= 256, "no larger than the join cap (DM_VK_PLACE_JOIN_MB, 256), so a run across every part of the smallest pool placed by parts can be joined");
     if (!fails) printf("t_android_lowram: ok\n");
     return fails != 0;
 }

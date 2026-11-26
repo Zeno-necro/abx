@@ -150,6 +150,12 @@ static inline int vktl_guard_ws(const vktl_cfg *c, int pinned, uint64_t total_by
 // A prune spread over frames (DM_VK_PRUNE_MS: a budget of replay-thread time a frame gives to evictions). A miss prunes when the cache is over its limit, or when the
 // last prune ran out of its frame's budget (more) before the cache was down to its target (vktl_target's value, given by the caller)
 static inline int vktl_prune_due(uint64_t total, uint64_t limit, uint64_t target, int more) { return limit && (total > limit || (more && total > target)); }
+// DM_VK_PRUNE_MS's default: 3 ms a frame (8 evictions a frame on Turnip on aarch64 Linux, no frame held by a prune; docs/reference/memory.md "A texture cache prune that holds one frame for a second")
+#define VKTL_PRUNE_MS 3
+// The frame's budget in ns for a switch of ms (0 or less: none, the prune goes straight to its target). None while the policy is pressed (vktl_psi_update), not only past
+// its shrink mark: pressed is the state the system stalls on memory in, entering it grows the reserve to an eighth on the 12 GB class (the limit falls by that much at once:
+// the largest prune the policy makes) and that RAM is wanted now, not over the next seconds. The rest of a pressed prune is small, its target the limit itself (vktl_target)
+static inline uint64_t vktl_prune_budget_ns(int ms, int pressed) { return ms > 0 && !pressed ? (uint64_t)ms * 1000000ull : 0; }
 // Whether the eviction loop stops before candidate k: the frame's budget (0: none) spent, counting this prune's time; the clock is read every 8 evictions, and the first
 // is always made so that a prune moves on even with a budget smaller than one eviction
 static inline int vktl_budget_spent(uint64_t budget_ns, int k, uint64_t spent_ns) { return budget_ns && k && !(k & 7) && spent_ns >= budget_ns; }

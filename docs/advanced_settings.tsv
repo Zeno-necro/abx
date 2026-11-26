@@ -664,7 +664,7 @@ DM_VK_PREWARM_OVERLAP	developer	Graphics			text			both
 DM_VK_PREWARM_SEED	developer	Graphics			text			both							
 DM_VK_PREWARM_WHY	developer	Diagnostics			text			both							
 DM_VK_PROF	developer	Diagnostics			text			both							
-DM_VK_PRUNE_MS	developer	Graphics			text			both							
+DM_VK_PRUNE_MS	developer	Graphics			text		3 ms a frame; none while the system stalls on memory	both							
 DM_VK_PSO_ASYNC	advanced	Performance	Background pipelines		toggle			game		Game settings > Background pipelines					
 DM_VK_PSO_FAIR_MS	developer	Performance			text			both							
 DM_VK_PSO_ORDER	developer	Performance			text			both							
@@ -729,7 +729,7 @@ DM_VK_TEX_PEEK_FROM	developer	Diagnostics			text			both
 DM_VK_TEX_PEEK_LINES	developer	Diagnostics			text			both							
 DM_VK_TEX_RETYPE	developer	Graphics			text			both							
 DM_VK_TEX_SOFT	advanced	Memory	Soft textures	the game runs out of memory; large textures lose their finest level and look a little softer	toggle	Off=0;On=1	The game's profile decides	game	Textures look slightly softer. Not measured on every game.				lmk-kill;killed;out of memory		
-DM_VK_TEX_SOFT_LEVELS	advanced	Memory	Soft texture levels	the game still runs out of memory with Soft textures on (more levels save more, textures get softer)	choice	1 level=1;2 levels=2;3 levels=3	1 level	game	Textures look softer with more levels.						
+DM_VK_TEX_SOFT_LEVELS	advanced	Memory	Soft texture levels	the game still runs out of memory with Soft textures on (more levels save more, textures get softer)	choice	1 level=1;2 levels=2;3 levels=3	1 level	game	Textures look softer with more levels.				lmk-kill;killed;out of memory		
 DM_VK_TEX_SPV	internal	Diagnostics			text			both						test harness	
 DM_VK_TEX_STATS	developer	Diagnostics			text			both							
 DM_VK_TEX_STATS_DRAWS	developer	Diagnostics			text			both							

@@ -319,7 +319,14 @@ int main(void) {
       CHECK(!vktl_prune_due(lim, lim, tg, 0) && vktl_prune_due(lim + 1, lim, tg, 0) && vktl_prune_due(lim, lim, tg, 1) && !vktl_prune_due(tg, lim, tg, 1) && !vktl_prune_due(lim + 1, 0, tg, 1),
             "a prune is due over the limit, or while a spread one is above its target"); }
       CHECK(!vktl_budget_spent(0, 8, ~0ull) && !vktl_budget_spent(5, 0, 9) && !vktl_budget_spent(5, 7, 9) && vktl_budget_spent(5, 8, 5) && !vktl_budget_spent(5, 8, 4),
-            "the budget: none at 0, the first eviction always, the clock every 8"); }
+            "the budget: none at 0, the first eviction always, the clock every 8");
+      // The default spreads (VKTL_PRUNE_MS), and a pressed policy prunes straight to its target: the system stalls on memory, the RAM goes back at once
+      CHECK(vktl_prune_budget_ns(VKTL_PRUNE_MS, 0) == 3000000 && vktl_prune_budget_ns(VKTL_PRUNE_MS, 1) == 0 && vktl_prune_budget_ns(0, 0) == 0 && vktl_prune_budget_ns(-1, 0) == 0,
+            "DM_VK_PRUNE_MS: 3 ms by default, none at 0 or below, none while pressed");
+      busy = run_budget(1150, 10, 2 * MIB, lim, 60, vktl_prune_budget_ns(VKTL_PRUNE_MS, 0), 1000000, &most, &ev, &left);
+      CHECK(most <= 8 && busy >= 9 && left <= lim, "the default spreads it: %d evictions a frame at most, over %d frames", most, busy);
+      busy = run_budget(1150, 10, 2 * MIB, lim, 60, vktl_prune_budget_ns(VKTL_PRUNE_MS, 1), 1000000, &most, &ev, &left);
+      CHECK(most >= 70 && busy == 1 && left <= lim, "the budget pressed gives (none) prunes in one frame (%d, %d frames)", most, busy); }
     // ---- RAM saver (DM_VK_RAM_SAVER): the reserve is NOT raised (a permanent eighth starved the cache on low-MemAvailable phones); a ceiling of a quarter of MemTotal, never under the working set or the floor ----
     { vktl_cfg sv = vktl_cfg_default(); sv.saver = 1;
       CHECK(vktl_reserve(11 * GIB, &sv, 0) == vktl_reserve(11 * GIB, &fix, 0) && vktl_reserve(24 * GIB, &sv, 0) == vktl_reserve(24 * GIB, &fix, 0), "the saver leaves the reserve as it is, at rest");

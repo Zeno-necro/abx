@@ -132,6 +132,21 @@ final class Recommend {
         return out;
     }
 
+    /** The launcher's own driver row, read for every game: Qualcomm's own driver before 512.800 (driver ID 8, a 512.x version whose minor is below 800: the host's qcom_old,
+     *  vka_dev.c) → an installed Turnip (driver ID 18) a readiness check has answered on (resolveDriver; with none, nothing changes). Fire Emblem's row, measured on 512.676
+     *  (dm/games/04007EF01F8AE000/README.md, 01008CF01BAAC000/README.md): slower, wrong lighting and crashes in pipeline-compile bursts on the old driver */
+    static final List<Row> BUILTIN = parse("driver.id=8,driver.version&0xffc00000=0x80000000,driver.version&0x3ff000<0x320000|driver=18");
+
+    /** The rows a game's driver is read from: BUILTIN first (only while the player left the main screen's GPU driver unset: builtin), then the profile's, so a profile's
+     *  own driver row that matches wins (driver takes the last match). The launcher's own installs pick the driver on the main screen (GpuDriver.installInBackground,
+     *  DriverFetch), so a Turnip installed through it never meets BUILTIN: that pick already starts every game on it, and a later System pick there is kept */
+    static List<Row> withBuiltin(List<Row> profile, boolean builtin) {
+        if (!builtin) return profile;
+        List<Row> out = new ArrayList<>(BUILTIN);
+        out.addAll(profile);
+        return Collections.unmodifiableList(out);
+    }
+
     /**
      * The driver choice a driver value asks for, among what this phone has: "system" is the system driver (SYSTEM); a VkDriverId is the system driver when it reports that
      * ID, else an installed driver known to report it (its facts from an earlier readiness check on it), the main screen's pick (prefer) first, then by folder name; null

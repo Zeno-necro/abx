@@ -1709,6 +1709,17 @@ int vka_low_ram(void) {
              DM_GAME_LOW_RAM_PLACE_PART_MB, DM_GAME_LOW_RAM_IMG_CACHE_MAX_MB, DM_GAME_LOW_RAM_APP_POOL_MB);
     return atomic_load(&on);
 }
+// MemTotal for the rules every game takes (vka_mem.c part_min): read once, unlike vka_low_ram, which reads it only for a profile with the keys
+uint64_t vka_mem_total(void) {
+    static _Atomic uint64_t total = UINT64_MAX;
+    uint64_t t = atomic_load(&total);
+    if (t != UINT64_MAX) return t;
+    t = 0;
+    int fd = open("/proc/meminfo", O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) { char buf[2048]; ssize_t n = read(fd, buf, sizeof buf - 1); close(fd); if (n > 0) { buf[n] = 0; t = meminfo_kb(buf, "MemTotal:") << 10; } }
+    atomic_store(&total, t);
+    return t;
+}
 int vka_low_ram_place_part_mb(void) { return DM_GAME_LOW_RAM_PLACE_PART_MB && vka_low_ram() ? DM_GAME_LOW_RAM_PLACE_PART_MB : 0; }
 // Read by hle_svc.c at the SDK's start, before the Vulkan device: vka_low_ram needs only /proc/meminfo, the switches (vka_ctl.c, getenv until the control thread sets one) and LOG
 int vka_low_ram_app_pool_mb(void) { return DM_GAME_LOW_RAM_APP_POOL_MB && vka_low_ram() ? DM_GAME_LOW_RAM_APP_POOL_MB : 0; }
@@ -1806,11 +1817,13 @@ static void vka_tex_prune_locked(void) {
     img_limit_update(cur_frame);
     int pressed = g_psi.pressed;
     uint64_t limit_bytes = g_img_lim, total_bytes = g_img_bytes + vka_imem_zbytes();
-    // DM_VK_PRUNE_MS=<ms> (0, the default: all at once): the most replay-thread time a frame gives to evictions. A prune takes the cache from its limit down a sixteenth,
+    // DM_VK_PRUNE_MS=<ms> (3, the default; 0: all at once): the most replay-thread time a frame gives to evictions. A prune takes the cache from its limit down a sixteenth,
     // about 900 images in Mario Kart World at a 2300 MiB limit, and that took 0.8-1.2 s in one frame on Turnip (Adreno 740; each race lap met one). With a budget the
-    // evictions go on in the next frames (g_prune_more) until the target is reached; the cache is over its limit by what was made meanwhile
+    // evictions go on in the next frames (g_prune_more) until the target is reached; the cache is over its limit by what was made meanwhile. No budget while the policy is
+    // pressed (vktl_prune_budget_ns): keyed on pressed, not g_psi_shrink, because entering pressed is what drops the limit by the reserve's growth while the system already
+    // stalls on memory, and that prune has to give the RAM back at once; g_psi_shrink comes only from the shrink mark on, after it
     static uint64_t prune_frame, prune_ns; static int g_prune_more;
-    uint64_t budget_ns = (uint64_t)VKA_ENV("DM_VK_PRUNE_MS", 0) * 1000000ull, t_prune = 0;
+    uint64_t budget_ns = vktl_prune_budget_ns(VKA_ENV("DM_VK_PRUNE_MS", VKTL_PRUNE_MS), pressed), t_prune = 0;
     if (!budget_ns) g_prune_more = 0;
     if (!vktl_prune_due(total_bytes, limit_bytes, vktl_target(limit_bytes, g_img_ws, &cfg, pressed), g_prune_more)) { g_prune_more = 0; return; }
     if (g_prune_dry == cur_frame) return;   // (dry: this frame had nothing to evict; a miss after it finds nothing new)
@@ -1871,8 +1884,8 @@ static void vka_tex_prune_locked(void) {
     if (budget_ns) { prune_ns += now_ns() - t_prune; g_prune_more = cut; }
     g_img_evict_n += (uint64_t)pruned; g_img_evict_b += bytes_freed;
     if (pruned) {
-        static _Atomic int n; static int was_cut;   // (a prune spread over frames is one line, its first)
-        int quiet = was_cut; was_cut = cut;
+        static _Atomic int n; static int was_cut;   // (a prune spread over frames is one line, its first; one with no budget is a new prune, though a spread one was cut before it)
+        int quiet = was_cut && budget_ns; was_cut = cut;
         if (!quiet && atomic_fetch_add(&n, 1) < 128)
             VLOG("image cache pruned: evicted %d images unused for %llu+ frames (%.1f MiB freed, %d live remaining, %.1f MiB, limit %.0f MiB)%s",
                  pruned, (unsigned long long)last_age, bytes_freed / 1048576.0, g_nlive, total_bytes / 1048576.0, limit_bytes / 1048576.0,

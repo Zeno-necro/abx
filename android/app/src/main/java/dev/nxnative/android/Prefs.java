@@ -233,14 +233,14 @@ final class Prefs {
     private static String pinnedFor, pinnedDriver;
     static void pinDriver(Context c, String titleId) { pinnedDriver = recommendedDriver(c, titleId); pinnedFor = titleId; }
 
-    /** The recommended driver choice (Recommend.SYSTEM or an installed driver's folder) of the rows matching the phone's own driver, null for none (or none installed) */
+    /** The recommended driver choice (Recommend.SYSTEM or an installed driver's folder) of the rows matching the phone's own driver, null for none (or none installed): the
+     *  launcher's own row (Recommend.BUILTIN) for every game while the main screen's GPU driver was never set (a pick there, System included, keeps it out), then the profile's */
     static String recommendedDriver(Context c, String titleId) {
         if (titleId == null) return null;
         if (titleId.equals(pinnedFor)) return pinnedDriver;
         Profile p = Profile.of(titleId);
-        if (p == null || p.recommend.isEmpty()) return null;
         java.util.Map<String, String> sys = facts(c, Recommend.SYSTEM);
-        String want = Recommend.driver(Recommend.parse(p.recommend), sys);
+        String want = Recommend.driver(Recommend.withBuiltin(Recommend.parse(p == null ? null : p.recommend), !of(c).contains("gpu_driver")), sys);
         if (want == null) return null;
         java.util.Map<String, java.util.Map<String, String>> inst = new java.util.LinkedHashMap<>();
         for (GpuDriver.Info i : GpuDriver.installed(c)) inst.put(i.dir.getName(), facts(c, i.dir.getName()));
@@ -254,11 +254,12 @@ final class Prefs {
     }
 
     /** The recommended values for a game on this phone, setting → value in a row's words (the driver as a driver choice): the rows on the facts of the driver it starts
-     *  with, and the driver rows on the phone's own driver's. Empty without rows, or before the readiness check has run on that driver (only "any" rows then) */
+     *  with, and the driver rows on the phone's own driver's (with the launcher's own: recommendedDriver). The values but the driver come only from the profile's rows (only
+     *  "any" rows before the readiness check has run on that driver) */
     static java.util.Map<String, String> recommended(Context c, String titleId) {
         Profile p = titleId == null ? null : Profile.of(titleId);
-        if (p == null || p.recommend.isEmpty()) return java.util.Collections.emptyMap();
-        java.util.Map<String, String> out = new java.util.LinkedHashMap<>(Recommend.values(Recommend.parse(p.recommend), facts(c, driverChoice(c, titleId))));
+        java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
+        if (p != null && !p.recommend.isEmpty()) out.putAll(Recommend.values(Recommend.parse(p.recommend), facts(c, driverChoice(c, titleId))));
         String d = recommendedDriver(c, titleId);
         if (d != null) out.put(Recommend.DRIVER, d);
         return out;
@@ -521,13 +522,21 @@ final class Prefs {
     static boolean psoAsync(Context c, String titleId) { return of(c).getBoolean(gameKey("vk_pso_async", titleId), true); }
     static void psoAsync(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("vk_pso_async", titleId), on).commit(); }
     /**
-     * RAM saver (per game, off by default; from Anka Native, NOTICE.md): DM_MEM_FILEBACK=1 with DM_MEM_FILEBACK_KINDS=shader,texture for the host (shader-code pools are
+     * RAM saver (per game; from Anka Native, NOTICE.md): DM_MEM_FILEBACK=1 with DM_MEM_FILEBACK_KINDS=shader,texture for the host (shader-code pools are
      * file-backed for every game by default; this adds the texture kind), so the game's large write-once texture pools live in a file in the app's cache folder instead of anonymous memory: clean file pages the kernel drops instead of compressing them into
-     * zram. For phones short of RAM with free storage; it writes the pools' data to storage at each area load. Lines in env.txt or the game's own lines win
+     * zram. For phones short of RAM with free storage; it writes the pools' data to storage at each area load. Lines in env.txt or the game's own lines win.
+     * A game the player has not set it for takes ramSaverDefault (on at MemTotal 9 GiB or less, MemText.ramSaverDefault); a stored choice, on or off, wins, and Reset to defaults removes it
      */
-    static boolean ramSaver(Context c, String titleId) { return of(c).getBoolean(gameKey("ram_saver", titleId), false); }
+    static int ramSaverDefault(Context c) {
+        android.app.ActivityManager am = (android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
+        if (am == null) return 0;
+        android.app.ActivityManager.MemoryInfo m = new android.app.ActivityManager.MemoryInfo();
+        am.getMemoryInfo(m);
+        return MemText.ramSaverDefault(m.totalMem);
+    }
+    static boolean ramSaver(Context c, String titleId) { String k = gameKey("ram_saver", titleId); return of(c).contains(k) ? of(c).getBoolean(k, false) : ramSaverDefault(c) >= 1; }
     static void ramSaver(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("ram_saver", titleId), on).commit(); }
-    /** RAM saver Strong (a second switch beside RAM saver; the stored "ram_saver" stays a boolean, so old true = level 1): off 0, saver 1, strong 2. Strong includes the saver */
+    /** RAM saver Strong (a second switch beside RAM saver; the stored "ram_saver" stays a boolean, so old true = level 1): off 0, saver 1, strong 2. Strong includes the saver and is only ever the player's choice (off by default on every phone) */
     static boolean ramSaverStrong(Context c, String titleId) { return of(c).getBoolean(gameKey("ram_saver_strong", titleId), false); }
     static void ramSaverStrong(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("ram_saver_strong", titleId), on).commit(); }
     static int ramSaverLevel(Context c, String titleId) { return ramSaverStrong(c, titleId) ? 2 : ramSaver(c, titleId) ? 1 : 0; }

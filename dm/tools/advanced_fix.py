@@ -16,7 +16,7 @@ TABLE = REPO / 'dm/tools/advanced_fix.tsv'
 RULES = REPO / 'dm/tools/log_rules.tsv'
 LOGDIGEST = REPO / 'android/app/src/main/java/dev/nxnative/android/LogDigest.java'
 WIKI = REPO / 'wiki/Troubleshooting.md'
-COLS = ['rule_id', 'advanced_id', 'value', 'scope', 'sentence']
+COLS = ['rule_id', 'advanced_id', 'value', 'scope', 'sentence', 'needs']
 BEGIN = '<!-- fix-table:begin (dm/tools/advanced_fix.py) -->'
 END = '<!-- fix-table:end -->'
 EXIT = 'exit:'
@@ -73,6 +73,11 @@ def problems(head, rows, adv, log_rules, kinds):
         if not k.startswith(EXIT) and k not in a['fixes'].split(';'): no('the row\'s fixes column does not name the rule')
         s = r['sentence']
         if not s.isascii() or len(s) > 100 or not s[:1].isupper() or not s.endswith('.') or s.lower().startswith('try'): no('sentence: ASCII, at most 100 characters, a capital first, a full stop last, not "Try ..."')
+        if r['needs']:
+            nn, eq, nv = (x.strip() for x in r['needs'].partition('='))
+            b = adv.get(nn)
+            if b is None or not eq: no(f'needs {r["needs"]!r}: not NAME=value of a row of docs/advanced_settings.tsv')
+            elif nn == n or not advanced_switches.accepts(b, nv): no(f'needs {r["needs"]!r}: another row, set to a value it accepts')
     return bad
 
 

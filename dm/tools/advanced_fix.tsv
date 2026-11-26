@@ -7,6 +7,10 @@
 #   value        a value that row accepts
 #   scope        game (set for that game only) | global (set for every game)
 #   sentence     what it does and what it costs, plain, ASCII, at most 100 characters; it must follow from the switch's text in docs/env_switches.tsv or a reference entry
-rule_id	advanced_id	value	scope	sentence
-lmk-kill	DM_VK_TEX_SOFT	1	game	Keeps large textures without their finest level: less memory, textures look a little softer.
-exit:out_of_memory	DM_VK_TEX_SOFT	1	game	Keeps large textures without their finest level: less memory, textures look a little softer.
+#   needs        empty, or NAME=value: offered only while that other Advanced row is that value for the game (or for every game when the game has none of its own), for a
+#                second step that acts only once the first is on (FixFinder.needs)
+rule_id	advanced_id	value	scope	sentence	needs
+lmk-kill	DM_VK_TEX_SOFT	1	game	Keeps large textures without their finest level: less memory, textures look a little softer.	
+exit:out_of_memory	DM_VK_TEX_SOFT	1	game	Keeps large textures without their finest level: less memory, textures look a little softer.	
+lmk-kill	DM_VK_TEX_SOFT_LEVELS	2	game	With Soft textures on, large textures keep a sixteenth of their bytes: less memory, softer look.	DM_VK_TEX_SOFT=1
+exit:out_of_memory	DM_VK_TEX_SOFT_LEVELS	2	game	With Soft textures on, large textures keep a sixteenth of their bytes: less memory, softer look.	DM_VK_TEX_SOFT=1

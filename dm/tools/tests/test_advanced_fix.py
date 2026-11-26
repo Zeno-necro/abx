@@ -37,6 +37,11 @@ class AdvancedFix(unittest.TestCase):
         self.assertTrue(bad(sentence='x' * 101 + '.'))
         self.assertTrue(bad(sentence='Try this.'))
         self.assertTrue(bad(sentence='No full stop'))
+        self.assertEqual(bad(needs='DM_VK_TEX_SOFT_LEVELS=2') if ok['advanced_id'] != 'DM_VK_TEX_SOFT_LEVELS' else [], [])
+        self.assertTrue(bad(needs=ok['advanced_id'] + '=1'))      # the row itself
+        self.assertTrue(bad(needs='DM_NO_SUCH_SWITCH=1'))
+        self.assertTrue(bad(needs='DM_VK_TEX_SOFT_LEVELS=7'))    # a value the row does not take
+        self.assertTrue(bad(needs='DM_VK_TEX_SOFT_LEVELS'))      # no value
 
     def test_accepts_matches_the_launcher(self):
         a = self.adv
