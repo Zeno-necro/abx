@@ -1528,17 +1528,28 @@ static void maps_start_once(void) {
 }
 static void maps_start(void) { static pthread_once_t o = PTHREAD_ONCE_INIT; pthread_once(&o, maps_start_once); }
 
-// The `[mem] rss:` line (vka_rsslog.h; docs/reference/memory.md "A per-category RSS line"): where the process's RAM is, by category, every DM_MEM_RSSLOG seconds (60; 0 off)
-// and at the first frame the game presents. Its own thread, never the render thread: /proc/self/smaps costs tens of ms with tens of thousands of maps and holds the
-// address space's lock for each read, so it is read once a minute, in one pass of 128 KiB reads with no allocation
+// The `[mem] rss:` line (vka_rsslog.h; docs/reference/memory.md "A per-category RSS line"): where the process's RAM is, every DM_MEM_RSSLOG seconds (60; 0 off) and at the
+// first frame the game presents, on its own thread. By default from /proc/self/status and /proc/meminfo: counters the kernel keeps, read without visiting a map. The full
+// line by category (DM_MEM_RSSLOG_FULL=1; the default when DM_MEM_RSSLOG is set) reads /proc/self/smaps, which walks the page tables of every map under the address space's
+// lock (5.15 has no per-map locks): it costs tens of ms with tens of thousands of maps, and every mmap / mprotect of the dirty tracker, the placement and the driver waits
+// for each of its reads, with every fault of every thread behind that writer, at the first frame (often a scene load) and once a minute. Read in one pass of 128 KiB reads
+// with no allocation
 static void rss_slurp(const char *path, char *b, size_t n) {
     b[0] = 0; int fd = open(path, O_RDONLY | O_CLOEXEC); if (fd < 0) return;
     size_t have = 0; ssize_t k; while (have + 1 < n && (k = read(fd, b + have, n - 1 - have)) > 0) have += (size_t)k;
     close(fd); b[have] = 0;
 }
-static void rss_log(const char *why) {
+static void rss_log(const char *why, int full) {
+    static char buf[131072], roll[2048], mi[4096], sts[4096], line[1536];
+    if (!full) {
+        uint64_t t0 = mono_ns();
+        rss_slurp("/proc/self/status", sts, sizeof sts); rss_slurp("/proc/meminfo", mi, sizeof mi);
+        double ms = (mono_ns() - t0) / 1e6;
+        vkrs_format_status(line, sizeof line, sts, mi, atomic_load_explicit(&g_maps_n, memory_order_relaxed));
+        LOG("[mem] rss: %s; read in %.2f ms (%s, DM_MEM_RSSLOG; by category with DM_MEM_RSSLOG_FULL=1)", line, ms, why);
+        return;
+    }
     uint8_t *gb; size_t gs; void svc_guest_range(uint8_t **base, size_t *size); svc_guest_range(&gb, &gs);
-    static char buf[131072], roll[2048], mi[4096], line[1536];
     vkrs_t st; vkrs_init(&st);
     int fd = open("/proc/self/smaps", O_RDONLY | O_CLOEXEC); if (fd < 0) return;
     size_t have = 0; ssize_t k; uint64_t t0 = mono_ns();
@@ -1553,18 +1564,19 @@ static void rss_log(const char *why) {
     double ms = (mono_ns() - t0) / 1e6;
     rss_slurp("/proc/self/smaps_rollup", roll, sizeof roll); rss_slurp("/proc/meminfo", mi, sizeof mi);
     vkrs_format(line, sizeof line, &st, roll, mi);
-    LOG("[mem] rss: %s; read in %.0f ms (%s, DM_MEM_RSSLOG)", line, ms, why);
+    LOG("[mem] rss: %s; read in %.0f ms (%s, DM_MEM_RSSLOG, smaps)", line, ms, why);
 }
 static void *rss_main(void *arg) {
     (void)arg; pthread_setname_np(pthread_self(), "vk-rss");
     const char *e = getenv("DM_MEM_RSSLOG"); int period = e && *e ? atoi(e) : 60;
     if (period <= 0) return NULL;
+    const char *f = getenv("DM_MEM_RSSLOG_FULL"); int full = f && *f ? atoi(f) != 0 : e && *e;   // (an explicit DM_MEM_RSSLOG asks for the line by category, as before)
     uint64_t vka_frame(void); int first = 0; uint64_t last = mono_ns();
     for (;;) {
         sleep(1);
         uint64_t now = mono_ns();
-        if (!first && vka_frame() > 0) { first = 1; last = now; rss_log("first frame"); }
-        else if (now - last >= (uint64_t)period * 1000000000ull) { last = now; rss_log("periodic"); }
+        if (!first && vka_frame() > 0) { first = 1; last = now; rss_log("first frame", full); }
+        else if (now - last >= (uint64_t)period * 1000000000ull) { last = now; rss_log("periodic", full); }
     }
     return NULL;
 }

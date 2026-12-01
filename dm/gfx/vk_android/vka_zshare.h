@@ -55,4 +55,54 @@ static inline void vkz_stats(const vkz_tab *t, uint64_t *images, uint64_t *alloc
     for (int i = 0; i < t->n; i++) { im += (uint64_t)t->e[i].refs; by += t->e[i].size; sv += (uint64_t)(t->e[i].refs - 1) * t->e[i].size; }
     if (images) *images = im; if (allocs) *allocs = (uint64_t)t->n; if (bytes) *bytes = by; if (saved) *saved = sv;
 }
+
+// ---------- Stand-in images (vka_tex.c "Stand-in images", DM_VK_ZSTAND) ----------
+// A never-written zero-shared colour image may instead be a VK_FORMAT_ASTC_12x12_UNORM_BLOCK image of the same extent, levels and layers whose every block is one void-extent
+// (constant colour) block: sampled, it reads what a zero texel of a float-class format without alpha reads, (0, 0, 0, 1), at every texel, level and filter, in 1/144 of the
+// texels' blocks. Vulkan format numbers are written as numbers here (this header has no Vulkan include: the Mac's unit test checks it)
+// The numeric type a view of the format returns: 1 = float (UNORM, SNORM, SFLOAT, UFLOAT, SRGB: the packed, 8-, 16-, 32- and 64-bit core colour formats in their enum order,
+// then B10G11R11, E5B9G9R9 and the BC, ETC2 / EAC and ASTC blocks), 0 = UINT, SINT, USCALED, SSCALED, depth / stencil, UNDEFINED and every extension format (left out)
+static inline int vkz_fmt_float(uint32_t f) {
+    if (f >= 1 && f <= 8) return 1;                                                // R4G4 ... A1R5G5B5: UNORM
+    if (f >= 9 && f <= 57) { uint32_t k = (f - 9) % 7; return k <= 1 || k == 6; }    // R8 ... A8B8G8R8: UNORM, SNORM, USCALED, SSCALED, UINT, SINT, SRGB in turn
+    if (f >= 58 && f <= 69) return (f - 58) % 6 <= 1;                              // A2R10G10B10, A2B10G10R10: UNORM, SNORM, USCALED, SSCALED, UINT, SINT
+    if (f >= 70 && f <= 97) { uint32_t k = (f - 70) % 7; return k <= 1 || k == 6; }  // R16 ... R16G16B16A16: UNORM, SNORM, USCALED, SSCALED, UINT, SINT, SFLOAT
+    if (f >= 98 && f <= 121) return (f - 98) % 3 == 2;                             // R32 ... R64G64B64A64: UINT, SINT, SFLOAT
+    if (f == 122 || f == 123) return 1;                                            // B10G11R11_UFLOAT, E5B9G9R9_UFLOAT
+    return f >= 131 && f <= 184;                                                   // BC1 ... ASTC_12x12_SRGB (124-130: depth / stencil)
+}
+// The format has an alpha channel (a zero texel of it reads alpha 0, not the 1 the void-extent block below holds): the 4-component core formats and every block format that
+// may carry alpha
+static inline int vkz_fmt_alpha(uint32_t f) {
+    return (f >= 2 && f <= 3) || (f >= 6 && f <= 8) || (f >= 37 && f <= 69) || (f >= 91 && f <= 97) || (f >= 107 && f <= 109) || (f >= 119 && f <= 121) ||
+           (f >= 133 && f <= 138) || f == 145 || f == 146 || (f >= 149 && f <= 152) || (f >= 157 && f <= 184);
+}
+// An ASTC LDR void-extent block of constant colour (r, g, b, a), UNORM16 each, little endian (Khronos Data Format Specification, ASTC "Void-Extent Blocks"):
+//   bits 0-8    block mode 0x1FC (the void-extent marker)
+//   bit 9       0: LDR (the colour is UNORM16; 1 would be HDR, FP16)
+//   bits 10-11  reserved, both 1
+//   bits 12-63  the extent's S and T bounds, 13 bits each (min S, max S, min T, max T): all ones = no extent (the colour holds for the whole image)
+//   bits 64-127 R, G, B, A, 16 bits each
+// So the first 8 bytes are FC FD FF FF FF FF FF FF (vka_tex.c k_astc_zero and vka_nanscan.c make the same header). A UNORM view decodes 0x0000 to 0.0 and 0xFFFF to 1.0
+// exactly; an sRGB view and the decode-mode extensions take the top 8 bits (0x00, 0xFF), which decode to the same 0.0 and 1.0
+static inline void vkz_astc_const(uint8_t out[16], uint16_t r, uint16_t g, uint16_t b, uint16_t a) {
+    uint64_t lo = 0x1FCull | 0ull << 9 | 3ull << 10 | 0xFFFFFFFFFFFFFull << 12;
+    uint16_t c[4] = {r, g, b, a};
+    for (int i = 0; i < 8; i++) out[i] = (uint8_t)(lo >> (8 * i));
+    for (int i = 0; i < 4; i++) { out[8 + 2 * i] = (uint8_t)c[i]; out[9 + 2 * i] = (uint8_t)(c[i] >> 8); }
+}
+// The image's side of the choice (vka_tex.c stand_ok adds the device's: ASTC 12x12 sampled, filtered and a copy destination at this shape, textureCompressionASTC_LDR, the
+// fill buffer). zshared: it would be zero-shared now; zmax: the colour limit vkz_max gave (0: none, the driver shares large colour images: Turnip); sparse_gpu: a sparse
+// pool's GPU-written target (SPARSE with COMPRESSIBLE: Mario Kart World's terrain targets; one with NVN's IMAGE flag is never zero-shared, vka_tex.c g_zwant, and storage
+// below refuses it too), the only kind it is meant for; kind: vka_fmt.kind (0 colour);
+// vkfmt: the image's VkFormat, float-class and without alpha; cube: made cube-compatible; storage: storage use or NVN's IMAGE flag; nviews: formats in its view format list
+// (any: a view in another format than its own would need the real image)
+static inline int vkz_stand_candidate(int zshared, uint64_t zmax, int sparse_gpu, int kind, uint32_t vkfmt, int is3d, int cube, uint32_t samples, int storage, int nviews) {
+    return zshared && !zmax && sparse_gpu && kind == 0 && vkz_fmt_float(vkfmt) && !vkz_fmt_alpha(vkfmt) && !is3d && !cube && samples <= 1 && !storage && !nviews;
+}
+// Block rows of a level w texels wide that one copy region takes from a fill buffer of buf_bytes of 16-byte blocks (12x12 texels a block); 0: not one row fits
+static inline uint32_t vkz_stand_rows(uint32_t w, uint64_t buf_bytes) {
+    uint64_t row = (uint64_t)((w + 11) / 12) * 16;
+    return w && row <= buf_bytes ? (uint32_t)(buf_bytes / row) : 0;
+}
 #endif

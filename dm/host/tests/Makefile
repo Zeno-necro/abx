@@ -495,7 +495,7 @@ $(B)/t_android_mapbudget: t_android_mapbudget.c $(VKA)/vka_mapbudget.h | $(B)
 # Whether a custom GPU driver is what runs: the custom library's lines in /proc/self/maps against the system driver's (vka_driverpath.h; vka_driver.c vka_driver_mapped)
 $(B)/t_android_driverpath: t_android_driverpath.c $(VKA)/vka_driverpath.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_driverpath.c
-# The `[mem] rss:` line: smaps into categories, MemAvailable, zram swap (vka_rsslog.h; vka_mem.c rss_log)
+# The `[mem] rss:` line: /proc/self/status by default, smaps into categories with DM_MEM_RSSLOG_FULL=1, MemAvailable, zram swap (vka_rsslog.h; vka_mem.c rss_log)
 $(B)/t_android_rsslog: t_android_rsslog.c $(VKA)/vka_rsslog.h $(VKA)/vka_mapbudget.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_rsslog.c
 # The descriptor pools' ranges: a finalized pool's range is used again (nvn_dpool.h; hle_nvn.c "Descriptor pools")

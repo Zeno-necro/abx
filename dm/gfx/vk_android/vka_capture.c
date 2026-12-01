@@ -105,6 +105,8 @@ void vcap_img_copy(VkCommandBuffer cb, vka_img *im, const cap_tsub *subs, uint32
         off += (subs[i].bytes + 15) & ~15ull;
     }
     if (to_image) vka_tex_own(im, cb);   // (a zero-shared image gets memory of its own first)
+    else vka_tex_real(im, cb);           // (a stand-in image read: its real image first, vka_tex.c "Stand-in images")
+    if (im->stand) { free(c); return; }   // (it could not get one: left out)
     vka_barrier(cb);
     if (to_image) vk.vkCmdCopyBufferToImage(cb, b, im->img, VK_IMAGE_LAYOUT_GENERAL, nsub, c);
     else vk.vkCmdCopyImageToBuffer(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, b, nsub, c);

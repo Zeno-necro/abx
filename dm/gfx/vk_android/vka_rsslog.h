@@ -1,8 +1,13 @@
-// Where the process's RAM is, by category (the `[mem] rss:` line, vka_mem.c rss_main): /proc/self/smaps summed in one pass into the guest block, the pools in files,
-// the GPU driver's maps, other anonymous memory and files, with /proc/meminfo's MemAvailable and zram swap, free of Vulkan so the Mac's unit tests
-// (dm/host/tests/t_android_rsslog.c) can check the parser. docs/reference/memory.md "A per-category RSS line".
+// Where the process's RAM is (the `[mem] rss:` line, vka_mem.c rss_main), free of Vulkan so the Mac's unit tests (dm/host/tests/t_android_rsslog.c) can check the parser.
+// docs/reference/memory.md "A per-category RSS line". Two forms:
+//   the default (vkrs_format_status): /proc/self/status's counters (VmRSS, VmSwap, RssAnon, RssFile, RssShmem), which the kernel keeps per process and prints without
+//     visiting a map or taking the address space's lock, so the line costs the same with 60,000 maps as with 600; with the maps thread's last count of maps
+//   the full one (vkrs_format, DM_MEM_RSSLOG_FULL=1, or an explicit DM_MEM_RSSLOG): /proc/self/smaps summed in one pass into the guest block, the pools in files,
+//     the GPU driver's maps, other anonymous memory and files. smaps walks the page tables of every map under the address space's lock (a 5.15 kernel has no per-map
+//     locks), so every mmap / mprotect waits for each of its reads and every fault waits behind that writer
+// Both end with /proc/meminfo's MemAvailable and zram swap.
 //
-// Categories (each map goes into exactly one, in this order):
+// Categories of the full line (each map goes into exactly one, in this order):
 //   driver      the name has "kgsl", starts with /dev/ or has dmabuf: the GPU driver's memory (CPU maps of its allocations)
 //   pools_file  an unlinked file ("/... (deleted)"): the file-backed pools (DM_MEM_FILEBACK, TMPDIR) and memfds
 //   guest_none  inside the guest block, no access (---p): memory the host gave back (guest_release) or has not opened. Resident pages here are the ones the host
@@ -77,7 +82,16 @@ static inline uint64_t vkrs_kb(const char *t, const char *key) {
     }
     return 0;
 }
-// The line (after its "[mem] rss:" prefix): each category's RSS / PSS / swap in MiB, the totals, the guest memory the host gave back but the kernel still holds, MemAvailable
+// The end of both lines: MemAvailable and zram swap in use from /proc/meminfo's text (nothing when it is empty), written at b + o; the new length
+static inline size_t vkrs_meminfo(char *b, size_t n, size_t o, const char *meminfo) {
+    if (meminfo && *meminfo) {
+        uint64_t st = vkrs_kb(meminfo, "SwapTotal"), sf = vkrs_kb(meminfo, "SwapFree");
+        o += (size_t)snprintf(b + o, o < n ? n - o : 0, "; MemAvailable %.0f of %.0f MiB, swap in use %.0f of %.0f MiB (zram)", vkrs_kb(meminfo, "MemAvailable") / 1024.0, vkrs_kb(meminfo, "MemTotal") / 1024.0,
+                              (st > sf ? st - sf : 0) / 1024.0, st / 1024.0);
+    }
+    return o;
+}
+// The full line (after its "[mem] rss:" prefix): each category's RSS / PSS / swap in MiB, the totals, the guest memory the host gave back but the kernel still holds, MemAvailable
 // and zram swap in use. rollup: the kernel's own totals (smaps_rollup) as a check of the sum; meminfo: /proc/meminfo's text
 static inline void vkrs_format(char *b, size_t n, const vkrs_t *s, const char *rollup, const char *meminfo) {
     uint64_t r = 0, p = 0, w = 0; size_t o = 0;
@@ -88,10 +102,19 @@ static inline void vkrs_format(char *b, size_t n, const vkrs_t *s, const char *r
     o += (size_t)snprintf(b + o, o < n ? n - o : 0, " [rss/pss/swap]; guest memory unmapped by the host but resident: %.0f MiB (%llu pages of 4 KiB)",
                           s->rss[VKRS_GUEST_NONE] / 1024.0, (unsigned long long)(s->rss[VKRS_GUEST_NONE] / 4));
     if (rollup && *rollup) o += (size_t)snprintf(b + o, o < n ? n - o : 0, "; smaps_rollup rss %.0f pss %.0f swap %.0f MiB", vkrs_kb(rollup, "Rss") / 1024.0, vkrs_kb(rollup, "Pss") / 1024.0, vkrs_kb(rollup, "Swap") / 1024.0);
-    if (meminfo && *meminfo) {
-        uint64_t st = vkrs_kb(meminfo, "SwapTotal"), sf = vkrs_kb(meminfo, "SwapFree");
-        o += (size_t)snprintf(b + o, o < n ? n - o : 0, "; MemAvailable %.0f of %.0f MiB, swap in use %.0f of %.0f MiB (zram)", vkrs_kb(meminfo, "MemAvailable") / 1024.0, vkrs_kb(meminfo, "MemTotal") / 1024.0,
-                              (st > sf ? st - sf : 0) / 1024.0, st / 1024.0);
-    }
+    vkrs_meminfo(b, n, o, meminfo);
+}
+// The default line (after its "[mem] rss:" prefix): /proc/self/status's resident total and swap, split into anonymous memory, file pages and shared memory (tmpfs, memfds,
+// shmem) as the kernel counts them, then maps = the process's maps at the maps thread's last count (-1: not counted, DM_VK_MAPS=0), then meminfo as in the full line. What it
+// cannot give without a walk: PSS, the split by owner (guest block, pools in files, the driver's maps), the guest memory the host gave back but the kernel still holds, and
+// smaps_rollup's check; DM_MEM_RSSLOG_FULL=1 gives them. The kernel's counters lag by up to 64 pages a thread (their per-thread caches, before Linux 6.2)
+static inline void vkrs_format_status(char *b, size_t n, const char *status, const char *meminfo, int maps) {
+    size_t o = 0;
+    if (status && *status)
+        o += (size_t)snprintf(b + o, o < n ? n - o : 0, "total %.0f MiB (in swap %.0f): anonymous %.0f, files %.0f, shared memory %.0f MiB [status]", vkrs_kb(status, "VmRSS") / 1024.0,
+                              vkrs_kb(status, "VmSwap") / 1024.0, vkrs_kb(status, "RssAnon") / 1024.0, vkrs_kb(status, "RssFile") / 1024.0, vkrs_kb(status, "RssShmem") / 1024.0);
+    else o += (size_t)snprintf(b + o, o < n ? n - o : 0, "/proc/self/status not read");
+    if (maps >= 0) o += (size_t)snprintf(b + o, o < n ? n - o : 0, "; %d maps", maps);
+    vkrs_meminfo(b, n, o, meminfo);
 }
 #endif

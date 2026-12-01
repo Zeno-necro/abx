@@ -194,6 +194,12 @@ static uint64_t g_img_bytes;
 static uint64_t g_img_made_n, g_img_made_b, g_img_evict_n, g_img_evict_b;
 static vksoft_set g_soft_hard; static uint64_t g_soft_n, g_soft_bytes, g_soft_made, g_soft_whole;   // (under g_tmu) soft textures ("Soft textures" below): live, the storage bytes left out, made, made whole
 static int g_zwant;   // (under g_tmu) img_create_ may make a zero-shared image: vka_tex_get's new image whose content is ST_ZERO ("Zero-shared images" below)
+static int g_zstand_ok;   // (under g_tmu, beside g_zwant) that image is a sparse pool's GPU-written target (sparse_gpu): it may be a stand-in image ("Stand-in images" below)
+static _Atomic int g_nstand;   // stand-in images alive (a draw's check costs nothing while there is none: vka_tex_id_stand_rec)
+static uint64_t g_stand_made;   // (under g_tmu) stand-in images made since start
+static int stand_ok(const tex_t *t, const vka_fmt *f, const vka_img *im, VkImageCreateFlags fl, int nfl, VkImageUsageFlags u, uint64_t zmax);
+static void stand_note(const vka_img *im, const char *what);
+static void stand_line(char *b, size_t n);
 
 // The images' memory for the stats line: all of it, and the part whose content the GPU wrote (render targets, copy and storage destinations); the rest was filled from the
 // texture's storage in guest memory, which stays in its memory pool, so those bytes are held twice
@@ -234,6 +240,7 @@ static void img_destroy(void *arg) {
         for (view_ent *v = im->views, *n; v; v = n) { n = v->next; vk.vkDestroyImageView(V.dev, v->v, NULL); free(v); }
         free(im->snap); free(im); return; }
     if (im->zold) { img_destroy(im->zold); im->zold = NULL; }   // (the zero-shared image it left: no holder is left either)
+    if (im->stand) atomic_fetch_sub(&g_nstand, 1);   // (a stand-in image that never got its real one)
     for (view_ent *v = im->views, *n; v; v = n) { n = v->next; vk.vkDestroyImageView(V.dev, v->v, NULL); free(v); }
     if (im->rs) { vks_free(im->rs); vks_va_give(im->va); }   // (its binds dropped or run first)
     if (im->img) vk.vkDestroyImage(V.dev, im->img, NULL);
@@ -574,8 +581,8 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
     // A 3D texture is drawn into slice by slice (NVN render target views of its slices, or all of them layered): 2D / 2D-array views of slices need this (Vulkan 1.1 maintenance1)
     if (is3d && (u & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) fl |= VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT;
     // Zero-shared images (below): a large GPU-content image the caller makes (g_zwant: vka_tex_get, its content ST_ZERO) is made to alias the zeroed memory of its create info
-    int zs = g_zwant && VKA_ENV("DM_VK_ZSHARE", 1) && vkz_candidate(t->L.size, (uint64_t)(VKA_ENVF("DM_VK_ZSHARE_MB", 4.0) * 1048576.0),
-                                                                    vkz_max(f->kind >= 3, V.driver_id == VK_DRIVER_ID_MESA_TURNIP, (int64_t)VKA_ENVF("DM_VK_ZSHARE_MAX_MB", -1.0)), res, im->samples, is3d, compressed(f),
+    uint64_t zmax = vkz_max(f->kind >= 3, V.driver_id == VK_DRIVER_ID_MESA_TURNIP, (int64_t)VKA_ENVF("DM_VK_ZSHARE_MAX_MB", -1.0));   // (0: no limit; a stand-in image needs that too)
+    int zs = g_zwant && VKA_ENV("DM_VK_ZSHARE", 1) && vkz_candidate(t->L.size, (uint64_t)(VKA_ENVF("DM_VK_ZSHARE_MB", 4.0) * 1048576.0), zmax, res, im->samples, is3d, compressed(f),
                                                                     (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_DISPLAY)) != 0);
     if (zs) fl |= VK_IMAGE_CREATE_ALIAS_BIT;
     VkImageType it = is3d ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
@@ -603,12 +610,36 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
         return im;
     }
     int fresh = 0;
-    if (zs && mt != UINT32_MAX) {   // the key: the whole create info (ALIAS_BIT in its flags), the format list, the memory type and requirements (images that may alias consistently)
+    // Stand-in images (below): the never-written target as an ASTC 12x12 image of constant blocks of its extent, levels and layers, bound to the zeroed allocation of that
+    // image's create info (the stand-ins' own table), in place of the image just made (which has no memory yet). Refused anywhere (the checks, its creation, its memory):
+    // zero-shared in its own format, as without DM_VK_ZSTAND. Its f, usage, cflags, vf and fl stay the real image's (vka.h vka_img stand)
+    if (zs && mt != UINT32_MAX && stand_ok(t, f, im, fl, nfl, u, zmax)) {
+        VkImageCreateInfo sci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .flags = VK_IMAGE_CREATE_ALIAS_BIT, .imageType = VK_IMAGE_TYPE_2D, .format = VK_FORMAT_ASTC_12x12_UNORM_BLOCK,
+            .extent = {im->w, im->h, 1}, .mipLevels = im->levels, .arrayLayers = im->layers, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+            .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};   // (no format list, no MUTABLE_FORMAT: views in ASTC 12x12 UNORM only)
+        VkImage si = VK_NULL_HANDLE; vka_imem sm = {0}; int sf = 0;
+        if (!vk.vkCreateImage(V.dev, &sci, NULL, &si)) {
+            VkMemoryRequirements smr; vk.vkGetImageMemoryRequirements(V.dev, si, &smr);
+            uint32_t smt = vka_mem_type(smr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0); if (smt == UINT32_MAX) smt = vka_mem_type(smr.memoryTypeBits, 0, 0);
+            // The key: its whole create info and memory requirements. The format is ASTC 12x12 for every stand-in, so targets of one extent, levels and layers share one
+            // allocation whatever their own format (Mario Kart World's 8192² RG16 and R16 ones)
+            struct { VkImageCreateFlags fl; VkFormat f; uint32_t w, h, lv, ly; VkImageUsageFlags u; uint32_t mt; VkDeviceSize size, al; } sk;
+            memset(&sk, 0, sizeof sk);
+            sk.fl = sci.flags; sk.f = sci.format; sk.w = im->w; sk.h = im->h; sk.lv = im->levels; sk.ly = im->layers; sk.u = sci.usage; sk.mt = smt; sk.size = smr.size; sk.al = smr.alignment;
+            if (smt != UINT32_MAX && !vka_imem_bind_zero(si, smt, &smr, &sk, (uint32_t)sizeof sk, &sm, &sf, 1) && sm.z) {
+                uint64_t real = mr.size;
+                vk.vkDestroyImage(V.dev, im->img, NULL);
+                im->img = si; im->m = sm; fresh = sf; mr = smr; im->stand = 1; im->stand_real = real; atomic_fetch_add(&g_nstand, 1);
+            } else { vk.vkDestroyImage(V.dev, si, NULL); vka_imem_free(&sm); }   // (no room in the table: sm was its own allocation)
+        }
+    }
+    if (im->stand) {}   // (bound above)
+    else if (zs && mt != UINT32_MAX) {   // the key: the whole create info (ALIAS_BIT in its flags), the format list, the memory type and requirements (images that may alias consistently)
         struct { VkImageCreateFlags fl; VkFormat f; VkImageType it; uint32_t w, h, dp, lv, ly, sm; VkImageUsageFlags u; uint32_t mt, nfl; VkFormat fls[6]; VkDeviceSize size, al; } k;
         memset(&k, 0, sizeof k);
         k.fl = fl; k.f = f->vk; k.it = it; k.w = im->w; k.h = im->h; k.dp = im->depth; k.lv = im->levels; k.ly = im->layers; k.sm = im->samples; k.u = u; k.mt = mt; k.size = mr.size; k.al = mr.alignment;
         if (ci.pNext) { k.nfl = (uint32_t)nfl; memcpy(k.fls, fls, (size_t)nfl * sizeof *fls); }
-        if ((r = vka_imem_bind_zero(im->img, mt, &mr, &k, (uint32_t)sizeof k, &im->m, &fresh))) zs = 0;   // (refused: the image's own memory, as before)
+        if ((r = vka_imem_bind_zero(im->img, mt, &mr, &k, (uint32_t)sizeof k, &im->m, &fresh, 0))) zs = 0;   // (refused: the image's own memory, as before)
         else if (!im->m.z) zs = 0;   // (the table had no room: the allocation is its own)
     } else zs = 0;
     if (!im->m.dm && (r = vka_imem_bind(im->img, mt, &mr, &im->m))) {   // a run of a shared block, or a dedicated allocation (vka_imgmem.c)
@@ -618,9 +649,14 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
     }
     if (zs) {   // its bytes are the shared allocation's, counted once (vka_tex_mem)
         im->bytes = 0; if (fresh) vka_mem_grew(mr.size);
-        static _Atomic int n; if (atomic_fetch_add(&n, 1) < 32)
+        if (im->stand) {   // the stand-in's memory requirements, once per shape (its allocation's first image), and the stand-in line at the 1st, 2nd, 4th, ... stand-in made
+            static _Atomic int n; if (fresh && atomic_fetch_add(&n, 1) < 32)
+                VLOG("stand-in image: texture serial %llu %ux%u layers %u levels %u format %#x (VkFormat %d) flags %#x: ASTC 12x12 of constant (0, 0, 0, 1) blocks, VkMemoryRequirements.size %.2f MiB (%.1f MiB in its own format), made for its shape (real image at its first write)",
+                     (unsigned long long)t->serial, im->w, im->h, im->layers, im->levels, d->format, f->vk, d->flags, mr.size / 1048576.0, im->stand_real / 1048576.0);
+            g_stand_made++; if (!(g_stand_made & (g_stand_made - 1))) { char b[300]; stand_line(b, sizeof b); VLOG("%s", b); }
+        } else { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 32)
             VLOG("zero-shared image: texture serial %llu %ux%u layers %u levels %u format %#x flags %#x: %.1f MiB of zeroed memory %s (memory of its own at its first write)", (unsigned long long)t->serial,
-                 im->w, im->h, im->layers, im->levels, d->format, d->flags, mr.size / 1048576.0, fresh ? "made for its create info" : "shared with images of the same create info");
+                 im->w, im->h, im->layers, im->levels, d->format, d->flags, mr.size / 1048576.0, fresh ? "made for its create info" : "shared with images of the same create info"); }
     } else { im->bytes = mr.size; g_img_bytes += mr.size; vka_mem_grew(mr.size); }
     g_img_made_n++; g_img_made_b += im->bytes ? im->bytes : fresh ? mr.size : 0;   // (a zero-shared image's bytes are the shared allocation's: counted once, when it is made)
     if (mr.size >= (VkDeviceSize)(VKA_ENVF("DM_VK_BIGIMG_MB", 64.0) * 1048576.0)) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 32)   // large images, for memory walls
@@ -630,7 +666,7 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
     { VkBuffer sb; VkDeviceSize so;   // could the image be bound on its storage's own pool memory (HANDOFF "pool-aliased images")? Measured only (vka_tex_alias_stats)
       im->pool_fit = t->mem && V.guest_type < 32 && (mr.memoryTypeBits >> V.guest_type & 1) && mr.size <= t->L.size && vka_addr((uintptr_t)t->mem, t->L.size ? t->L.size : 1, &sb, &so, NULL)
                      && mr.alignment && so % mr.alignment == 0; }
-    if ((u & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) && im->w >= 1024 && im->levels == 1 && im->layers == 1) { static int n; if (n++ < 6)   // UBWC shows as room for its metadata
+    if ((u & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) && !im->stand && im->w >= 1024 && im->levels == 1 && im->layers == 1) { static int n; if (n++ < 6)   // UBWC shows as room for its metadata
         VLOG("target %ux%u VkFormat %d%s: %llu bytes (%.2f a texel)", im->w, im->h, f->vk, nfl ? " (format list)" : fl ? " (mutable)" : "", (unsigned long long)mr.size, (double)mr.size / ((double)im->w * im->h)); }
     return im;
 }
@@ -1270,6 +1306,7 @@ static void upload_sparse(vka_img *im, VkCommandBuffer cb, int all) {   // gener
 // A GPU-written sparse texture's residency image (sparse_gpu): its tiles bound where pages are mapped and unbound where none is, nothing read (all: every tile; else those whose
 // mappings changed since). Open: a tile bound again starts with what its memory slot held (the Switch keeps the physical page's content), not cleared
 static void sparse_bind(vka_img *im, VkCommandBuffer cb, int all) {
+    if (im->stand) { stand_note(im, "asked to bind sparse tiles, which it has none of: nothing bound"); return; }   // (a stand-in is never a residency image: img_create_ makes it only dense)
     uint64_t gen = im->vgen, stamp = im->stamp;
     im->vgen = nvn_sparse_gen(); im->stamp = nvn_dirty_now();
     upload_sparse_parts(im, cb, gen, stamp, all, 1);
@@ -1419,8 +1456,9 @@ static int img_own(vka_img *im, VkCommandBuffer cb) {   // caller holds g_tmu; 1
     VkCommandBuffer ucb = !vka_scr_up && !ds_here(im, cb) && cb && cb == vka_rp_cb() && vka_up_on() ? vka_up_begin() : VK_NULL_HANDLE, rc = ucb ? ucb : cb;
     vka_img *n = rc ? img_create(&t, &im->f, im->base) : NULL;   // (g_zwant is 0: memory of its own)
     if (!n) { if (ucb) vka_up_end();
-        static _Atomic int k; if (atomic_fetch_add(&k, 1) < 8) VRED("zero-shared image serial %llu %ux%u format %#x: no memory of its own (%.0f MiB%s): its writes go to the memory it shares", (unsigned long long)im->serial,
-                                                                      im->w, im->h, im->d.format, im->m.size / 1048576.0, rc ? "" : ", no command buffer");
+        static _Atomic int k; if (atomic_fetch_add(&k, 1) < 8) VRED("%s image serial %llu %ux%u format %#x: no memory of its own (%.0f MiB%s): %s", im->stand ? "stand-in" : "zero-shared", (unsigned long long)im->serial,
+                                                                      im->w, im->h, im->d.format, im->m.size / 1048576.0, rc ? "" : ", no command buffer",
+                                                                      im->stand ? "what needs its real image is left out (vka_tex_own, vka_tex_real)" : "its writes go to the memory it shares");
         return 0; }
     vka_img_barrier(rc, n->img, n->aspect, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
     VkImageSubresourceRange rg = {n->aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
@@ -1430,21 +1468,160 @@ static int img_own(vka_img *im, VkCommandBuffer cb) {   // caller holds g_tmu; 1
     if (ucb) vka_up_end();
     n->inited = 1;
     VkImage oi = im->img; vka_imem om = im->m; void *ov = im->views;
-    im->img = n->img; im->m = n->m; im->views = NULL; im->usage = n->usage; im->bytes = n->bytes; im->fl = n->fl;
-    n->img = oi; n->m = om; n->views = ov; n->bytes = 0;
+    // (cflags, nvf and vf too: the new image was made without ALIAS_BIT, and imageless framebuffers name an attachment's flags and view formats as created, DM_VK_CLASSIC_RP)
+    im->img = n->img; im->m = n->m; im->views = NULL; im->usage = n->usage; im->bytes = n->bytes; im->fl = n->fl; im->cflags = n->cflags; im->nvf = n->nvf; memcpy(im->vf, n->vf, sizeof im->vf);
+    n->img = oi; n->m = om; n->views = ov; n->bytes = 0;   // (a stand-in's ASTC image and views go with n: its memory is the stand-ins' table's, om.z 2)
+    int was = im->stand;
+    if (was) { im->stand = 0; atomic_fetch_sub(&g_nstand, 1); }   // ("Stand-in images": the real image from here on)
     if (im->holds) { n->zold = im->zold; im->zold = n; }   // (a holder may read im->img unlocked: the old image stays until it lets go, vka_tex_drop)
     else vka_after(vka_fence_last() + 1, img_destroy, n);   // (after the submission being recorded, which may hold commands that read it)
     atomic_fetch_add_explicit(&g_tgen, 1, memory_order_release);
     unsigned nid = redirty_ids(im);
-    vka_imem_zowned();
-    if (g_zown++ < 16) VLOG("zero-shared image serial %llu %ux%u layers %u format %#x: memory of its own at its first write (%.1f MiB, frame %llu, %u texture IDs written again)", (unsigned long long)im->serial,
-                            im->w, im->h, im->layers, im->d.format, im->bytes / 1048576.0, (unsigned long long)vka_frame(), nid);
+    vka_imem_zowned(was);
+    if (g_zown++ < 16) VLOG("%s image serial %llu %ux%u layers %u format %#x: memory of its own at its first write (%.1f MiB, frame %llu, %u texture IDs written again)", was ? "stand-in" : "zero-shared",
+                            (unsigned long long)im->serial, im->w, im->h, im->layers, im->d.format, im->bytes / 1048576.0, (unsigned long long)vka_frame(), nid);
     return 1;
 }
-void vka_tex_own(vka_img *im, VkCommandBuffer cb) {
-    if (!im || !im->m.z) return;   // (m.z changes on the recording thread only)
+int vka_tex_own(vka_img *im, VkCommandBuffer cb) {
+    if (!im || !im->m.z) return 1;   // (m.z changes on the recording thread only)
+    // A stand-in refused its real image in this frame (stand 2: no memory for it) is not asked again before the next one: each try is a vkCreateImage and a failing
+    // vkAllocateMemory of the whole real image (341 MiB for a 16384² R8 chain) at every clear, copy, attachment or read of it, while the device is short of memory
+    pthread_mutex_lock(&g_tmu); int again = im->stand == 2 && im->stand_try == vka_frame(); pthread_mutex_unlock(&g_tmu);
+    if (again) return 0;
     if (!vka_up_on() && cb && cb == vka_rp_cb() && vka_rp_is_open()) vka_rp_end();   // (no upload batch: the clear goes into cb, outside a pass)
-    pthread_mutex_lock(&g_tmu); img_own(im, cb); pthread_mutex_unlock(&g_tmu);
+    pthread_mutex_lock(&g_tmu);
+    int ok = img_own(im, cb) || !im->stand;   // (a stand-in left as it is: the caller leaves its write or read out)
+    if (!ok && cb) { im->stand = 2; im->stand_try = vka_frame(); }   // (refused with a command buffer: no memory for the real image)
+    pthread_mutex_unlock(&g_tmu);
+    return ok;
+}
+
+// ---------- Stand-in images (DM_VK_ZSTAND, vka_zshare.h) ----------
+// Zero-sharing (above) keeps one zeroed allocation per create info, so Mario Kart World 1.8.0's ten never-written terrain targets (four 16384² R8, four 8192² RG16 and two
+// 8192² R16, SPARSE | COMPRESSIBLE, no sparse residency for these formats on the Odin 2 Portal's Turnip) still take three allocations, 855 MiB (docs/reference/memory.md
+// "Zero-sharing capped at 32 MiB"). Sampled, a zero texel of a float-class format without alpha (UNORM, SNORM, SFLOAT, SRGB: vkz_fmt_float, vkz_fmt_alpha) reads
+// (0, 0, 0, 1), and so does every texel, level and filter of an ASTC 12x12 UNORM image whose blocks are void-extent blocks of UNORM16 colour (0, 0, 0, 0xFFFF)
+// (vkz_astc_const): an image of the same extent, levels and layers in 1/144 of the texels' bytes (about 38 MiB for a 16384² chain, 9.5 MiB for 8192²). With DM_VK_ZSTAND=1
+// (live: images made from then on; default 0), a zero-shared image that is a sparse pool's GPU-written target (sparse_gpu, g_zstand_ok), colour, float-class without alpha,
+// not 3D, not cube-compatible, single-sampled, without storage use or the IMAGE flag and without a view format list (vkz_stand_candidate), on a driver that shares large
+// colour images (vkz_max with no colour limit: Turnip; Qualcomm's driver hung with them shared) where ASTC 12x12 is sampled, filtered and a copy destination at its shape
+// and textureCompressionASTC_LDR is on (stand_ok), is made that ASTC image instead (img_create_): flags ALIAS_BIT only, usage SAMPLED | TRANSFER_DST, bound to the zeroed
+// allocation of its create info in the stand-ins' own table (vka_imgmem.c, m.z 2), so every stand-in of one shape shares one allocation whatever its own format. Its first
+// use fills it with void-extent blocks from a buffer of them (stand_fill, instead of the clear; layout GENERAL as every image). It stays a zero-shared image in every other
+// respect (m.z), so each write path's vka_tex_own gives it its real image first (img_own: the texture's own format, cleared, swapped in place; its im->f, usage, cflags,
+// vf and fl are the real image's all along, so the checks before an own see the texture as it is). Every other use of the VkImage goes through a guard:
+//   - views (vka_view): only a colour view in its own float format (or the twins of it) is made, over the ASTC image with the same type, levels, layers and swizzle. A view
+//     in another format (a class twin's included), aspect or type is the real image's: the bindings own it first (id_view, write_tex; make_images ends the pass for it,
+//     vka_tex_id_stand_rec), and what still asks is given the ASTC view, logged, never the null view: a placeholder reads (0, 0, 0, 0), and null descriptors crashed
+//     Qualcomm's driver in vkUpdateDescriptorSets (docs/reference/rendering.md "Null descriptors written into descriptor sets crash Qualcomm's driver"). After a failed vka_tex_own (no memory for the
+//     real image) the caller leaves the write out and takes no view, rather than draw into an ASTC image; a pool slot's image registration (a shader image) holds the
+//     placeholder g_null_view instead (write_tex), as a slot without an image does. Refused, it is stand 2 and asked again once a frame (stand_try)
+//   - reads that are not a sampled view (copy, blit and resolve sources, texture-to-buffer copies, upscaler inputs, capture reads): vka_tex_real first, which owns it; the
+//     holders outside the recording thread (vka_tex_acquire, vka_tex_ref, vka_tex_live_refs: the present, frame generation, capture, the replayer's dumps) are not given a
+//     stand-in (they read zeros from the storage or nothing, which is its content); a storage upgrade owns it first; ReadTexels reads its storage (zeros)
+//   - samplers: a stand-in reads as its real image under every sampler the replay makes except a border colour other than opaque black (Vulkan fills a format's missing
+//     components after the border is chosen: an R8 image's border reads (1, 0, 0, 1) for opaque white and (0, 0, 0, 1) for transparent black, the RGBA ASTC image's
+//     (1, 1, 1, 1) and (0, 0, 0, 0)) and a min / max reduction where ASTC 12x12 lacks SAMPLED_IMAGE_FILTER_MINMAX; the replay makes no cubic sampler. Where a draw binds the
+//     texture with a sampler (a combined image sampler), such a pair owns it first (vka_tex_id_stand_rec / vka_tex_id_stand_own). A shader that pairs a texture handle and
+//     a sampler handle from memory (bindless, through the pools) is not seen: open (memory.md "Never-written GPU targets as constant ASTC stand-ins")
+// The ctl stats' "stand-in images:" line (stand_line) says how many there are, their allocations against what zero-shared images of their own format take, and how many got
+// their real image. DM_VK_ZSTAND=0 (the default): zero-shared images as before
+enum { SBUF = 1 << 20 };   // the fill buffer: 65,536 void-extent blocks, enough for 47 block rows of a 16384-wide level a copy region
+static VkBuffer g_sbuf; static int g_sstate;   // (under g_tmu) 0 not tried, 1 made, -1 failed
+static int stand_src(void) {
+    if (g_sstate) return g_sstate > 0;
+    g_sstate = -1;
+    VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = SBUF, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT};
+    VkBuffer b; VkDeviceMemory m = VK_NULL_HANDLE; void *p = NULL;
+    if (vk.vkCreateBuffer(V.dev, &bi, NULL, &b)) { VRED("stand-in images: no fill buffer: none are made"); return 0; }
+    VkMemoryRequirements mr; vk.vkGetBufferMemoryRequirements(V.dev, b, &mr);
+    uint32_t t = vka_mem_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0);
+    VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = t};
+    if (t == UINT32_MAX || vk.vkAllocateMemory(V.dev, &ai, NULL, &m) || vk.vkBindBufferMemory(V.dev, b, m, 0) || vk.vkMapMemory(V.dev, m, 0, VK_WHOLE_SIZE, 0, &p)) {
+        VRED("stand-in images: no fill buffer: none are made"); if (m) vk.vkFreeMemory(V.dev, m, NULL); vk.vkDestroyBuffer(V.dev, b, NULL); return 0; }
+    uint8_t blk[16]; vkz_astc_const(blk, 0, 0, 0, 0xFFFF);   // (0, 0, 0, 1)
+    for (size_t k = 0; k < SBUF; k += 16) memcpy((uint8_t *)p + k, blk, 16);
+    vk.vkUnmapMemory(V.dev, m);
+    g_sbuf = b; g_sstate = 1; return 1;
+}
+// Every level and layer of a stand-in as void-extent blocks: copy regions of whole block rows (vkz_stand_rows of them, all from the buffer's start: its blocks are all
+// alike), the last one clamped at the level's edge (a compressed copy may end there). Caller holds g_tmu; im is in GENERAL (img_first_use's barrier), which it keeps
+static void stand_fill(vka_img *im, VkCommandBuffer cb) {
+    VkBufferImageCopy rg[64]; uint32_t n = 0;
+    for (uint32_t i = 0; i < im->levels; i++) {
+        uint32_t w = im->w >> i ? im->w >> i : 1, h = im->h >> i ? im->h >> i : 1, by = (h + 11) / 12, per = vkz_stand_rows(w, SBUF);
+        if (!per) continue;   // (never: stand_ok checked level 0, the widest)
+        for (uint32_t ly = 0; ly < im->layers; ly++)
+            for (uint32_t y = 0; y < by; y += per) {
+                uint32_t ye = y + per < by ? y + per : by, py0 = y * 12, py1 = ye * 12 < h ? ye * 12 : h;
+                rg[n++] = (VkBufferImageCopy){0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, i, ly, 1}, {0, (int32_t)py0, 0}, {w, py1 - py0, 1}};
+                if (n == 64) { vk.vkCmdCopyBufferToImage(cb, g_sbuf, im->img, VK_IMAGE_LAYOUT_GENERAL, n, rg); n = 0; }
+            }
+    }
+    if (n) vk.vkCmdCopyBufferToImage(cb, g_sbuf, im->img, VK_IMAGE_LAYOUT_GENERAL, n, rg);
+}
+// The device's side of the choice (the image's: vkz_stand_candidate). Caller (img_create_) holds g_tmu, with zs true; zmax: the colour limit vkz_max gave
+static int stand_ok(const tex_t *t, const vka_fmt *f, const vka_img *im, VkImageCreateFlags fl, int nfl, VkImageUsageFlags u, uint64_t zmax) {
+    if (!VKA_ENV("DM_VK_ZSTAND", 0)) return 0;
+    int storage = (u & VK_IMAGE_USAGE_STORAGE_BIT) || (t->d.flags & NVN_TEXTURE_FLAGS_IMAGE);
+    if (!vkz_stand_candidate(1, zmax, g_zstand_ok, f->kind, (uint32_t)f->vk, t->d.target == NVN_TEXTURE_TARGET_3D, (fl & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) != 0, im->samples,
+                             storage, nfl + im->fl.any)) return 0;
+    static int dev = -1;   // ASTC 12x12 sampled, filtered and a copy destination, with the feature on: the device's, answered once
+    if (dev < 0) {
+        VkFormatFeatureFlags want = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT, ff = feats(VK_FORMAT_ASTC_12x12_UNORM_BLOCK);
+        dev = V.astc_ldr && (ff & want) == want;
+        if (!dev) VRED("stand-in images (DM_VK_ZSTAND): ASTC 12x12 on this device: textureCompressionASTC_LDR %d, format features %#x (sampled, linear filter and copy destination needed): none are made", V.astc_ldr, ff);
+    }
+    if (!dev) return 0;
+    VkImageFormatProperties ip;
+    if (vk.vkGetPhysicalDeviceImageFormatProperties(V.pd, VK_FORMAT_ASTC_12x12_UNORM_BLOCK, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                                                   VK_IMAGE_CREATE_ALIAS_BIT, &ip) || ip.maxExtent.width < im->w || ip.maxExtent.height < im->h || ip.maxMipLevels < im->levels || ip.maxArrayLayers < im->layers) {
+        static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VLOG("stand-in images: ASTC 12x12 at %ux%u levels %u layers %u is not offered by the driver: texture serial %llu stays zero-shared in its own format",
+                                                                    im->w, im->h, im->levels, im->layers, (unsigned long long)t->serial);
+        return 0;
+    }
+    return vkz_stand_rows(im->w, SBUF) && stand_src();
+}
+// A view in v of a stand-in reads what the real image's would: its own float format without alpha, or a twin of it
+static int stand_fmt_ok(const vka_img *im, VkFormat v) {
+    return (v == im->f.vk || v == im->f.view || v == srgb_twin(im->f.vk) || v == raw_unorm_twin(im->f.vk)) && vkz_fmt_float((uint32_t)v) && !vkz_fmt_alpha((uint32_t)v);
+}
+// A guarded path met a stand-in: once per site (what: a string literal), [RED] (a debug line: no guarded path is expected to meet one)
+static void stand_note(const vka_img *im, const char *what) {
+    static const char *seen[32]; static int ns; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&mu); int k = 0; while (k < ns && seen[k] != what) k++; int fresh = k == ns && ns < 32; if (fresh) seen[ns++] = what; pthread_mutex_unlock(&mu);
+    if (fresh) VRED("stand-in image serial %llu %ux%u format %#x (VkFormat %d): %s", (unsigned long long)im->serial, im->w, im->h, im->d.format, im->f.vk, what);
+}
+// A stand-in this binding cannot use as it is gets its real image (img_own), unless its clear would land in the open pass (no upload batch): 0, noted (why). Caller holds g_tmu
+// A failed img_own (no memory for the real image) marks it stand 2: the draws stop asking for it (vka_tex_id_stand_rec), the other paths ask again once a frame (stand_try)
+static int stand_own(vka_img *im, VkCommandBuffer cb, const char *why) {
+    if (!im->stand) return 1;
+    if (im->stand == 2 && im->stand_try == vka_frame()) return 0;   // (refused in this frame already: noted then)
+    if (!cb || (cb == vka_rp_cb() && vka_rp_is_open() && (!vka_up_on() || vka_scr_up))) { stand_note(im, why); return 0; }
+    if (img_own(im, cb) && !im->stand) return 1;
+    im->stand = 2; im->stand_try = vka_frame(); stand_note(im, why); return 0;
+}
+int vka_tex_real(vka_img *im, VkCommandBuffer cb) {
+    if (!im || !im->stand) return 1;
+    vka_tex_own(im, cb);
+    if (!im->stand) return 1;
+    stand_note(im, "read as its real image, which it could not get: the read is left out");
+    return 0;
+}
+static void stand_line(char *b, size_t n) {   // caller holds g_tmu
+    uint64_t si = 0, sa = 0, sb = 0, so = 0; vka_imem_sstats(&si, &sa, &sb, &so);
+    // What the live ones take as zero-shared images of their own format: one allocation per real format, extent, levels and layers (zero-sharing's key, near enough), its real size
+    uint64_t real = 0;
+    for (int i = 0; i < g_nlive; i++) { const vka_img *a = g_live[i]; if (!a->stand) continue;
+        int first = 1;
+        for (int j = 0; j < i && first; j++) { const vka_img *c = g_live[j]; if (c->stand && c->f.vk == a->f.vk && c->w == a->w && c->h == a->h && c->levels == a->levels && c->layers == a->layers) first = 0; }
+        if (first) real += a->stand_real; }
+    snprintf(b, n, "stand-in images: %llu (%.1f MiB in %llu allocations instead of %.0f MiB as zero-shared images of their own format), %llu made their own (%llu made since start)",
+             (unsigned long long)si, sb / 1048576.0, (unsigned long long)sa, real / 1048576.0, (unsigned long long)so, (unsigned long long)g_stand_made);
+}
+void vka_tex_stand_stats(char *b, size_t n) {
+    if (n) b[0] = 0;
+    pthread_mutex_lock(&g_tmu); if (g_stand_made && n) stand_line(b, n); pthread_mutex_unlock(&g_tmu);
 }
 
 // Adreno's low-resolution depth (LRZ) across depth buffers, after nx2android's Vulkan backend: its driver applied the LRZ of the depth buffer used before in the binning of
@@ -1453,7 +1630,7 @@ void vka_tex_own(vka_img *im, VkCommandBuffer cb) {
 // pass with a depth image when DM_VK_LRZ_TOUCH=1 (experimental, live, default 0: no game here is shown to need it yet). The image switched away from is kept to this
 // submission (its last fence), so the copy never meets a freed image
 static void lrz_copy(VkCommandBuffer cb, vka_img *im, int write) {
-    if (!im || !im->img || !(im->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) || im->samples > 1) return;   // (a multisampled image cannot be copied to a buffer)
+    if (!im || !im->img || !(im->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) || im->samples > 1 || im->stand) return;   // (a multisampled image cannot be copied to a buffer; a stand-in is colour, never here)
     vka_span s; if (!vka_scratch(16, 16, &s)) return;
     VkBufferImageCopy c = {s.off, 0, 0, {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1}, {0, 0, 0}, {1, 1, 1}};
     vka_barrier(cb); vk.vkCmdCopyImageToBuffer(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, s.buf, 1, &c); vka_barrier(cb);
@@ -1530,13 +1707,14 @@ static vktl_cfg img_cfg(void) {
     c.saver = VKA_ENV("DM_VK_RAM_SAVER", 0) != 0;
     return vktl_cfg_check(c);   // (vktl_cfg_check: a hold mark at or under the ease mark flaps, so the defaults fill in for it)
 }
-enum { IK_GPU, IK_ZERO_SHARED, IK_BC, IK_RAW, IK_SPARSE, IK_CLEARED, IK_N };
-static const char *const ik_name[IK_N] = {"GPU-written", "zero-shared, not yet written", "from storage, block-compressed", "from storage, uncompressed", "sparse", "cleared, never written"};
+enum { IK_GPU, IK_ZERO_SHARED, IK_BC, IK_RAW, IK_SPARSE, IK_CLEARED, IK_STAND, IK_N };
+static const char *const ik_name[IK_N] = {"GPU-written", "zero-shared, not yet written", "from storage, block-compressed", "from storage, uncompressed", "sparse", "cleared, never written",
+                                          "stand-in (constant ASTC), not yet written"};
 enum { IR_HELD, IR_NEW, IR_FENCE, IR_RECENT, IR_WS, IR_GPU_GRACE, IR_EVICTABLE, IR_N };
 static const char *const ir_name[IR_N] = {"held", "never used", "GPU not done", "used in the last 2 frames", "in the working set", "GPU-written, kept", "evictable"};
 static int img_kind(const vka_img *im) {
     if (im->gpu_owned) return IK_GPU;
-    if (im->m.z) return IK_ZERO_SHARED;
+    if (im->m.z) return im->stand ? IK_STAND : IK_ZERO_SHARED;
     if (im->mode == ST_SPARSE || im->rs) return IK_SPARSE;
     if (im->mode == ST_TRACK || im->mode == ST_FILL) return im->f.bw > 1 ? IK_BC : IK_RAW;
     return IK_CLEARED;
@@ -1649,6 +1827,7 @@ static void img_first_use(vka_img *im, const tex_t *t, VkCommandBuffer cb, int m
     g_st_up[ST_ZERO]++;
     VkImageSubresourceRange rg = {im->aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
     if (im->f.kind >= 3) { VkClearDepthStencilValue z = {0, 0}; vk.vkCmdClearDepthStencilImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &rg); }
+    else if (im->stand) stand_fill(im, cb);   // a stand-in: its ASTC blocks, all (0, 0, 0, 1) ("Stand-in images"; an ASTC image cannot be cleared)
     else if (!compressed(&im->f)) { VkClearColorValue z = {{0}}; vk.vkCmdClearColorImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &rg); }
     else if (t->mem) { im->from_mem = 1; upload_fill(im, t, cb); cb = vka_up_cur(cb); }   // a compressed texture with no data yet: its storage (zeros) is a valid block pattern; Vulkan cannot clear it
     if (cb) vka_barrier(cb);
@@ -1995,8 +2174,9 @@ vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) {
             mode = first_mode(t, &f, cpuw_take(t->serial, 0));
             soft = !base && soft_want(t, &f, mode);
             g_zwant = mode == ST_ZERO && !(t->d.flags & NVN_TEXTURE_FLAGS_IMAGE);   // (size: vkz_candidate)
+            g_zstand_ok = g_zwant && sparse_gpu(t, &f);   // (a stand-in image: the sparse GPU-written targets only, "Stand-in images")
             im = img_create(t, &f, soft ? soft_levels(d_levels_of(t)) : base);
-            g_zwant = 0;
+            g_zwant = 0; g_zstand_ok = 0;
             if (im && soft) soft_note(im, t);   // (a soft texture: from level 1, "Soft textures" above)
         }
         if (im && !im->inited) {
@@ -2017,13 +2197,17 @@ vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) {
     if (throttle) vka_up_throttle();
     return im;
 }
+// A holder reads img unlocked, outside the recording thread, where a stand-in cannot get its real image ("Stand-in images"): a stand-in is not handed out (NULL, as for a
+// texture with no image: the present and frame generation skip it, capture and ReadTexels read the storage, which holds its zeros)
 vka_img *vka_tex_acquire(uint64_t serial) {
-    pthread_mutex_lock(&g_tmu); smap_ent *e = map_get(serial); vka_img *im = e ? e->im : NULL; if (im) { im->refs++; im->holds++; im->last_frame = vka_frame(); im->last_fence = vka_fence_last(); } pthread_mutex_unlock(&g_tmu); return im;
+    pthread_mutex_lock(&g_tmu); smap_ent *e = map_get(serial); vka_img *im = e ? e->im : NULL;
+    if (im && im->stand) { stand_note(im, "asked for by a holder (present, frame generation, capture, ReadTexels): not given"); im = NULL; }
+    if (im) { im->refs++; im->holds++; im->last_frame = vka_frame(); im->last_fence = vka_fence_last(); } pthread_mutex_unlock(&g_tmu); return im;
 }
-// References to the live images (at most max), for the replayer's dumps; each dropped with vka_tex_drop. Returns how many were taken
+// References to the live images (at most max), for the replayer's dumps; each dropped with vka_tex_drop. Returns how many were taken (stand-ins left out, as vka_tex_acquire)
 int vka_tex_live_refs(vka_img **out, int max) {
     pthread_mutex_lock(&g_tmu); int n = 0;
-    for (int i = 0; i < g_nlive && n < max; i++) { vka_img *im = g_live[i]; im->refs++; im->holds++; out[n++] = im; }
+    for (int i = 0; i < g_nlive && n < max; i++) { vka_img *im = g_live[i]; if (im->stand) continue; im->refs++; im->holds++; out[n++] = im; }
     pthread_mutex_unlock(&g_tmu); return n;
 }
 // (an image made by its holder, frame generation's outputs, starts with a reference and no hold: its last drop finds holds at 0)
@@ -2034,7 +2218,11 @@ void vka_tex_drop(vka_img *im) {
     unref_locked(im);
     pthread_mutex_unlock(&g_tmu);
 }
-vka_img *vka_tex_ref(vka_img *im) { if (im) { pthread_mutex_lock(&g_tmu); im->refs++; im->holds++; im->last_fence = vka_fence_last(); pthread_mutex_unlock(&g_tmu); } return im; }
+vka_img *vka_tex_ref(vka_img *im) {   // (a stand-in: NULL, as vka_tex_acquire)
+    if (im) { pthread_mutex_lock(&g_tmu); if (im->stand) { stand_note(im, "asked for by a holder (vka_tex_ref): not given"); im = NULL; }
+              else { im->refs++; im->holds++; im->last_fence = vka_fence_last(); } pthread_mutex_unlock(&g_tmu); }
+    return im;
+}
 void vka_tex_drop_pool(const void *pool) {
     if (!pool) return;
     pthread_mutex_lock(&g_tmu);
@@ -2062,6 +2250,32 @@ static _Thread_local int t_view_strict;   // set by id_view's class reinterpreta
 VkImageView vka_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags asp, uint32_t level, uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz) {
     VkComponentMapping id = {0}; if (!swz) swz = &id;
     pthread_mutex_lock(&g_tmu);
+    if (im->stand) {   // a stand-in ("Stand-in images"): views over its ASTC image only
+        // Its own float format (or a twin), colour, a 2D or 2D-array type: the sampled view it stands for. Anything else should have had the real image first (id_view,
+        // write_tex, the write paths' vka_tex_own); what still comes gets the same ASTC view, logged: never the null view, whose placeholder reads (0, 0, 0, 0) and which
+        // crashed Qualcomm's driver in vkUpdateDescriptorSets (docs/reference/rendering.md "Null descriptors written into descriptor sets crash Qualcomm's driver")
+        int ok = asp == VK_IMAGE_ASPECT_COLOR_BIT && stand_fmt_ok(im, fmt) && (type == VK_IMAGE_VIEW_TYPE_2D || type == VK_IMAGE_VIEW_TYPE_2D_ARRAY);
+        // A strict view (id_view's class reinterpretation: the shader reads it as SINT / UINT) gets NULL, as a real image's format outside its list does below: the ASTC view is
+        // UNORM, and a float view under an integer sampled type is invalid usage (VUID-vkCmdDraw-format-07753); the draw's caller binds the class's placeholder or a null descriptor
+        if (!ok && t_view_strict) { stand_note(im, "a class reinterpretation (strict view) without its real image: unbound"); pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE; }
+        if (!ok) { stand_note(im, "a view in another format, aspect or type than it stands for: its ASTC view instead"); asp = VK_IMAGE_ASPECT_COLOR_BIT; if (type != VK_IMAGE_VIEW_TYPE_2D) type = VK_IMAGE_VIEW_TYPE_2D_ARRAY; }
+        if (level >= im->levels) level = im->levels - 1;
+        if (nlevels != VK_REMAINING_MIP_LEVELS && level + nlevels > im->levels) nlevels = im->levels - level;
+        if (layer >= im->layers) layer = im->layers - 1;
+        if (nlayers != VK_REMAINING_ARRAY_LAYERS && layer + nlayers > im->layers) nlayers = im->layers - layer;
+        if (type == VK_IMAGE_VIEW_TYPE_2D) nlayers = 1;
+        for (view_ent **pv = &VIEWS(im), *v; (v = *pv); pv = &v->next)
+            if (v->f == fmt && v->t == type && v->asp == asp && v->l0 == level && v->nl == nlevels && v->a0 == layer && v->na == nlayers && !memcmp(&v->swz, swz, sizeof *swz)) {
+                if (pv != &VIEWS(im)) { *pv = v->next; v->next = VIEWS(im); VIEWS(im) = v; }
+                pthread_mutex_unlock(&g_tmu); return v->v; }
+        VkImageViewCreateInfo sci = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = im->img, .viewType = type, .format = VK_FORMAT_ASTC_12x12_UNORM_BLOCK, .components = *swz,
+                                     .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, level, nlevels, layer, nlayers}};
+        VkImageView sv = VK_NULL_HANDLE; VkResult sr = vk.vkCreateImageView(V.dev, &sci, NULL, &sv);
+        if (sr) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("stand-in image view of serial %llu type %d levels %u+%u layers %u+%u: %d", (unsigned long long)im->serial, type, level, nlevels, layer, nlayers, sr); }
+        else { view_ent *v = malloc(sizeof *v); *v = (view_ent){VIEWS(im), sv, fmt, type, asp, level, nlevels, layer, nlayers, *swz}; VIEWS(im) = v; }   // (keyed by the format asked for)
+        pthread_mutex_unlock(&g_tmu);
+        return sv;
+    }
     int listed = img_lists(im, fmt) || fmt == raw_unorm_twin(im->f.vk);
     if (!listed) {   // a format outside the image's format list (img_create): its own format instead; the pair is learned for the images made from now on (Learned view formats)
         int learned = 0;   // (only uncompressed colour formats of one texel size: vl_learn checks the pair)
@@ -2193,6 +2407,7 @@ cut:;
 static int img_own(vka_img *im, VkCommandBuffer cb);
 static void upload(vka_img *im, const tex_t *t, VkCommandBuffer cb) {   // (callers hold g_tmu)
     if (im->m.z) img_own(im, cb);   // a CPU write into a zero-shared image's storage (vka_tex_prepare): memory of its own before the upload
+    if (im->stand) { stand_note(im, "uploaded from its storage without its real image (no memory for it): the upload is left out"); return; }   // (its texels are not the ASTC image's)
     uint64_t t0 = now_ns(), nb = 0; upload_(im, t, cb, &nb);
     atomic_fetch_add_explicit(&g_up_ns, now_ns() - t0, memory_order_relaxed); atomic_fetch_add_explicit(&g_up_bytes, nb, memory_order_relaxed);
 }
@@ -2735,6 +2950,7 @@ static int img_storage_upgrade(vka_img *im, VkCommandBuffer cb, VkFormat need) {
     if ((im->usage & VK_IMAGE_USAGE_STORAGE_BIT) && listed) return 1;
     if (im->par || im->nkids) { VRED_ONCE("texture serial %llu: a level child or its parent bound as a shader image needs remaking with storage use, which they do not take (vka_tex.c level_child): the binding reads as unbound", (unsigned long long)im->serial); return 0; }
     if (!cb || !storage_able(im, need) || im->holds > 1) return 0;
+    if (im->stand && !stand_own(im, cb, "remade with storage use without its real image: not remade")) return 0;   // (its content is copied below in its own format: the real image first)
     tex_t t = {0}; t.serial = im->serial; t.mem = im->mem; t.d = im->d; t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE; t.L = im->L;
     vka_img *n = img_create(&t, &im->f, im->base);
     if (!n) return 0;
@@ -2823,10 +3039,19 @@ static void write_tex(int id, VkCommandBuffer cb, VkWriteDescriptorSet *w, VkDes
         pthread_mutex_unlock(&g_tmu);
     }
     // (img_storage_upgrade runs without nvn_pool_use: it copies image to image and never reads the storage)
-    if (im && e->img && im->m.z) { pthread_mutex_lock(&g_tmu); img_own(im, cb); pthread_mutex_unlock(&g_tmu); }   // (shaders write it: memory of its own first)
+    if (im && e->img && im->m.z) {   // (shaders write it: memory of its own first; a stand-in's real image through stand_own, which asks once a frame after a refusal)
+        pthread_mutex_lock(&g_tmu);
+        if (im->stand) stand_own(im, cb, "a shader image in its pool slot that could not get its real image here: the slot holds the null view"); else img_own(im, cb);
+        pthread_mutex_unlock(&g_tmu); }
+    if (im && !e->img && im->stand && !stand_fmt_ok(im, view_fmt(e, im).vk)) {   // a stand-in its registration views in another format: its real image first ("Stand-in images")
+        pthread_mutex_lock(&g_tmu); stand_own(im, cb, "its pool slot views it in another format and it could not get its real image here (no command buffer, or a pass open with no upload batch): its ASTC view instead"); pthread_mutex_unlock(&g_tmu); }
     if (im && e->img && !(im->usage & VK_IMAGE_USAGE_STORAGE_BIT)) { pthread_mutex_lock(&g_tmu); img_storage_upgrade(im, cb, VK_FORMAT_UNDEFINED); pthread_mutex_unlock(&g_tmu); }
     if (im && e->img) { VkFormat need = img_view_learn(e, im); if (need) { pthread_mutex_lock(&g_tmu); img_storage_upgrade(im, cb, need); pthread_mutex_unlock(&g_tmu); } }
-    VkImageView view = (im && !treg_dead(id, e)) ? view_of(e, im, -1, 0, VK_FORMAT_UNDEFINED) : VK_NULL_HANDLE;
+    // An image registration whose texture is a stand-in still (its real image refused above): its ASTC view has no storage use and a block-compressed format, so it is no
+    // storage image, and a shader write through it would land in the allocation every stand-in of its shape shares. The slot holds the placeholder, as a slot without an
+    // image does (id_view gives such a binding nothing likewise), and nothing is written
+    int stand_left = im && e->img && im->stand;
+    VkImageView view = (im && !stand_left && !treg_dead(id, e)) ? view_of(e, im, -1, 0, VK_FORMAT_UNDEFINED) : VK_NULL_HANDLE;
     if (!view) view = g_null_view;
     *serial = view != g_null_view && im ? im->serial : 0;
     pthread_mutex_lock(&g_tmu);
@@ -2835,7 +3060,7 @@ static void write_tex(int id, VkCommandBuffer cb, VkWriteDescriptorSet *w, VkDes
         if (want && im) { g_pfb_made++; g_pfb_made_b += im->bytes; if (g_pfb_st[id] & PFB_MADE) g_pfb_again++; g_pfb_st[id] |= PFB_MADE; }   // (again: an ID whose image a read made before, evicted since)
     }
     im_unhold_locked(im);
-    if (im && e->img) { pthread_mutex_unlock(&g_tmu); vka_img_written(im); pthread_mutex_lock(&g_tmu); }   // an image registration: shaders write it (vka_tex_id_view)
+    if (im && e->img && !stand_left) { pthread_mutex_unlock(&g_tmu); vka_img_written(im); pthread_mutex_lock(&g_tmu); }   // an image registration: shaders write it (vka_tex_id_view)
     *ii = (VkDescriptorImageInfo){VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_GENERAL};
     *w = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_set, .dstBinding = e->img ? 2 : 0, .dstArrayElement = (uint32_t)id, .descriptorCount = 1,
                                 .descriptorType = e->img ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .pImageInfo = ii};
@@ -3023,6 +3248,9 @@ static VkImageView id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage,
         if (!ovr || vf.kind > 2) { pthread_mutex_lock(&g_tmu); im_unhold_locked(im); pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE; }
     }
     VkFormat need = storage ? img_view_learn_fmt(ovr ? ovr : vf.vk, im) : VK_FORMAT_UNDEFINED;   // (a storage view in a format the image's list lacks: learned, the image remade below)
+    // A stand-in sampled through a view in another format (a texture view's, a class reinterpretation's, the replay's own bits view): its real image first ("Stand-in images";
+    // a shader image is owned just below as every zero-shared one)
+    if (!storage && im->stand && (ovr || !stand_fmt_ok(im, vf.vk))) { pthread_mutex_lock(&g_tmu); stand_own(im, cb, "sampled through a view in another format and it could not get its real image here (no command buffer, or a pass open with no upload batch): its ASTC view instead"); pthread_mutex_unlock(&g_tmu); }
     if (storage && im->m.z) { pthread_mutex_lock(&g_tmu); img_own(im, cb); pthread_mutex_unlock(&g_tmu); }   // (a shader image: memory of its own before the draw writes it; vka_tex_id_storage_pending ended the pass)
     if (!storage && im->m.size >= big_min()) { pthread_mutex_lock(&g_tmu); im->nsamp++; pthread_mutex_unlock(&g_tmu); }   // (DM_VK_BIGIMG_MB: bound for sampling)
     if (storage && (!(im->usage & VK_IMAGE_USAGE_STORAGE_BIT) || need)) { pthread_mutex_lock(&g_tmu); int ok = img_storage_upgrade(im, cb, need); pthread_mutex_unlock(&g_tmu); if (!ok && !(im->usage & VK_IMAGE_USAGE_STORAGE_BIT)) { pthread_mutex_lock(&g_tmu); im_unhold_locked(im); pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE; } }
@@ -3145,6 +3373,45 @@ int vka_tex_id_storage_pending(int id) {
     int r = e && e->im && ((!(e->im->usage & VK_IMAGE_USAGE_STORAGE_BIT) && storage_able(e->im, VK_FORMAT_UNDEFINED) && !e->im->holds) || e->im->m.z);   // (a zero-shared image gets memory of its own: outside the pass too)
     pthread_mutex_unlock(&g_tmu);
     return r;
+}
+// Stand-in images and samplers ("Stand-in images"): a sampler under which the ASTC image reads otherwise than its real image would. A border colour matters only with
+// CLAMP_TO_BORDER (MIRROR_CLAMP_TO_BORDER is made MIRROR_CLAMP_TO_EDGE, wrap): Vulkan fills the components a format lacks after the border is chosen, so only opaque black
+// reads (0, 0, 0, 1) from both (sampler_of makes opaque white, opaque black or transparent black). A min / max reduction needs SAMPLED_IMAGE_FILTER_MINMAX on the view's
+// format (its result is the same, every texel being alike). A depth compare is not a colour image's. Caller holds g_tmu; sid 0: none known (the shader's own pairing)
+static int stand_samp_ok(int sid) {
+    if (sid <= 0 || sid >= g_nsreg) return 1;
+    const samp_par *p = &g_sreg[sid];
+    int border = p->ws == NVN_WRAP_MODE_CLAMP_TO_BORDER || p->wt == NVN_WRAP_MODE_CLAMP_TO_BORDER || p->wr == NVN_WRAP_MODE_CLAMP_TO_BORDER;
+    int white = p->border[0] > 0.5f && p->border[3] > 0.5f, opaque = p->border[3] > 0.5f;   // (sampler_of's choice)
+    if (border && (white || !opaque)) return 0;
+    if ((p->reduction == 1 || p->reduction == 2) && V.minmax && !(feats(VK_FORMAT_ASTC_12x12_UNORM_BLOCK) & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_MINMAX_BIT)) return 0;
+    return p->cmp_mode != NVN_COMPARE_MODE_COMPARE_R_TO_TEXTURE;
+}
+static vka_img *stand_of_id(int id) {   // caller holds g_tmu: texture ID id's image when it is a stand-in
+    if (id <= 0 || id >= g_ntreg || !g_treg[id].t.serial) return NULL;
+    smap_ent *e = map_get(g_treg[id].t.serial);
+    return e && e->im && e->im->stand ? e->im : NULL;
+}
+// dim: the binding's shape; its sampled class (DMSH_VK_DIM_SINT / DMSH_VK_DIM_UINT, neither: float) other than the view format's is a class twin view of the real image (id_view)
+static int stand_needs_real(const vka_img *im, int id, uint8_t dim, int sid) {   // caller holds g_tmu (stand 2: its real image was refused, not asked for again here)
+    vka_fmt vf = view_fmt(&g_treg[id], im);
+    int want = dim & DMSH_VK_DIM_SINT ? 2 : dim & DMSH_VK_DIM_UINT ? 1 : 0, have = vf.kind == 1 ? 1 : vf.kind == 2 ? 2 : 0;   // (as id_view judges it)
+    return im->stand == 1 && (!stand_fmt_ok(im, vf.vk) || want != have || !stand_samp_ok(sid));
+}
+int vka_tex_id_stand_rec(int id, uint8_t dim, int sid) {
+    if (!atomic_load_explicit(&g_nstand, memory_order_relaxed) || id <= 0) return 0;   // (no stand-in alive: nothing to check)
+    if (id < (1 << 20) && VKA_ENV("DM_VK_TEX_MEMO", 1)) { const vmemo *m = vm_slot(id, dim); if (vm_hit(m, id, dim) && m->im && !m->im->stand) return 0; }   // (the memo's image, read as m.z is: the recording thread)
+    pthread_mutex_lock(&g_tmu);
+    vka_img *im = stand_of_id(id); int r = im && stand_needs_real(im, id, dim, sid);
+    pthread_mutex_unlock(&g_tmu);
+    return r;
+}
+void vka_tex_id_stand_own(int id, uint8_t dim, int sid, VkCommandBuffer cb) {
+    if (!atomic_load_explicit(&g_nstand, memory_order_relaxed)) return;
+    pthread_mutex_lock(&g_tmu);
+    vka_img *im = stand_of_id(id);
+    if (im && stand_needs_real(im, id, dim, sid)) stand_own(im, cb, "bound with a sampler or a view it cannot stand for, and could not get its real image");
+    pthread_mutex_unlock(&g_tmu);
 }
 int vka_tex_id_pending(int id) {
     pthread_mutex_lock(&g_tmu);

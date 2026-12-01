@@ -1,5 +1,6 @@
 // Zero-shared image memory (dm/gfx/vk_android/vka_zshare.h): which images are candidates, images of one key share one allocation and others do not, the allocation goes
-// with its last image (in any order), and the stats count each allocation once and the bytes the sharing saves
+// with its last image (in any order), and the stats count each allocation once and the bytes the sharing saves; stand-in images (DM_VK_ZSTAND): the ASTC void-extent block,
+// the float-class and alpha format tests and the candidate rule
 #include <stdio.h>
 #include "../../gfx/vk_android/vka_zshare.h"
 
@@ -62,6 +63,42 @@ int main(void) {
     vkz_stats(&t, &im, &al, NULL, NULL);
     CHECK(al == 1003 && im == 1003, "1000 more keys: %llu allocations", (unsigned long long)al);
     free(t.e);
+
+    // Stand-in images (DM_VK_ZSTAND): the void-extent block, the format classes and the candidate rule
+    uint8_t blk[16], want[16] = {0xFC, 0xFD, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
+    vkz_astc_const(blk, 0, 0, 0, 0xFFFF);
+    CHECK(!memcmp(blk, want, 16), "void-extent (0, 0, 0, 1): %02x %02x %02x .. %02x %02x", blk[0], blk[1], blk[2], blk[14], blk[15]);
+    uint64_t lo = 0; for (int i = 0; i < 8; i++) lo |= (uint64_t)blk[i] << (8 * i);
+    CHECK((lo & 0x1FF) == 0x1FC && !(lo >> 9 & 1) && (lo >> 10 & 3) == 3 && lo >> 12 == 0xFFFFFFFFFFFFFull, "the header's fields: mode 0x1FC, LDR, reserved 11, no extent");
+    vkz_astc_const(blk, 0x1234, 0xABCD, 0, 0);
+    CHECK(blk[8] == 0x34 && blk[9] == 0x12 && blk[10] == 0xCD && blk[11] == 0xAB && !blk[12] && !blk[15], "the colour is UNORM16 little endian, R first");
+    static const uint8_t k_zero[16] = {0xFC, 0xFD, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};   // vka_tex.c k_astc_zero: (0, 0, 0, 0)
+    vkz_astc_const(blk, 0, 0, 0, 0);
+    CHECK(!memcmp(blk, k_zero, 16), "colour (0, 0, 0, 0) is vka_tex.c's ASTC zero block");
+    // VkFormat numbers: R8_UNORM 9, R8_UINT 13, R8_SRGB 15, RGBA8_UNORM 37, RGBA8_UINT 41, R16_UNORM 70, R16_UINT 74, R16_SFLOAT 76, RG16_UNORM 77, RG16_UINT 81, RG16_SFLOAT 83,
+    // R32_UINT 98, R32_SFLOAT 100, B10G11R11 122, D16 124, S8 127, BC4 139, ASTC 12x12 UNORM 183
+    static const uint32_t fl[] = {9, 10, 15, 16, 37, 50, 64, 70, 71, 76, 77, 83, 91, 97, 100, 103, 112, 122, 123, 139, 183};
+    static const uint32_t in[] = {0, 11, 12, 13, 14, 20, 21, 41, 48, 55, 62, 63, 68, 69, 72, 74, 75, 81, 82, 88, 95, 96, 98, 99, 101, 110, 119, 124, 126, 127, 130, 1000340001};
+    for (unsigned i = 0; i < sizeof fl / sizeof *fl; i++) CHECK(vkz_fmt_float(fl[i]), "VkFormat %u is float-class", fl[i]);
+    for (unsigned i = 0; i < sizeof in / sizeof *in; i++) CHECK(!vkz_fmt_float(in[i]), "VkFormat %u is not float-class", in[i]);
+    CHECK(!vkz_fmt_alpha(9) && !vkz_fmt_alpha(77) && !vkz_fmt_alpha(70) && !vkz_fmt_alpha(76) && !vkz_fmt_alpha(122) && !vkz_fmt_alpha(100), "R8, RG16, R16, R16F, B10G11R11, R32F: no alpha");
+    CHECK(vkz_fmt_alpha(37) && vkz_fmt_alpha(44) && vkz_fmt_alpha(64) && vkz_fmt_alpha(97) && vkz_fmt_alpha(109) && vkz_fmt_alpha(145) && vkz_fmt_alpha(183), "RGBA8, BGRA8, RGB10A2, RGBA16F, RGBA32F, BC7, ASTC: alpha");
+    // The terrain targets on Turnip (zero-shared, no colour limit, sparse GPU-written): R8, RG16 and R16 are; the rest are not
+    CHECK(vkz_stand_candidate(1, 0, 1, 0, 9, 0, 0, 1, 0, 0) && vkz_stand_candidate(1, 0, 1, 0, 77, 0, 0, 1, 0, 0) && vkz_stand_candidate(1, 0, 1, 0, 70, 0, 0, 1, 0, 0), "R8, RG16, R16 targets: stand-ins");
+    CHECK(!vkz_stand_candidate(0, 0, 1, 0, 9, 0, 0, 1, 0, 0), "not zero-shared: not");
+    CHECK(!vkz_stand_candidate(1, VKZ_CAP, 1, 0, 9, 0, 0, 1, 0, 0), "a driver with the colour limit (Qualcomm's): not");
+    CHECK(!vkz_stand_candidate(1, 0, 0, 0, 9, 0, 0, 1, 0, 0), "not a sparse GPU-written target: not");
+    CHECK(!vkz_stand_candidate(1, 0, 1, 1, 13, 0, 0, 1, 0, 0) && !vkz_stand_candidate(1, 0, 1, 0, 81, 0, 0, 1, 0, 0), "an integer format: not");
+    CHECK(!vkz_stand_candidate(1, 0, 1, 3, 124, 0, 0, 1, 0, 0), "depth: not");
+    CHECK(!vkz_stand_candidate(1, 0, 1, 0, 37, 0, 0, 1, 0, 0), "RGBA8 (a zero texel reads alpha 0): not");
+    CHECK(!vkz_stand_candidate(1, 0, 1, 0, 9, 1, 0, 1, 0, 0), "3D: not");
+    CHECK(!vkz_stand_candidate(1, 0, 1, 0, 9, 0, 1, 1, 0, 0), "cube-compatible: not");
+    CHECK(!vkz_stand_candidate(1, 0, 1, 0, 9, 0, 0, 4, 0, 0), "multisampled: not");
+    CHECK(!vkz_stand_candidate(1, 0, 1, 0, 9, 0, 0, 1, 1, 0), "storage intent: not");
+    CHECK(!vkz_stand_candidate(1, 0, 1, 0, 9, 0, 0, 1, 0, 2), "a view format list: not");
+    // The fill: one block row of a 16384-wide level is 1,366 blocks (21,856 bytes)
+    CHECK(vkz_stand_rows(16384, 1u << 20) == (1u << 20) / 21856 && vkz_stand_rows(16384, 21856) == 1 && vkz_stand_rows(16384, 21855) == 0, "rows a region takes at 16384");
+    CHECK(vkz_stand_rows(1, 16) == 1 && vkz_stand_rows(12, 16) == 1 && vkz_stand_rows(13, 16) == 0 && vkz_stand_rows(0, 16) == 0, "rows at the smallest levels");
     printf("t_android_zshare: %s\n", fails ? "FAILED" : "ok");
     return fails != 0;
 }

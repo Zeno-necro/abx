@@ -1,5 +1,6 @@
-// The `[mem] rss:` line's parser (dm/gfx/vk_android/vka_rsslog.h; vka_mem.c rss_log): /proc/self/smaps text into categories, and the line built from them.
-// The fixture is smaps as the kernel writes it (fields of one map in order, VmFlags last), with a guest block at 0x7000000000-0x7100000000
+// The `[mem] rss:` line's parser (dm/gfx/vk_android/vka_rsslog.h; vka_mem.c rss_log): /proc/self/smaps text into categories, and the full line built from them; the
+// default line from /proc/self/status's counters. The fixture is smaps as the kernel writes it (fields of one map in order, VmFlags last), with a guest block at
+// 0x7000000000-0x7100000000; the status fixture is a 5.15 kernel's, its fields separated by tabs
 #include <stdio.h>
 #include "../../gfx/vk_android/vka_rsslog.h"
 
@@ -48,6 +49,19 @@ int main(void) {
     CHECK(strstr(b, "smaps_rollup rss 14 pss 9 swap 0 MiB") != NULL, "rollup in the line");
     char small[64]; vkrs_format(small, sizeof small, &s, roll, mi);   // a short buffer is cut, never overrun (ASan checks)
     CHECK(strlen(small) < sizeof small, "bounded");
+    // The default line: /proc/self/status's counters (tab after the colon), the maps thread's count, meminfo as in the full line
+    const char sts[] = "Name:\tdev.nxnative.an\nUmask:\t0077\nState:\tS (sleeping)\nVmPeak:\t140000000 kB\nVmSize:\t130000000 kB\nVmHWM:\t 5000000 kB\nVmRSS:\t 4194304 kB\n"
+                       "RssAnon:\t 3145728 kB\nRssFile:\t  524288 kB\nRssShmem:\t  524288 kB\nVmData:\t90000000 kB\nVmSwap:\t 1048576 kB\nThreads:\t120\n";
+    CHECK(vkrs_kb(sts, "VmRSS") == 4194304 && vkrs_kb(sts, "RssShmem") == 524288 && vkrs_kb(sts, "VmSwap") == 1048576 && vkrs_kb(sts, "Rss") == 0, "status keys with tabs");
+    vkrs_format_status(b, sizeof b, sts, mi, 41234);
+    printf("sample: [dm] [mem] rss: %s\n", b);
+    CHECK(strstr(b, "total 4096 MiB (in swap 1024): anonymous 3072, files 512, shared memory 512 MiB [status]; 41234 maps; MemAvailable 1024 of 11264 MiB, swap in use 3072 of 8192 MiB (zram)") == b, "the default line: %s", b);
+    vkrs_format_status(b, sizeof b, sts, mi, -1);
+    CHECK(!strstr(b, " maps") && strstr(b, "MemAvailable 1024") != NULL, "maps not counted (DM_VK_MAPS=0): no count");
+    vkrs_format_status(b, sizeof b, "", "", -1);
+    CHECK(!strcmp(b, "/proc/self/status not read"), "nothing read: %s", b);
+    vkrs_format_status(small, sizeof small, sts, mi, 41234);
+    CHECK(strlen(small) < sizeof small, "the default line is bounded too");
     printf(fails ? "rsslog: %d failures\n" : "rsslog passed\n", fails);
     return fails != 0;
 }

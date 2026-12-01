@@ -11,6 +11,7 @@
 #include "vka_fd_alias.h"
 #include "vka_tlsig.h"
 #include "vka_auto.h"
+#include "vka_lowram.h"
 _Static_assert(VKA_DRV_QCOM == VK_DRIVER_ID_QUALCOMM_PROPRIETARY && VKA_DRV_TURNIP == VK_DRIVER_ID_MESA_TURNIP, "vka_auto.h driver IDs");
 
 // One "[auto] KEY=value because driver_id=N (name)" line for each automatic default by driver this device takes (vka_auto.h), once per run at device creation; a switch
@@ -251,6 +252,7 @@ static int init_once(void) {
     V.imageless = f12.imagelessFramebuffer;   // (enabled with the rest of f12)
     V.draw_count = f12.drawIndirectCount;
     V.minmax = f12.samplerFilterMinmax;   // (enabled with the rest of f12)
+    V.astc_ldr = f2.features.textureCompressionASTC_LDR;   // (enabled with the rest of f2.features: dci's pNext)
     V.bda = f12.bufferDeviceAddress; V.uab = f12.descriptorBindingSampledImageUpdateAfterBind && f12.descriptorBindingPartiallyBound && f12.runtimeDescriptorArray;
     V.placed = placed && fmp.memoryMapPlaced; V.placed_range = placed && fmp.memoryMapRangePlaced; V.unmap_reserve = placed && fmp.memoryUnmapReserve;
     float prio = 1.f;
@@ -978,17 +980,20 @@ void vka_scratch_retire(uint64_t fence) { retire(0, fence); }
 
 // ---------- Upload batches ----------
 // The first content of an image the replay makes (its upload from guest memory, or its clear) is recorded into a command buffer of its own, an upload batch, instead of
-// the submission being recorded. The batch goes to the queue when its staging passes DM_VK_UPLOAD_BATCH_MB (live, default 64) and always before the replay's next part
+// the submission being recorded. The batch goes to the queue when its staging passes DM_VK_UPLOAD_BATCH_MB (live, default 64; 32 on the 8 GB class, vka_lowram.h vklr_upload_batch_mb) and always before the replay's next part
 // or submission goes (vka_exec.c: chunk, vka_rp_sub_commit), so the queue runs it before every command that uses the image; it ends with a full barrier, whose second
 // scope covers every later submission. Its staging retires when the GPU reaches the batch's value on the upload timeline, not at the fence of the submission it was made
 // in: one submission that makes hundreds of images (Mario Kart World 1.8.0 at boot: 29,000 images, 1.5 GB of staging in one submission) no longer holds all of it.
-// When the batches in flight hold more than DM_VK_UPLOAD_INFLIGHT_MB (live, default 256) of staging, the replay thread waits for the oldest. Only a new image is safe here:
+// When the batches in flight hold more than DM_VK_UPLOAD_INFLIGHT_MB (live, default 256; 128 on the 8 GB class, vklr_upload_inflight_mb) of staging, the replay thread waits for the oldest. Only a new image is safe here:
 // nothing recorded earlier in the submission reads it (a re-upload of a live image stays in the submission, in order with the draws before it). DM_VK_UPLOAD_BATCH=0 (live)
 // records first contents into the submission, as before
 enum { NUP = 16 };
 static struct { VkCommandBuffer cb; uint64_t val; } g_ub[NUP];
 static VkCommandPool g_upool; static uint64_t g_uval; static int g_ui = -1; static unsigned g_unext;   // g_ui: the open batch's slot (-1: none); replay thread only
 static uint64_t g_n_ubatch, g_n_uwait, g_uwait_ns;
+// DM_VK_LOW_RAM for the staging defaults (vka_lowram.h vklr_upload_batch_mb / vklr_upload_inflight_mb): read once, as the part size (vka_mem.c part_min) and the profile's
+// low-RAM keys (vka_tex.c vka_low_ram) read it, so a ctl change of it cannot move the staging defaults alone (docs/env_switches.tsv: read once)
+static int up_low_ram(void) { static _Atomic int v = -2; int r = atomic_load(&v); if (r == -2) { r = VKA_ENV("DM_VK_LOW_RAM", -1); atomic_store(&v, r); } return r; }
 static int up_wait(uint64_t v) {   // 1 = the upload timeline reached v
     if (up_done() >= v) return 1;
     VkSemaphoreWaitInfo wi = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, .semaphoreCount = 1, .pSemaphores = &g_utl, .pValues = &v};
@@ -1013,6 +1018,11 @@ VkCommandBuffer vka_up_begin(void) {
                 VRED_ONCE("upload batches not set up: first contents are recorded into the submission"); g_utl = VK_NULL_HANDLE; failed = 1; return VK_NULL_HANDLE; }
             for (int i = 0; i < NUP; i++) g_ub[i].cb = cbs[i];
             g_upool = p;
+            int lr = up_low_ram(); uint64_t total = vka_mem_total();
+            VLOG("upload batches: %.0f MiB of staging a batch, %.0f MiB in flight (defaults %d / %d: %s; MemTotal %.0f MiB; DM_VK_UPLOAD_BATCH_MB / DM_VK_UPLOAD_INFLIGHT_MB replace them)",
+                 VKA_ENVF("DM_VK_UPLOAD_BATCH_MB", (double)vklr_upload_batch_mb(total, lr)), VKA_ENVF("DM_VK_UPLOAD_INFLIGHT_MB", (double)vklr_upload_inflight_mb(total, lr)),
+                 vklr_upload_batch_mb(total, lr), vklr_upload_inflight_mb(total, lr), !vklr_small(total, lr) ? (!lr ? "DM_VK_LOW_RAM=0" : total ? "MemTotal over 9 GiB" : "MemTotal not known")
+                 : lr > 0 ? "DM_VK_LOW_RAM=1" : "the 8 GB class: MemTotal 9 GiB or less", total / 1048576.0);
         }
         if (vka_hung()) return VK_NULL_HANDLE;
         unsigned k = g_unext % NUP;   // (16 slots: the backpressure below keeps them mostly done)
@@ -1039,7 +1049,8 @@ VkCommandBuffer vka_up_cur(VkCommandBuffer cb) {   // the open batch when cb was
 VkCommandBuffer vka_up_point(VkCommandBuffer cb) {
     if (g_ui < 0 || cb != g_ub[g_ui].cb) return cb;
     pthread_mutex_lock(&g_smu); VkDeviceSize n = g_ubytes; pthread_mutex_unlock(&g_smu);
-    double mb = VKA_ENVF("DM_VK_UPLOAD_BATCH_MB", 64.0);
+    int lr = up_low_ram();
+    double mb = VKA_ENVF("DM_VK_UPLOAD_BATCH_MB", (double)vklr_upload_batch_mb(vka_mem_total(), lr));
     if ((double)n < mb * 1048576.0) return cb;
     vka_up_flush();
     VkCommandBuffer nb = vka_up_begin(); return nb ? nb : up_fallback();
@@ -1076,7 +1087,8 @@ void vka_up_flush(void) {
 // replay thread holds no lock (vka_tex_get after the table lock, chunk, the commit): the present and other threads that take the image table do not wait for the GPU
 void vka_up_throttle(void) {
     if (!g_utl) return;
-    double cap = VKA_ENVF("DM_VK_UPLOAD_INFLIGHT_MB", 256.0) * 1048576.0;
+    int lr = up_low_ram();
+    double cap = VKA_ENVF("DM_VK_UPLOAD_INFLIGHT_MB", (double)vklr_upload_inflight_mb(vka_mem_total(), lr)) * 1048576.0;
     for (;;) {
         uint64_t udone = up_done(), oldest = UINT64_MAX; VkDeviceSize fl = 0;
         pthread_mutex_lock(&g_smu);

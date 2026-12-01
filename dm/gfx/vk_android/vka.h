@@ -91,6 +91,7 @@ typedef struct {
     // instance-rate divisors, logic operations, dual-source blending, geometry and tessellation stages, depth clamp, fill mode lines, wide lines
     int imageless;   // imagelessFramebuffer (Vulkan 1.2): classic render passes need it (DM_VK_CLASSIC_RP)
     int minmax;      // samplerFilterMinmax (Vulkan 1.2): NVN's min / max sampler reduction (vka_tex.c sampler_of)
+    int astc_ldr;    // textureCompressionASTC_LDR (enabled with the rest of the features): stand-in images (vka_tex.c "Stand-in images") need it
     int draw_count;                                 // drawIndirectCount (Vulkan 1.2): an indirect-count multi-draw's count read by the GPU (vka_draw.c vka_mdi_gpu)
     int push_desc, vin_dyn, null_desc, idx8, divisor, logic_op, dual_src, geom, tess, depth_clamp, fill_lines, depth_bias_clamp, multi_vp, a2c;
     int vstores, fstores;   // vertexPipelineStoresAndAtomics, fragmentStoresAndAtomics: texture-use feedback of the pool (vka_tex.c "Texture pool reads") writes from those stages
@@ -251,12 +252,14 @@ typedef struct {
 } vka_fmt;
 int vka_fmt_of(int nvn_format, vka_fmt *f);         // 0 = no Vulkan format (logged once per format)
 // An image's memory (vka_imgmem.c): space in a shared block (blk, at off, units of 256 bytes) or a dedicated allocation (blk NULL, off 0); size = its memory requirements' size
-// z: zero-shared memory (vka_imem_bind_zero; dm is the shared allocation, freed with its last image)
+// z: zero-shared memory (vka_imem_bind_zero; dm is the shared allocation, freed with its last image): 1 a zero-shared image's, 2 a stand-in image's (vka_tex.c "Stand-in images", a table of its own)
 typedef struct { VkDeviceMemory dm; uint64_t off, size; void *blk; uint32_t units; int z; } vka_imem;
 VkResult vka_imem_bind(VkImage img, uint32_t type, const VkMemoryRequirements *mr, vka_imem *m);   // allocated and bound, or the error with nothing allocated
-VkResult vka_imem_bind_zero(VkImage img, uint32_t type, const VkMemoryRequirements *mr, const void *key, uint32_t klen, vka_imem *m, int *fresh);   // bound to the zeroed allocation of its key (vka_zshare.h)
-uint64_t vka_imem_zbytes(void); uint64_t vka_imem_zbytes_nolock(void);   // bytes of the zero-shared allocations
-void vka_imem_zowned(void);   // a zero-shared image got memory of its own (vka_tex.c img_own): counted for the stats line
+// bound to the zeroed allocation of its key (vka_zshare.h); stand: a stand-in image's (its own table, m->z 2)
+VkResult vka_imem_bind_zero(VkImage img, uint32_t type, const VkMemoryRequirements *mr, const void *key, uint32_t klen, vka_imem *m, int *fresh, int stand);
+uint64_t vka_imem_zbytes(void); uint64_t vka_imem_zbytes_nolock(void);   // bytes of the zero-shared allocations (stand-ins' included)
+void vka_imem_zowned(int stand);   // a zero-shared (stand: stand-in) image got memory of its own (vka_tex.c img_own): counted for the stats line
+void vka_imem_sstats(uint64_t *images, uint64_t *allocs, uint64_t *bytes, uint64_t *owned);   // the stand-in images' allocations now, and how many stand-ins got memory of their own
 void vka_imem_free(vka_imem *m);   // after vkDestroyImage, once the GPU is done with the image
 void vka_imem_stats(char *b, size_t n);
 uint64_t vka_imem_allocations(void);   // VkDeviceMemory objects the images hold (blocks + dedicated)
@@ -304,6 +307,12 @@ typedef struct vka_img {
     const void *pool; uint64_t pgen, pfin; int pdead;
     uint8_t dcap;            // a sparse texture's dense image whose finer levels DM_VK_SPARSE_DENSE_MB left out (vka_tex.c dense_floor)
     struct vka_img *zold;    // the zero-shared image it left while a holder had it (vka_tex.c img_own): destroyed once holds drop to 0
+    // A stand-in image (vka_tex.c "Stand-in images", DM_VK_ZSTAND): a zero-shared image whose VkImage is VK_FORMAT_ASTC_12x12_UNORM_BLOCK of the same extent, levels and layers,
+    // filled with constant (0, 0, 0, 1) blocks. f, usage, cflags, vf and fl stay the texture's own (what the real image has and gets at its first write: img_own); only a sampled
+    // view of its own float format may name img (vka_view), every other use gives it the real image first or leaves it out. 2: its real image was refused (no
+    // memory for it; vka_tex.c stand_own, vka_tex_own): the draws stop asking, the write and read paths ask again once a frame (stand_try: the frame of the last refusal).
+    // stand_real: the real image's memory size (the stats)
+    uint8_t stand; uint64_t stand_real, stand_try;
     // Large images (DM_VK_BIGIMG_MB, vka_tex.c "Large images"): draws that bound it for sampling, other textures found over its storage (the first serials)
     uint32_t nsamp, novl; uint64_t ovl[4];
     // A soft texture's image (vka_soft.h, profile tex_soft): base 1, its finest level left out; soft_saved: the storage bytes that level takes (the stats' soft line)
@@ -330,8 +339,17 @@ void vka_tex_drop_pool(const void *pool);            // drop all images belongin
 void vka_img_written_at(vka_img *im, const char *file, int line);
 #define vka_img_written(im) vka_img_written_at(im, __FILE_NAME__, __LINE__)   // (the site is logged for a large image's first write, DM_VK_BIGIMG_MB)
 // Before a write is recorded into im (an attachment, a clear, a copy destination, a storage image): a zero-shared image gets memory of its own, cleared (vka_tex.c img_own).
-// Call it before taking a view of im for the write. Any thread that records (takes the table lock); no render pass may be open in cb unless upload batches are on
-void vka_tex_own(vka_img *im, VkCommandBuffer cb);
+// Call it before taking a view of im for the write. Any thread that records (takes the table lock); no render pass may be open in cb unless upload batches are on.
+// 0: im is a stand-in image still (vka_tex.c "Stand-in images": no memory for its real one): the caller leaves the write out (a zero-shared one's write goes on, as before)
+int vka_tex_own(vka_img *im, VkCommandBuffer cb);
+// Before anything but a sampled view reads im (a copy, blit or resolve source, a readback, an upscaler's input): a stand-in image (vka_tex.c "Stand-in images") gets its real
+// image (vka_tex_own); nothing for any other image. Same rules as vka_tex_own. 0: it is still a stand-in (no memory for the real one): the caller leaves the read out
+int vka_tex_real(vka_img *im, VkCommandBuffer cb);
+// make_images (vka_draw.c): texture ID id, bound with shape dim and sampler ID sid (0: none known), names a stand-in image that binding cannot sample as it is (a view in
+// another format or sampled class, a sampler whose border, reduction or filter would read it differently): 1 = the draw ends its pass and calls vka_tex_id_stand_own (cheap when no stand-in lives)
+int vka_tex_id_stand_rec(int id, uint8_t dim, int sid);
+void vka_tex_id_stand_own(int id, uint8_t dim, int sid, VkCommandBuffer cb);
+void vka_tex_stand_stats(char *b, size_t n);         // stand-in images now: how many, their allocations against what zero-shared images of their own format take, how many made their own
 void vka_lrz_touch(VkCommandBuffer cb, vka_img *cur, int loads);   // Adreno LRZ across depth buffers, before a pass with depth image cur (vka_tex.c, DM_VK_LRZ_TOUCH; no pass open in cb)
 // Before a copy out of im, or into its texture level dst_level (-1: a copy out of it): a soft texture (vka_soft.h) the game copies from, or into at its finest level, is made
 // whole again from its storage and stays whole (vka_tex.c soft_harden). Any thread that records; no render pass may be open in cb unless upload batches are on

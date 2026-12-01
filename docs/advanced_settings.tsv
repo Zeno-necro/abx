@@ -145,6 +145,7 @@ DM_MEM_FILEBACK	advanced	Memory	RAM saver		toggle			game		Game settings > RAM sa
 DM_MEM_FILEBACK_KINDS	developer	Memory			text			both							
 DM_MEM_FILEBACK_MB	developer	Memory			text			both							
 DM_MEM_RSSLOG	developer	Memory			text			both							
+DM_MEM_RSSLOG_FULL	developer	Memory			text			both							
 DM_METAL_CAPTURE	internal	Diagnostics			text			both						Mac or iOS only	
 DM_METAL_HUD	internal	Game			text			both						Mac or iOS only	
 DM_MODULE_ARENA	developer	Memory			text			both							
@@ -772,6 +773,7 @@ DM_VK_ZLOG_MIN	developer	Diagnostics			text			both
 DM_VK_ZSHARE	developer	Graphics			text			both							
 DM_VK_ZSHARE_MAX_MB	developer	Graphics			text		No limit with Turnip, 32 MiB with other drivers	both							
 DM_VK_ZSHARE_MB	developer	Graphics			text			both							
+DM_VK_ZSTAND	advanced	Memory	Stand-ins for empty targets	the game is killed for memory with a Turnip driver (large never-drawn GPU targets take far less)	toggle	Off=0;On=1	Off	both	Experimental, not measured on a phone. A target sampled with a white or transparent border may look different.						
 DM_VSYNC_HZ	developer	Game			text			both							
 DM_WATCH	developer	Diagnostics			text			both							
 DM_WATCH_SAMPLE	internal	Diagnostics			text			both						Mac or iOS only	

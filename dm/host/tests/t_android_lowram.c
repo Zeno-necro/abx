@@ -1,7 +1,8 @@
 // A profile's low-RAM keys (dm/gfx/vk_android/vka_lowram.h): they apply only for a profile that sets them and a MemTotal of 12 GiB or less (the texture cache's 12 GB
 // class, vka_texlimit.h), not when MemTotal is unknown; DM_VK_LOW_RAM=0 turns them off and =1 applies them on any device, never for a profile without them; the image
 // cache's ceiling only lowers the measured limit; the part size of placed pools (vklr_part_default) is the profile's where its keys apply, else 256 for every game at MemTotal
-// 9 GiB or less (or DM_VK_LOW_RAM=1; =0 and MemTotal unknown keep 1024), else 1024
+// 9 GiB or less (or DM_VK_LOW_RAM=1; =0 and MemTotal unknown keep 1024), else 1024; the upload batches' staging (vklr_upload_batch_mb, vklr_upload_inflight_mb) is 32 / 128 MiB
+// on the same class, else 64 / 256
 #include <stdio.h>
 #include "../../gfx/vk_android/vka_lowram.h"
 
@@ -50,6 +51,18 @@ int main(void) {
     CHECK(vklr_part_default(0, 7480 * MIB, 0) == 1024, "DM_VK_LOW_RAM=0 on an 8 GB device keeps 1024");
     CHECK(vklr_part_default(0, 15433 * MIB, 1) == 256 && vklr_part_default(0, 0, 1) == 256, "DM_VK_LOW_RAM=1 on a 16 GB device and with MemTotal not known");
     CHECK(vklr_part_default(256, 11265 * MIB, -1) == 256 && vklr_part_default(512, 7480 * MIB, -1) == 512 && vklr_part_default(128, 15433 * MIB, 1) == 128, "the profile's size wins");
+    // The upload batches' staging (vka_dev.c): 64 / 256 MiB, 32 / 128 on the 8 GB class for every game, by the same class and DM_VK_LOW_RAM as the part size
+    CHECK(vklr_upload_batch_mb(7480 * MIB, -1) == 32 && vklr_upload_inflight_mb(7480 * MIB, -1) == 128, "an 8 GB device takes 32 / 128");
+    CHECK(vklr_upload_batch_mb(9 * GIB, -1) == 32 && vklr_upload_inflight_mb(9 * GIB, -1) == 128, "exactly 9 GiB takes 32 / 128");
+    CHECK(vklr_upload_batch_mb(9 * GIB + 4096, -1) == 64 && vklr_upload_inflight_mb(9 * GIB + 4096, -1) == 256, "just over 9 GiB keeps 64 / 256");
+    CHECK(vklr_upload_batch_mb(11265 * MIB, -1) == 64 && vklr_upload_inflight_mb(11265 * MIB, -1) == 256, "an 11 GiB device (AYN Thor) keeps 64 / 256");
+    CHECK(vklr_upload_batch_mb(0, -1) == 64 && vklr_upload_inflight_mb(0, -1) == 256, "MemTotal not known keeps 64 / 256");
+    CHECK(vklr_upload_batch_mb(7480 * MIB, 0) == 64 && vklr_upload_inflight_mb(7480 * MIB, 0) == 256, "DM_VK_LOW_RAM=0 on an 8 GB device keeps 64 / 256");
+    CHECK(vklr_upload_batch_mb(15433 * MIB, 1) == 32 && vklr_upload_inflight_mb(0, 1) == 128, "DM_VK_LOW_RAM=1 on a 16 GB device and with MemTotal not known");
+    CHECK(VKLR_UPLOAD_BATCH_MB_SMALL < VKLR_UPLOAD_INFLIGHT_MB_SMALL, "a batch is less than the staging in flight, so more than one batch stays on the queue");
+    for (uint64_t t = 0; t <= 16 * GIB; t += 512 * MIB) for (int f = -1; f <= 1; f++)
+        CHECK(vklr_small(t, f) == (vklr_part_default(0, t, f) == VKLR_PART_MB_SMALL) && vklr_small(t, f) == (vklr_upload_batch_mb(t, f) == VKLR_UPLOAD_BATCH_MB_SMALL),
+              "one class for the part size and the staging (MemTotal %llu MiB, force %d)", (unsigned long long)(t >> 20), f);
     CHECK(VKLR_PART_MB_SMALL <= 256, "no larger than the join cap (DM_VK_PLACE_JOIN_MB, 256), so a run across every part of the smallest pool placed by parts can be joined");
     if (!fails) printf("t_android_lowram: ok\n");
     return fails != 0;
