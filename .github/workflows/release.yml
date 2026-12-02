@@ -1,0 +1,26 @@
+# Publishes the APK from a finished "Build APK" run as a pre-release: push a tag v*; the run id is in the tag message's first line, or the latest successful run is taken
+name: Release APK
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          RUN=$(gh run list -w "Build APK" -s success -L 1 --json databaseId -q '.[0].databaseId')
+          gh run download "$RUN" -D apk
+          f=$(find apk -name '*.apk' | head -1); cp "$f" banana-native-mkw-8gb.apk
+          gh release create "$GITHUB_REF_NAME" banana-native-mkw-8gb.apk --prerelease --title "Banana Native mkw-8gb (untested)" --notes "Built from branch mkw-8gb by GitHub Actions run $RUN. UNTESTED pre-release: never run on a device.
+
+          - RAM saver on by default on phones with 9 GB or less, 8 MiB file-backing floor, 256 MiB pool parts, spread texture prunes
+          - Smaller upload staging on 8 GB phones; cheaper once-a-minute memory log line
+          - Advanced > Memory > Stand-ins for empty targets (DM_VK_ZSTAND, off by default): about 800 MiB less GPU memory in Mario Kart World on Turnip
+
+          Installs as a separate app, Banana Native test. Holds no game: prepare your own dump on the phone."
