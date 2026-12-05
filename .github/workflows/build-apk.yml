@@ -35,17 +35,17 @@ jobs:
         working-directory: android/app
         run: |
           mkdir -p "$RUNNER_TEMP/apks"
-          ./gradlew --no-daemon --stacktrace -PnxPackStage="$RUNNER_TEMP/ondev/stage" -PnxMinSdk=33 apk
-          cp out/nxnative-android.apk "$RUNNER_TEMP/apks/banana-native-api33-test.apk"
+          ./gradlew --no-daemon --stacktrace -PnxPackStage="$RUNNER_TEMP/ondev/stage" -PnxApp=mkw8gb '-PnxLabel=Banana Native MKW 8 GB' -PnxMinSdk=33 apk
+          cp out/nxnative-android-mkw8gb.apk "$RUNNER_TEMP/apks/banana-native-api33-test.apk"
       - name: Android 12 / API 31 test APK
         working-directory: android/app
         run: |
-          rm -f out/nxnative-android.apk
-          ./gradlew --no-daemon --stacktrace -PnxPackStage="$RUNNER_TEMP/ondev/stage" -PnxMinSdk=31 apk
-          cp out/nxnative-android.apk "$RUNNER_TEMP/apks/banana-native-android12-api31-test.apk"
+          rm -f out/nxnative-android-mkw8gb.apk
+          ./gradlew --no-daemon --stacktrace -PnxPackStage="$RUNNER_TEMP/ondev/stage" -PnxApp=mkw8gb '-PnxLabel=Banana Native MKW 8 GB' -PnxMinSdk=31 apk
+          cp out/nxnative-android-mkw8gb.apk "$RUNNER_TEMP/apks/banana-native-android12-api31-test.apk"
       - name: Source and checksums
         run: |
-          printf 'commit=%s\nref=%s\napi33_min_sdk=33\nandroid12_min_sdk=31\npackage=dev.nxnative.android (debug-signed test app)\n' "$GITHUB_SHA" "$GITHUB_REF" > "$RUNNER_TEMP/apks/build-info.txt"
+          printf 'commit=%s\nref=%s\napi33_min_sdk=33\nandroid12_min_sdk=31\npackage=dev.nxnative.android.mkw8gb (debug-signed, side-by-side test app)\n' "$GITHUB_SHA" "$GITHUB_REF" > "$RUNNER_TEMP/apks/build-info.txt"
           cd "$RUNNER_TEMP/apks"
           sha256sum *.apk > SHA256SUMS
       - uses: actions/upload-artifact@v4

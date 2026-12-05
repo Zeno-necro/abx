@@ -17,10 +17,10 @@ jobs:
           RUN=$(gh run list -w "Build APK" -s success -L 100 --json databaseId,headSha -q "[.[] | select(.headSha == \"$GITHUB_SHA\")][0].databaseId")
           if [ -z "$RUN" ] || [ "$RUN" = "null" ]; then echo "No successful Build APK run exists for tagged commit $GITHUB_SHA" >&2; exit 1; fi
           gh run download "$RUN" -D apk
-          gh release create "$GITHUB_REF_NAME" apk/*.apk apk/SHA256SUMS apk/build-info.txt --prerelease --title "Banana Native $GITHUB_REF_NAME (device testing required)" --notes "Built from tagged commit $GITHUB_SHA by GitHub Actions run $RUN. These debug-signed APKs are test builds; install separately from any production app. The API 31 APK is experimental Android 12/12L support. Mario Kart World performance, sustained 30 FPS, and Android 12 compatibility have not been verified on an AYN Thor. No game data is included.
+          gh release create "$GITHUB_REF_NAME" apk/*.apk apk/SHA256SUMS apk/build-info.txt --prerelease --title "Banana Native $GITHUB_REF_NAME (device testing required)" --notes "Built from tagged commit $GITHUB_SHA by GitHub Actions run $RUN. These debug-signed APKs install as the separate dev.nxnative.android.mkw8gb test app so an older Banana Native test install and its data are left intact. The API 31 APK is experimental Android 12/12L support. Mario Kart World performance, sustained 30 FPS, and Android 12 compatibility have not been verified on an AYN Thor. No game data is included.
 
           - RAM saver on by default on phones with 9 GB or less, 8 MiB file-backing floor, 256 MiB pool parts, spread texture prunes
           - Smaller upload staging on 8 GB phones; cheaper once-a-minute memory log line
           - Advanced > Memory > Stand-ins for empty targets (DM_VK_ZSTAND) remains off by default; its visual compatibility needs device testing
 
-          The APK package is Banana Native test. No game content is bundled; prepare your own compatible files on-device."
+          The APK label is Banana Native MKW 8 GB. No game content is bundled; prepare your own compatible files on-device."
