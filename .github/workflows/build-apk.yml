@@ -50,6 +50,6 @@ jobs:
           sha256sum *.apk > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: banana-native-apk-${{ github.ref_name }}-${{ github.sha }}
+          name: banana-native-apk-${{ github.sha }}-${{ github.run_id }}
           path: ${{ runner.temp }}/apks/*
           if-no-files-found: error
