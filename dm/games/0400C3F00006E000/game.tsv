@@ -71,7 +71,7 @@ tex_soft	on
 # into a race (open, only with them). The reporter's Snapdragon 8 Gen 3 on Turnip ran 10-20 fps on 0.3.12 and 30-60 with DM_VK_EVENT_WAIT=0. Open: the cost of a cut (not the waits'
 # order) is the cause; DM_VK_EVENT_WAIT=1 honours them for an A/B
 event_wait	off
-option DM_VK_ZSTAND Compact empty terrain targets May save about 0.8 GiB by using smaller blank terrain images on compatible Turnip drivers. This experimental option can cause visual glitches, so turn it off if terrain edges or sampling look wrong. restart
+option	DM_VK_ZSTAND	Compact empty terrain targets	May reduce memory use by replacing some blank terrain images with smaller ones. This experimental option can cause visual glitches; turn it off if terrain edges or sampling look wrong.	restart
 # agl's render buffer binding: Donkey Kong Bananza's clears are wrapped in render conditions; the same engine, not yet checked on this game
 render_cond	on
 # The 3D scenes' size follows the operation mode and the Switch 2 graphics scale, not the window (README, Render resolution): the Android launcher's Game resolution
