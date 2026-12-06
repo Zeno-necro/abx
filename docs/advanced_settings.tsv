@@ -632,6 +632,8 @@ DM_VK_PASS_CLEARS	developer	Graphics			text			both
 DM_VK_PASS_KEEP	developer	Graphics			text			both							
 DM_VK_PCACHE	developer	Diagnostics			text			both							
 DM_VK_PCACHE_KEEP	developer	Memory			text			both							
+DM_VK_PCACHE_QUIET_MAX_S	developer	Memory			text			both							
+DM_VK_PCACHE_QUIET_MS	developer	Memory			text			both							
 DM_VK_PCACHE_SAVE_S	developer	Memory			text			both							
 DM_VK_PCACHE_SAVE_SLOW_S	developer	Memory			text			both							
 DM_VK_PFB_SPV_DIR	internal	Diagnostics			text			both						test harness	

@@ -6,7 +6,7 @@ name: Build APK
 on:
   workflow_dispatch:
   push:
-    branches: [mkw-8gb, thor-perf, codex/android12-mkw-ci]
+    branches: [mkw-8gb, thor-perf, codex/android12-mkw-ci, perf-30fps]
 jobs:
   apk:
     runs-on: ubuntu-24.04

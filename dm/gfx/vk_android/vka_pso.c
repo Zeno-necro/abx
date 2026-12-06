@@ -294,9 +294,21 @@ void vka_pso_save(int force) {
     if (!g_pc) return;
     uint64_t t = now_ns();
     if (force != 1) {
-        if (__atomic_load_n(&g_made, __ATOMIC_RELAXED) == g_saved_at) return;
+        uint64_t made = __atomic_load_n(&g_made, __ATOMIC_RELAXED);
+        // The quiet window (force 0 only: the replay thread's call at each submission). A save serializes the whole cache (vkGetPipelineCacheData, tens of MB) and holds
+        // the driver's cache lock while it does; during a compile burst (an area or a course loading) that lock is what the frame path's next pipeline waits for. So the
+        // periodic save waits until no pipeline has been made for DM_VK_PCACHE_QUIET_MS (default 2000; 0 = off), but never longer than DM_VK_PCACHE_QUIET_MAX_S (default
+        // 120) after the last save (or the first pipeline the window saw), so a run in one long burst still keeps its pipelines. force 2 (a pipeline over 1 s) is not held
+        static uint64_t q_seen, q_seen_ns, q_since;
+        if (force == 0 && made != q_seen) { q_seen = made; q_seen_ns = t; if (!q_since) q_since = t; }
+        if (made == g_saved_at) return;
         int s = force == 2 ? VKA_ENV("DM_VK_PCACHE_SAVE_SLOW_S", 3) : VKA_ENV("DM_VK_PCACHE_SAVE_S", 20); if (s < 1) s = 1;
         if (t - g_save_ns < (uint64_t)s * 1000000000ull) return;
+        if (force == 0) {
+            int qm = VKA_ENV("DM_VK_PCACHE_QUIET_MS", 2000), qx = VKA_ENV("DM_VK_PCACHE_QUIET_MAX_S", 120);
+            uint64_t base = g_save_ns ? g_save_ns : q_since;
+            if (qm > 0 && t - q_seen_ns < (uint64_t)qm * 1000000ull && (qx <= 0 || t - base < (uint64_t)qx * 1000000000ull)) return;
+        }
         g_save_ns = t;
         if (g_sv_up) { pthread_mutex_lock(&g_sv_mu); g_sv_want = 1; pthread_cond_signal(&g_sv_cv); pthread_mutex_unlock(&g_sv_mu); return; }
     }

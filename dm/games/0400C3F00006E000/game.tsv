@@ -57,10 +57,14 @@ shader_note	Mario Kart World shaders
 # The framework is at [[main+0x37c8410]+8] (the race's step loop at main+0x23fd36c reads it there)
 fps_steps	d00e4f399e411d0613aa8d26b1c02fef	0x37c8410	0x8	0x210	0x214
 
-# On an AYN Thor 16 GB (Adreno 740), MKW 1.8.0 at 30 FPS was reported working with Turnip Gen8 V39, no frame generation and a moderate underclock (issue #374; its log was cut while running). A Pro/Max guide also recommends V39. This is a driver-family recommendation for the Thor's A740, not a guarantee for the 8 GB Base; the launcher can select an installed Turnip but does not pin the V39 release.
+# On an AYN Thor 16 GB (Adreno 740), MKW 1.8.0 at 30 FPS was reported working with Turnip Gen8 V39, no frame generation and a moderate underclock (issue #374; its log was cut while running). A Pro/Max guide also recommends V39. This is a driver-family recommendation for the Thor's A740, not a guarantee for the 8 GB Base; the launcher can select an installed Turnip but does not pin the V39 release (README.md, Driver recommendation for AYN Thor / Adreno 740).
 recommend	gpu.vendor=0x5143,gpu.device=0x43050a01,driver.id=8	driver=18
-# The requested target is 30 FPS; the game's profile has fixed two-step pacing for this cap. A Pro/Max MKW guide also uses 30 FPS. Recommend it on the Thor's A740, but do not imply it guarantees 30 on the 8 GB Base.
+# The requested target is 30 FPS; the game's profile has fixed two-step pacing for this cap. A Pro/Max MKW guide also uses 30 FPS. Recommend it on the Thor's A740, but do not imply it guarantees 30 on the 8 GB Base (README.md, Driver recommendation for AYN Thor / Adreno 740).
 recommend	gpu.vendor=0x5143,gpu.device=0x43050a01	fps_cap=30
+# Performance (handheld scale 2, 1280x720) measured +33 % game fps, -29 % GPU time and -22 % recording time against Phone 1080p (handheld scale 0) in the title's 3D scene
+# (README.md, Render resolution: rH0 / rH2; memory hardly changes, -43 MB of images). Recommended on the A740 so a held 30 has headroom in heavy scenes; the default and
+# Quality stay one tap away (Game settings > Resolution; README.md, Resolution presets on the Adreno 740)
+recommend	gpu.vendor=0x5143,gpu.device=0x43050a01	res_preset=performance
 
 # ---- Graphics ----
 # Large block-compressed textures from the game's files kept without their finest level on the Vulkan replay (Android; README, Memory): ported from plumber-racer-2 (MIT,
@@ -81,6 +85,11 @@ render_cond	on
 graphics_scale	2560x1440	1	console
 graphics_scale	1920x1080	0	handheld
 graphics_scale	1280x720	2	handheld
+# Resolution presets (dm/games/README.md res_preset): the window rows above with the game's own scene sizing (default: no RomFS overlay). The first is the default and keeps
+# the start without presets (Phone 1080p: handheld scale 0); Quality is console scale 1 (2048x1152, the game's own). Performance is recommended on the Adreno 740 (recommend rows)
+res_preset	standard	1920x1080	default	Standard
+res_preset	quality	2560x1440	default	Quality
+res_preset	performance	1280x720	default	Performance
 
 # Game settings > Aspect ratio (dm/games/README.md "Aspect ratio without a variant"): the picture shapes the 3D cameras and the 2D layer follow (dm/host/android/mkw_wide.c, patches.py OBS rows).
 # The picture is fitted at that shape (DM_VK_PICTURE_ASPECT) and the cameras take the same ratio; 16:9 stays the default (README.md "Aspect ratio")
