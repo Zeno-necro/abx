@@ -318,6 +318,14 @@ int main(void) {
       { uint64_t tg = vktl_target(lim, 0, &fix, 0);
       CHECK(!vktl_prune_due(lim, lim, tg, 0) && vktl_prune_due(lim + 1, lim, tg, 0) && vktl_prune_due(lim, lim, tg, 1) && !vktl_prune_due(tg, lim, tg, 1) && !vktl_prune_due(lim + 1, 0, tg, 1),
             "a prune is due over the limit, or while a spread one is above its target"); }
+      // DM_VK_PRUNE_FUTILE: a cache pinned over its limit (the log: 1879-1917 MiB of images, limit 1798 MiB, 0.0-0.6 MiB freed a prune) is not pruned every frame
+      CHECK(vktl_prune_futile(1900 * MIB, 1 * MIB, 1798 * MIB, 0, 0) && vktl_prune_futile(1900 * MIB, 1 * MIB, 1798 * MIB, 1, 0),
+            "futile: evicting every candidate still leaves the cache over its limit (also pressed, short of the shrink mark)");
+      CHECK(!vktl_prune_futile(1900 * MIB, 102 * MIB, 1798 * MIB, 0, 0) && !vktl_prune_futile(1900 * MIB, 200 * MIB, 1798 * MIB, 0, 0) && !vktl_prune_futile(1900 * MIB, 3000 * MIB, 1798 * MIB, 0, 0),
+            "not futile: the candidates can bring it to the limit or under (and more candidate bytes than images is no wrap)");
+      CHECK(!vktl_prune_futile(1798 * MIB, 0, 1798 * MIB, 0, 0) && !vktl_prune_futile(1900 * MIB, 0, 0, 0, 0), "not futile at or under the limit, nor with no limit");
+      CHECK(!vktl_prune_futile(1900 * MIB, 1 * MIB, 1798 * MIB, 1, 1) && vktl_prune_futile(1900 * MIB, 1 * MIB, 1798 * MIB, 0, 1),
+            "pressed past the shrink mark: never futile, whatever can go goes");
       CHECK(!vktl_budget_spent(0, 8, ~0ull) && !vktl_budget_spent(5, 0, 9) && !vktl_budget_spent(5, 7, 9) && vktl_budget_spent(5, 8, 5) && !vktl_budget_spent(5, 8, 4),
             "the budget: none at 0, the first eviction always, the clock every 8");
       // The default spreads (VKTL_PRUNE_MS), and a pressed policy prunes straight to its target: the system stalls on memory, the RAM goes back at once

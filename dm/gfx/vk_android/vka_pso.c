@@ -18,6 +18,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/resource.h>
+#include <sys/mman.h>
 #include <errno.h>
 #include <time.h>
 
@@ -162,6 +163,7 @@ static uint64_t g_probe_hit, g_probe_miss, g_probe_miss_ns;          // GPL: the
 static _Atomic uint64_t g_save_ns_total, g_hy_draws, g_pw_wait_ns;
 static void pw_load(void); static void pw_start(void); static int pw_save(void);
 static void *saver_main(void *a);
+static int spec_held(void); static uint64_t pso_fg_made(void);   // (defined with the speculative hold and the asynchronous threads, below)
 static pthread_mutex_t g_save_mu = PTHREAD_MUTEX_INITIALIZER;   // one save at a time (the saver thread, a forced save)
 static pthread_mutex_t g_sv_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_sv_cv = PTHREAD_COND_INITIALIZER; static int g_sv_want, g_sv_up;
 static void pc_open_once(void) {
@@ -239,45 +241,80 @@ static void pc_open_once(void) {
 static void pc_open(void) { static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, pc_open_once); }   // (the prewarm threads it starts call it too: they wait for it)
 // The cache and the prewarm list to their files. vkGetPipelineCacheData runs without g_mu (the cache is internally synchronized): holding it there kept the replay thread's
 // pipeline lookups waiting for a 17 MB copy once a minute
+// DM_VK_PCACHE_MMAP: the cache copied by the driver into tmp's pages (MAP_SHARED), the file's blocks reserved first (posix_fallocate: a full disk is an error here, not a
+// SIGBUS on a page of a sparse file), synced, cut to the copy's size. 1: written (*pn bytes), -1: vkGetPipelineCacheData failed (*pgr; the heap copy would too), 0: the file
+// or the mapping failed (tmp removed; the caller makes the heap copy)
+static int save_mmap(const char *tmp, size_t *pn, VkResult *pgr) {
+    *pn = 0; *pgr = VK_INCOMPLETE;
+    int fd = open(tmp, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0) return 0;
+    void *m = MAP_FAILED; size_t ml = 0, n = 0; int ok = 1; VkResult gr = VK_INCOMPLETE;
+    for (int tr = 0; tr < 3 && gr == VK_INCOMPLETE; tr++) {
+        size_t q = 0; if (vk.vkGetPipelineCacheData(V.dev, g_pc, &q, NULL) || !q) { gr = VK_ERROR_UNKNOWN; break; }
+        if (m != MAP_FAILED) { munmap(m, ml); m = MAP_FAILED; }
+        ml = q + q / 4;
+        if (ftruncate(fd, 0) || posix_fallocate(fd, 0, (off_t)ml)) { ok = 0; break; }
+        m = mmap(NULL, ml, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (m == MAP_FAILED) { ok = 0; break; }
+        n = ml; gr = vk.vkGetPipelineCacheData(V.dev, g_pc, &n, m);
+    }
+    if (ok && gr == VK_SUCCESS && msync(m, ml, MS_SYNC)) ok = 0;
+    if (m != MAP_FAILED) munmap(m, ml);
+    if (ok && gr == VK_SUCCESS && (ftruncate(fd, (off_t)n) || fsync(fd))) ok = 0;
+    if (close(fd)) ok = 0;
+    if (!ok || gr != VK_SUCCESS) { unlink(tmp); n = 0; }
+    *pgr = gr; *pn = n;
+    return !ok ? 0 : gr == VK_SUCCESS ? 1 : -1;
+}
 static void save_now(void) {
     uint64_t t = now_ns();
     uint64_t made = __atomic_load_n(&g_made, __ATOMIC_RELAXED);
-    size_t n = 0; void *d = NULL;
+    size_t n = 0; void *d = NULL; int saved = 0, mapped = 0;
     if (g_pc && g_pc_path[0] && made != g_saved_at) {
-        // The cache grows between the size query and the copy while prewarm and optimizer threads add pipelines: the copy then answers VK_INCOMPLETE with a partial
-        // blob. Tried up to 3 times with a quarter more room; only a complete copy (VK_SUCCESS) is written
+        char tmp[1100]; snprintf(tmp, sizeof tmp, "%s.tmp", g_pc_path);
+        int wr = 0;   // 1: the copy is in tmp, -1: tmp could not be written
         VkResult gr = VK_INCOMPLETE;
-        for (int tr = 0; tr < 3 && gr == VK_INCOMPLETE; tr++) {
-            size_t q = 0; if (vk.vkGetPipelineCacheData(V.dev, g_pc, &q, NULL) || !q) { gr = VK_ERROR_UNKNOWN; break; }
-            n = q + q / 4; free(d); d = malloc(n); if (!d) { gr = VK_ERROR_OUT_OF_HOST_MEMORY; break; }
-            gr = vk.vkGetPipelineCacheData(V.dev, g_pc, &n, d);
-        }
-        if (gr != VK_SUCCESS) { free(d); d = NULL; n = 0; static _Atomic int k; if (atomic_fetch_add(&k, 1) < 4) VRED("pipeline cache not saved: vkGetPipelineCacheData %d after 3 tries (pipelines being added meanwhile); the next save tries again", (int)gr); }
-        if (d) {
-            char tmp[1100]; snprintf(tmp, sizeof tmp, "%s.tmp", g_pc_path);
-            FILE *f = fopen(tmp, "wb");
-            if (f && fwrite(d, 1, n, f) == n && !fclose(f) && !rename(tmp, g_pc_path)) {
-                g_saved_at = made;
-                // Its stamp after it: the shaders it was read with that this library keeps, and those this run made. Written whole or not at all (a stamp that
-                // cannot be written is removed, and the next run starts empty)
-                char sp[1100], st[1200]; snprintf(sp, sizeof sp, "%s.lib", g_pc_path); snprintf(st, sizeof st, "%s.lib.tmp", g_pc_path);
-                size_t nr = 0, tl = 0; vka_pck_ent *run = g_pc_lib ? vka_shader_made(&nr) : NULL;
-                char *txt = g_pc_lib ? vka_pck_format(g_pc_lib, g_pck.dead, g_pck.ent, g_pck.n, run, nr, &tl) : NULL; free(run);
-                FILE *sf = txt ? fopen(st, "wb") : NULL;
-                if (!(sf && fwrite(txt, 1, tl, sf) == tl && !fclose(sf) && !rename(st, sp))) { if (sf) fclose(sf); unlink(st); unlink(sp); }
-                free(txt);
+        // DM_VK_PCACHE_MMAP (default 1): the driver copies straight into the file's pages (save_mmap), so a 70-100 MB cache is not a heap copy of that size (anonymous memory
+        // that went to zram on an 8 GB device mid-race). Any failure of the mapping itself falls back to the heap copy below
+        int mm = VKA_ENV("DM_VK_PCACHE_MMAP", 1) ? save_mmap(tmp, &n, &gr) : 0;
+        if (mm > 0) { wr = 1; mapped = 1; }
+        else if (mm == 0) {
+            // The cache grows between the size query and the copy while prewarm and optimizer threads add pipelines: the copy then answers VK_INCOMPLETE with a partial
+            // blob. Tried up to 3 times with a quarter more room; only a complete copy (VK_SUCCESS) is written
+            gr = VK_INCOMPLETE; n = 0;
+            for (int tr = 0; tr < 3 && gr == VK_INCOMPLETE; tr++) {
+                size_t q = 0; if (vk.vkGetPipelineCacheData(V.dev, g_pc, &q, NULL) || !q) { gr = VK_ERROR_UNKNOWN; break; }
+                n = q + q / 4; free(d); d = malloc(n); if (!d) { gr = VK_ERROR_OUT_OF_HOST_MEMORY; break; }
+                gr = vk.vkGetPipelineCacheData(V.dev, g_pc, &n, d);
             }
-            else { if (f) fclose(f); unlink(tmp); static _Atomic int k; if (atomic_fetch_add(&k, 1) < 2) VRED("pipeline cache not written to %s", g_pc_path); d = NULL; n = 0; }
+            if (gr == VK_SUCCESS) {
+                FILE *f = fopen(tmp, "wb");
+                if (f) { int okw = fwrite(d, 1, n, f) == n; if (fclose(f)) okw = 0; wr = okw ? 1 : -1; } else wr = -1;
+            }
         }
+        if (gr != VK_SUCCESS) { n = 0; static _Atomic int k; if (atomic_fetch_add(&k, 1) < 4) VRED("pipeline cache not saved: vkGetPipelineCacheData %d after 3 tries (pipelines being added meanwhile); the next save tries again", (int)gr); }
+        else if (wr > 0 && !rename(tmp, g_pc_path)) {
+            g_saved_at = made; saved = 1;
+            // Its stamp after it: the shaders it was read with that this library keeps, and those this run made. Written whole or not at all (a stamp that
+            // cannot be written is removed, and the next run starts empty)
+            char sp[1100], st[1200]; snprintf(sp, sizeof sp, "%s.lib", g_pc_path); snprintf(st, sizeof st, "%s.lib.tmp", g_pc_path);
+            size_t nr = 0, tl = 0; vka_pck_ent *run = g_pc_lib ? vka_shader_made(&nr) : NULL;
+            char *txt = g_pc_lib ? vka_pck_format(g_pc_lib, g_pck.dead, g_pck.ent, g_pck.n, run, nr, &tl) : NULL; free(run);
+            FILE *sf = txt ? fopen(st, "wb") : NULL;
+            if (!(sf && fwrite(txt, 1, tl, sf) == tl && !fclose(sf) && !rename(st, sp))) { if (sf) fclose(sf); unlink(st); unlink(sp); }
+            free(txt);
+        }
+        else { unlink(tmp); n = 0; static _Atomic int k; if (atomic_fetch_add(&k, 1) < 2) VRED("pipeline cache not written to %s", g_pc_path); }
+        free(d); d = NULL;
     }
     int keys = pw_save();
     uint64_t dt = now_ns() - t; atomic_fetch_add(&g_save_ns_total, dt);
-    if (d || keys > 0) VLOG("pipeline cache: %zu bytes written to %s (%llu pipelines made this run), prewarm list %d keys, %.0f ms (on the saver thread)", n, g_pc_path[0] ? g_pc_path : "(none)",
-                            (unsigned long long)made, keys, dt / 1e6);
-    free(d);
+    if (saved || keys > 0) VLOG("pipeline cache: %zu bytes written to %s%s (%llu pipelines made this run), prewarm list %d keys, %.0f ms (on the saver thread)", n, g_pc_path[0] ? g_pc_path : "(none)",
+                                mapped ? " through a file mapping" : "", (unsigned long long)made, keys, dt / 1e6);
 }
 static void *saver_main(void *a) {
     (void)a; pthread_setname_np(pthread_self(), "vk-pcache"); vka_fp_host("vk-pcache");
+    setpriority(PRIO_PROCESS, 0, 10);   // under the game's threads, as the prewarm threads: it inherits its creator's nice otherwise (the replay's -8)
     for (;;) {
         pthread_mutex_lock(&g_sv_mu); while (!g_sv_want) pthread_cond_wait(&g_sv_cv, &g_sv_mu); g_sv_want = 0; pthread_mutex_unlock(&g_sv_mu);
         pthread_mutex_lock(&g_save_mu); save_now(); pthread_mutex_unlock(&g_save_mu);
@@ -298,14 +335,29 @@ void vka_pso_save(int force) {
         // The quiet window (force 0 only: the replay thread's call at each submission). A save serializes the whole cache (vkGetPipelineCacheData, tens of MB) and holds
         // the driver's cache lock while it does; during a compile burst (an area or a course loading) that lock is what the frame path's next pipeline waits for. So the
         // periodic save waits until no pipeline has been made for DM_VK_PCACHE_QUIET_MS (default 2000; 0 = off), but never longer than DM_VK_PCACHE_QUIET_MAX_S (default
-        // 120) after the last save (or the first pipeline the window saw), so a run in one long burst still keeps its pipelines. force 2 (a pipeline over 1 s) is not held
-        static uint64_t q_seen, q_seen_ns, q_since;
-        if (force == 0 && made != q_seen) { q_seen = made; q_seen_ns = t; if (!q_since) q_since = t; }
-        if (made == g_saved_at) return;
-        int s = force == 2 ? VKA_ENV("DM_VK_PCACHE_SAVE_SLOW_S", 3) : VKA_ENV("DM_VK_PCACHE_SAVE_S", 20); if (s < 1) s = 1;
+        // 120) after the last save (or the first pipeline the window saw), so a run in one long burst still keeps its pipelines. force 2 (a pipeline over 1 s) is not held by it
+        //
+        // DM_VK_PCACHE_LOAD_HOLD (live, default 1): no save while the speculative hold is on (the replay over its frame budget: a race), a slow pipeline's save (force 2)
+        // deferred at most 60 s for it; the quiet window measures the pipelines the game asked for (frame path and asynchronous threads), not the optimizer's and prewarm's,
+        // which kept it from ever being quiet in a race; and the quiet maximum defaults to 600 s with the RAM saver. Mario Kart World on a base AYN Thor: 69-100 MB saves of
+        // 280-547 ms forced mid-race by the 120 s maximum lined up with 134-293 ms frames. A backgrounded game is saved at once (mtl_drain, force 1), as before
+        static uint64_t q_seen, q_seen_ns, q_since; static _Atomic uint64_t slow_t;
+        int hold = VKA_ENV("DM_VK_PCACHE_LOAD_HOLD", 1) != 0, f = force;
+        uint64_t qmade = hold ? pso_fg_made() : made;
+        if (force == 0 && qmade != q_seen) { q_seen = qmade; q_seen_ns = t; if (!q_since) q_since = t; }
+        if (made == g_saved_at) { atomic_store(&slow_t, 0); return; }
+        if (hold) {
+            int held = spec_held();
+            if (f == 2 && held) { uint64_t z = 0; atomic_compare_exchange_strong(&slow_t, &z, t); }
+            uint64_t st = atomic_load(&slow_t);
+            if (st && (!held || t - st >= 60000000000ull)) { f = 2; atomic_store(&slow_t, 0); }   // the deferred slow pipeline's save: due now
+            else if (held) return;
+        }
+        int s = f == 2 ? VKA_ENV("DM_VK_PCACHE_SAVE_SLOW_S", 3) : VKA_ENV("DM_VK_PCACHE_SAVE_S", 20); if (s < 1) s = 1;
         if (t - g_save_ns < (uint64_t)s * 1000000000ull) return;
-        if (force == 0) {
-            int qm = VKA_ENV("DM_VK_PCACHE_QUIET_MS", 2000), qx = VKA_ENV("DM_VK_PCACHE_QUIET_MAX_S", 120);
+        if (f == 0) {
+            int qm = VKA_ENV("DM_VK_PCACHE_QUIET_MS", 2000), qx = VKA_ENV("DM_VK_PCACHE_QUIET_MAX_S", -12345);   // (unset: 120 s, 600 s with the load hold and the RAM saver)
+            if (qx == -12345) qx = hold && VKA_ENV("DM_VK_RAM_SAVER", 0) >= 1 ? 600 : 120;
             uint64_t base = g_save_ns ? g_save_ns : q_since;
             if (qm > 0 && t - q_seen_ns < (uint64_t)qm * 1000000ull && (qx <= 0 || t - base < (uint64_t)qx * 1000000000ull)) return;
         }
@@ -820,6 +872,7 @@ static int pw_heavy_hold(uint64_t key, uint64_t heavy_ns) {
 // The memory and maps it reads are refreshed at most every 500 ms, by the thread that finds them stale, outside the gate's lock (/proc/self/maps takes milliseconds)
 static uint64_t mem_avail_mb(void);
 int plat_maps_count(int *max);
+int vka_maps_last(int *mx); void vka_maps_kick(void);   // vka_mem.c: the maps thread's last count; a reason for it to count again soon
 static pthread_mutex_t g_gate_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_gate_cv = PTHREAD_COND_INITIALIZER;
 static vkpg_state g_gate; static _Atomic int g_gate_slots = 1, g_gate_slots_logged, g_gate_maps = -1, g_gate_mx; static _Atomic uint64_t g_gate_spec_held; static _Atomic uint64_t g_gate_t, g_gate_frame_wait_ns, g_gate_spec_wait_ns;
 // DM_VK_PSO_SLOTS's default: 1 on Turnip (driverID), 4 elsewhere (vka_psogate.h vkpg_cap_default)
@@ -828,7 +881,15 @@ static int gate_cap(void) { return VKA_ENV("DM_VK_PSO_SLOTS", VKA_ENV("DM_VK_RAM
 static int gate_slots(void) {
     uint64_t t = now_ns(), last = atomic_load(&g_gate_t);
     if ((!last || t - last >= 500000000ull) && atomic_compare_exchange_strong(&g_gate_t, &last, t)) {
-        int mx = 0, maps = plat_maps_count(&mx);
+        // DM_VK_GATE_MAPS_CACHED (live, default 1): the maps thread's last count (vka_mem.c, DM_VK_MAPS) instead of a read of all of /proc/self/maps here (under the
+        // address space's lock, 12-97 ms on a base AYN Thor: twice a second while 120-165 compiles waited all race). Read here as before while there is no count yet
+        // (DM_VK_MAPS=0, before its first scan) or the count is within 10 points of DM_VK_SPEC_MAPS_PCT, where the speculative hold must see it fresh
+        int mx = 0, maps = -1;
+        if (VKA_ENV("DM_VK_GATE_MAPS_CACHED", 1)) {
+            int cmx = 0, c = vka_maps_last(&cmx), sp = VKA_ENV("DM_VK_SPEC_MAPS_PCT", VKPG_SPEC_PCT);
+            if (c >= 0 && cmx > 0 && (sp <= 0 || (long)c * 100 < (long)(sp > 10 ? sp - 10 : 0) * cmx)) { maps = c; mx = cmx; }
+        }
+        if (maps < 0) maps = plat_maps_count(&mx);
         uint64_t av = mem_avail_mb();
         int cap = gate_cap(), n = vkpg_slots(av, maps, mx, cap), was = atomic_exchange(&g_gate_slots, n);
         atomic_store(&g_gate_maps, maps); atomic_store(&g_gate_mx, mx);
@@ -871,6 +932,9 @@ static void gate_leave(int tok) {
     g_gate.busy--; if (tok) g_gate.heavy_busy--;
     pthread_cond_broadcast(&g_gate_cv);
     pthread_mutex_unlock(&g_gate_mu);
+    // more than one compile at a time (gate_cap): the slots follow the maps, so a compile's end (its driver leaves maps behind) has the maps thread count again within
+    // DM_VK_MAPS_PERIOD_S. With one at a time (Turnip, RAM saver Strong) the count bounds no concurrency; its growth still shortens the period (vka_mem.c maps_main)
+    if (VKA_ENV("DM_VK_GATE_MAPS_CACHED", 1) && gate_cap() > 1) vka_maps_kick();
 }
 // A job's shaders against the .heavy list: its pre-rasterization (or compute) shader or its fragment shader
 static int gate_heavy(const vka_shader *pre, const vka_shader *fs) { return (pre && heavy_has(pre->key)) || (fs && heavy_has(fs->key)); }
@@ -889,6 +953,53 @@ static uint64_t gate_hold(int tok, uint64_t key) {
 typedef struct opt_job { struct opt_job *next; gval *g; vka_shader *sh[VKA_NSTAGE]; vka_layout lay; vka_gkey k; } opt_job;
 static opt_job *g_opt_head, **g_opt_tail = &g_opt_head; static pthread_mutex_t g_opt_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_opt_cv = PTHREAD_COND_INITIALIZER;
 static uint64_t g_opt_waiting;
+// The speculative hold (DM_VK_SPEC_HOLD, live; default 1, DM_PERF_EXP: 2): while the replay worker is busy past DM_VK_SPEC_HOLD_PCT (80) % of the frame budget
+// (DM_VK_SPEC_HOLD_BUDGET_US, 33333: 30 frames a second) on a 30-present average, the optimizer (and with 2 the prewarm threads) starts no compile, so its compiles (60-130 ms
+// each on Turnip, nice 10 but on the same cores, with the driver's page faults and maps) do not take the CPU from a frame that is already late; it lets one job through every
+// DM_VK_SPEC_MIN_S (15; 0 never) so the queue drains, and the hold ends after 2 s under 60 %. The optimizer only swaps a linked pipeline for its optimized twin: the same
+// pixels are drawn meanwhile. Prewarm held could leave more draws to the asynchronous threads (skipped until made), hence only with 2. The asynchronous threads and the frame
+// path are never held. Mario Kart World on a base AYN Thor: 53 race long frames with vk-psopt / vk-prewarm / vk-maps among the busiest threads averaged 141.5 ms
+static _Atomic int g_spec_hold; static _Atomic uint64_t g_spec_hold_t0, g_spec_pass_t;
+static int spec_hold_mode(void) { return VKA_ENV("DM_VK_SPEC_HOLD", VKA_ENV("DM_PERF_EXP", 0) ? 2 : 1); }
+static int spec_held(void) { return atomic_load(&g_spec_hold); }   // (vka_pso_save: no periodic pipeline cache save while held, DM_VK_PCACHE_LOAD_HOLD)
+static void spec_hold_set(int on, double avg_ms, double budget_ms, uint64_t frame_ns, const char *why) {
+    uint64_t t = now_ns();
+    if (on) { atomic_store(&g_spec_hold_t0, t); atomic_store(&g_spec_pass_t, t); }
+    if (atomic_exchange(&g_spec_hold, on) == on) return;
+    static _Atomic int nlog; if (atomic_fetch_add(&nlog, 1) >= 256) return;
+    unsigned long long q = (unsigned long long)__atomic_load_n(&g_opt_waiting, __ATOMIC_RELAXED);   // (a log figure: not under g_mu, which a compile's thread may hold)
+    if (on) VLOG("speculative pipeline compiles held (%s): replay worker busy %.1f ms a frame on average, over %d %% of %.1f ms (last present interval %.1f ms); %llu optimizer jobs queued (DM_VK_SPEC_HOLD)",
+                 why, avg_ms, VKA_ENV("DM_VK_SPEC_HOLD_PCT", 80), budget_ms, frame_ns / 1e6, q);
+    else VLOG("speculative pipeline compiles go on (%s) after %.1f s held: replay worker busy %.1f ms a frame on average; %llu optimizer jobs queued (DM_VK_SPEC_HOLD)",
+              why, (t - atomic_load(&g_spec_hold_t0)) / 1e9, avg_ms, q);
+}
+// Once per present, from the replay worker (vka_worker.c): the time it was busy since the last present, and the time between the two presents
+void vka_pso_frame_load(uint64_t busy_ns, uint64_t frame_ns) {
+    static double avg; static int n; static uint64_t low_since;
+    if (!spec_hold_mode()) { if (atomic_load(&g_spec_hold)) spec_hold_set(0, avg / 1e6, 0, frame_ns, "DM_VK_SPEC_HOLD=0"); avg = 0; n = 0; low_since = 0; return; }
+    double b = (double)busy_ns;
+    if (n < 30) { avg = (avg * n + b) / (n + 1); n++; } else avg += (b - avg) / 30.0;
+    int us = VKA_ENV("DM_VK_SPEC_HOLD_BUDGET_US", 33333); if (us < 1000) us = 1000;
+    int pct = VKA_ENV("DM_VK_SPEC_HOLD_PCT", 80); if (pct < 1) pct = 1;
+    double budget = us * 1e3;
+    if (n >= 30 && avg * 100.0 > budget * pct) { low_since = 0; if (!atomic_load(&g_spec_hold)) spec_hold_set(1, avg / 1e6, budget / 1e6, frame_ns, "the replay is over its budget"); }
+    else if (avg * 100.0 < budget * 60) {
+        uint64_t t = now_ns();
+        if (!low_since) low_since = t;
+        else if (t - low_since >= 2000000000ull && atomic_load(&g_spec_hold)) spec_hold_set(0, avg / 1e6, budget / 1e6, frame_ns, "2 s under 60 % of the budget");
+    } else low_since = 0;
+}
+// Before a speculative job: wait while held (prewarm: only with DM_VK_SPEC_HOLD=2), one job through every DM_VK_SPEC_MIN_S
+static void spec_point(int prewarm) {
+    for (;;) {
+        int m = spec_hold_mode();
+        if (!m || (prewarm && m < 2) || !atomic_load(&g_spec_hold)) return;
+        int min_s = VKA_ENV("DM_VK_SPEC_MIN_S", 15); if (min_s < 0) min_s = 0;
+        uint64_t t = now_ns(), last = atomic_load(&g_spec_pass_t), min = (uint64_t)min_s * 1000000000ull;
+        if (min && t - last >= min && atomic_compare_exchange_strong(&g_spec_pass_t, &last, t)) return;
+        usleep(250000); pause_point();
+    }
+}
 static void *opt_main(void *a) {
     (void)a; pthread_setname_np(pthread_self(), "vk-psopt"); vka_fp_host("vk-psopt");
     // Under the game's threads, as the prewarm and asynchronous threads: nothing waits for an optimized pipeline (its linked one draws meanwhile). Before 2026-11-10 it kept
@@ -903,6 +1014,7 @@ static void *opt_main(void *a) {
         pthread_mutex_unlock(&g_opt_mu);
         const vka_shader *pre = j->sh[7] ? j->sh[7] : j->sh[0];
         uint64_t key = pre ? pre->key : (j->sh[1] ? j->sh[1]->key : 0);
+        spec_point(0);   // (held while the replay is over its budget: DM_VK_SPEC_HOLD)
         int tok = gate_enter(0, gate_heavy(pre, j->sh[1]));   // speculative: its linked pipeline draws meanwhile
         gate_hold(tok, key);
         pstate *P = malloc(sizeof *P);
@@ -1166,6 +1278,7 @@ static void *pw_main(void *a) {
         if (!bad) {   // through the gate after the frame's compiles (gate_enter), then held while another build of this shader runs (gate_hold)
             const vka_shader *pre = r.kind == VKA_PW_CS ? sh[5] : r.kind == VKA_PW_MESH ? sh[7] : sh[0];
             uint64_t key = pre ? pre->key : 0;
+            spec_point(1);   // (DM_VK_SPEC_HOLD=2 only)
             tok = gate_enter(0, gate_heavy(pre, r.kind == VKA_PW_CS ? NULL : sh[1]));
             atomic_fetch_add(&g_pw_heavywait_ns, gate_hold(tok, key));
         }
@@ -1230,6 +1343,8 @@ static void busy_wait(gval *g) {
 typedef struct as_job { struct as_job *next; gval *g; size_t len; vka_shader *sh[VKA_NSTAGE]; vka_layout lay; vka_gkey k; uint64_t t0, cost; int cs; } as_job;
 static as_job *g_as_head, **g_as_tail = &g_as_head; static pthread_mutex_t g_as_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_as_cv = PTHREAD_COND_INITIALIZER;
 static _Atomic uint64_t g_as_queued, g_as_made, g_as_skips, g_as_ns, g_as_lat_max_ns; static _Atomic int g_as_depth, g_as_depth_max;
+// The pipelines the game asked for: made on the frame path and on the asynchronous threads (not the optimizer's or prewarm's); vka_pso_save's quiet window (DM_VK_PCACHE_LOAD_HOLD)
+static uint64_t pso_fg_made(void) { return __atomic_load_n(&g_frame_made, __ATOMIC_RELAXED) + atomic_load(&g_as_made); }
 // The queue's order (vka_psogate.h vkpg_take_oldest): the job of least predicted cost first, the oldest in its turn. DM_VK_PSO_ORDER=0 (restart): arrival order, as
 // before 2026-11-11. DM_VK_PSO_FAIR_MS (restart, 2000; 0 never): how long the oldest job waits before it takes turns with the cheapest. Under g_as_mu: g_as_credit (ns)
 static int g_as_order = -1; static uint64_t g_as_fair_ns; static int64_t g_as_credit; static uint64_t g_as_cheap_n, g_as_old_n, g_as_lat_cheap_ns, g_as_lat_old_ns;

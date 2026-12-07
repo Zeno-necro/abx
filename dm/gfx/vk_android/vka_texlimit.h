@@ -150,6 +150,13 @@ static inline int vktl_guard_ws(const vktl_cfg *c, int pinned, uint64_t total_by
 // A prune spread over frames (DM_VK_PRUNE_MS: a budget of replay-thread time a frame gives to evictions). A miss prunes when the cache is over its limit, or when the
 // last prune ran out of its frame's budget (more) before the cache was down to its target (vktl_target's value, given by the caller)
 static inline int vktl_prune_due(uint64_t total, uint64_t limit, uint64_t target, int more) { return limit && (total > limit || (more && total > target)); }
+// Whether a prune cannot bring the cache under its limit (DM_VK_PRUNE_FUTILE): what is over it is pinned by images in use, GPU-written or sparse, and evicting every
+// candidate (evictable: an upper bound of their bytes) still leaves more than the limit. Such a prune only evicts the few images the game uses every so many frames,
+// which are made again from the same storage at their next use: the cache evicted and remade them every frame. Never while the policy is pressed past its shrink mark
+// (the system stalls on memory: whatever can go goes, as before)
+static inline int vktl_prune_futile(uint64_t total, uint64_t evictable, uint64_t limit, int pressed, int shrink) {
+    return !(pressed && shrink) && limit && total > limit && vktl_sub(total, evictable) > limit;
+}
 // DM_VK_PRUNE_MS's default: 3 ms a frame (8 evictions a frame on Turnip on aarch64 Linux, no frame held by a prune; docs/reference/memory.md "A texture cache prune that holds one frame for a second")
 #define VKTL_PRUNE_MS 3
 // The frame's budget in ns for a switch of ms (0 or less: none, the prune goes straight to its target). None while the policy is pressed (vktl_psi_update), not only past

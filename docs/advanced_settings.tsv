@@ -537,6 +537,7 @@ DM_VK_FSR3_SHARP	developer	Graphics			text			both
 DM_VK_FSR3_WAVE	developer	Diagnostics			text		1 (quad shuffles) with Turnip, 0 with other drivers	both							
 DM_VK_FSR_SHARP	developer	Graphics			text			both							
 DM_VK_GATE_EVENT	developer	Graphics			text			both							
+DM_VK_GATE_MAPS_CACHED	developer	Performance			text			both							
 DM_VK_GMEM_REACH	developer	Diagnostics			text			both							
 DM_VK_GPL	developer	Graphics			text			both							
 DM_VK_GPL_GIVEUP	developer	Graphics			text			both							
@@ -570,6 +571,7 @@ DM_VK_GS_FILL	developer	Graphics			text		1 with Qualcomm's driver, 0 with others
 DM_VK_GS_LINK	developer	Graphics			text			both							
 DM_VK_GS_SPV	internal	Diagnostics			text			both						test harness	
 DM_VK_GUEST_FPCR	developer	Diagnostics			text			both							
+DM_VK_GW_INDEX	developer	Graphics			text			both							
 DM_VK_GW_SORT_KEEP	developer	Graphics			text			both							
 DM_VK_GW_STAB	developer	Graphics			text			both							
 DM_VK_HANG_EXIT	developer	Graphics			text			both							
@@ -597,11 +599,13 @@ DM_VK_LOG	internal	Diagnostics			text			both						Mac or iOS only
 DM_VK_LOW_RAM	developer	Memory			text			both							
 DM_VK_LRZ_TOUCH	developer	Graphics			text			both							
 DM_VK_MAPS	developer	Graphics			text			both							
+DM_VK_MAPS_ADAPT	developer	Performance			text			both							
 DM_VK_MAPS_BUDGET	developer	Graphics			text			both							
 DM_VK_MAPS_CACHE	developer	Diagnostics			text			both							
 DM_VK_MAPS_COMPACT	developer	Graphics			text			both							
 DM_VK_MAPS_COMPACT_N	developer	Graphics			text			both							
 DM_VK_MAPS_HIST	developer	Diagnostics			text			both							
+DM_VK_MAPS_IDLE_S	developer	Diagnostics			text			both							
 DM_VK_MAPS_PERIOD_S	developer	Diagnostics			text			both							
 DM_VK_MDI_GPU	developer	Graphics			text			both							
 DM_VK_MEMLOG	developer	Diagnostics			text			both							
@@ -644,6 +648,8 @@ DM_VK_PASS_CLEARS	developer	Graphics			text			both
 DM_VK_PASS_KEEP	developer	Graphics			text			both							
 DM_VK_PCACHE	developer	Diagnostics			text			both							
 DM_VK_PCACHE_KEEP	developer	Memory			text			both							
+DM_VK_PCACHE_LOAD_HOLD	developer	Memory			text			both							
+DM_VK_PCACHE_MMAP	developer	Memory			text			both							
 DM_VK_PCACHE_QUIET_MAX_S	developer	Memory			text			both							
 DM_VK_PCACHE_QUIET_MS	developer	Memory			text			both							
 DM_VK_PCACHE_SAVE_S	developer	Memory			text			both							
@@ -651,6 +657,7 @@ DM_VK_PCACHE_SAVE_SLOW_S	developer	Memory			text			both
 DM_VK_PFB_SPV_DIR	internal	Diagnostics			text			both						test harness	
 DM_VK_PICTURE_ASPECT	developer	Graphics			text			both							
 DM_VK_PICTURE_SIZE	developer	Graphics			text			both							
+DM_VK_PIN_BG	developer	Graphics			text			both							
 DM_VK_PLACED	developer	Diagnostics			text			both							
 DM_VK_PLACED_PROBE	developer	Graphics			text			both							
 DM_VK_PLACE_GRANULE_MB	developer	Diagnostics			text			both							
@@ -680,6 +687,7 @@ DM_VK_PREWARM_SEED	developer	Graphics			text			both
 DM_VK_PREWARM_WHY	developer	Diagnostics			text			both							
 DM_VK_PRIME	developer	Graphics			text			both							
 DM_VK_PROF	developer	Diagnostics			text			both							
+DM_VK_PRUNE_FUTILE	developer	Graphics			text			both							
 DM_VK_PRUNE_MS	developer	Graphics			text		3 ms a frame; none while the system stalls on memory	both							
 DM_VK_PSO_ASYNC	advanced	Performance	Background pipelines		toggle			game		Game settings > Background pipelines					
 DM_VK_PSO_FAIR_MS	developer	Performance			text			both							
@@ -699,6 +707,7 @@ DM_VK_RC_QUERY_MEM	developer	Diagnostics			text			both
 DM_VK_RD_SPLIT	developer	Graphics			text			both							
 DM_VK_RD_TOUCH	developer	Graphics			text			both							
 DM_VK_READTEXELS	developer	Graphics			text			both							
+DM_VK_REDIRTY_INDEX	developer	Graphics			text			both							
 DM_VK_REMAP_SPV	internal	Diagnostics			text			both						test harness	
 DM_VK_REPLAY_NICE	developer	Graphics			text			both							
 DM_VK_ROWS	developer	Graphics			text			both							
@@ -726,7 +735,11 @@ DM_VK_SPARSE_LEVELS	developer	Graphics			text			both
 DM_VK_SPARSE_RES	developer	Graphics			text			both							
 DM_VK_SPARSE_RES_MB	developer	Graphics			text			both							
 DM_VK_SPEC_FOLD	developer	Graphics			text			both							
+DM_VK_SPEC_HOLD	developer	Performance			text			both							
+DM_VK_SPEC_HOLD_BUDGET_US	developer	Performance			text			both							
+DM_VK_SPEC_HOLD_PCT	developer	Performance			text			both							
 DM_VK_SPEC_MAPS_PCT	developer	Graphics			text			both							
+DM_VK_SPEC_MIN_S	developer	Performance			text			both							
 DM_VK_SPV_DIR	internal	Diagnostics			text			both						test harness	
 DM_VK_SPV_OVERRIDE	developer	Diagnostics			text			both							
 DM_VK_STATS	developer	Diagnostics			text			both							
@@ -752,6 +765,7 @@ DM_VK_TEX_STATS_DRAWS	developer	Diagnostics			text			both
 DM_VK_TEX_STATS_LINES	developer	Diagnostics			text			both							
 DM_VK_TEX_STATS_TABLE	developer	Diagnostics			text			both							
 DM_VK_TEX_TRACK	developer	Diagnostics			text			both							
+DM_VK_TGEN_KEEP	developer	Graphics			text			both							
 DM_VK_TL_HOST	developer	Graphics			text			both							
 DM_VK_TL_POLL	developer	Diagnostics			text			both							
 DM_VK_TSCAL	developer	Diagnostics			text			both							
@@ -777,6 +791,7 @@ DM_VK_VEGETATION	advanced	Graphics	Full vegetation		toggle			game		Game settings
 DM_VK_VIEW_LEARN	developer	Graphics			text			both							
 DM_VK_VIN_DYN	developer	Graphics			text		On where the device has it; off with Qualcomm's driver before 512.800	both							
 DM_VK_VIN_SKIP	developer	Graphics			text			both							
+DM_VK_WBF_LIST	developer	Graphics			text			both							
 DM_VK_WB_FOLLOW	developer	Graphics			text			both							
 DM_VK_WORKER	developer	Graphics			text			both							
 DM_VK_WORKER_FRAMES	developer	Memory			text			both							

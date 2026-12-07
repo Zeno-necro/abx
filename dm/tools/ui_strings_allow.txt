@@ -280,3 +280,25 @@ main/java/dev/nxnative/android/PackUi.java	# the game and the profile inputs thi
 ondevice/java/dev/nxnative/android/Ondevice.java	 moved in, no check
 ondevice/java/dev/nxnative/android/Ondevice.java	; the sampled check decides)
 main/java/dev/nxnative/android/SelftestActivity.java	DM_VK_DRIVER=
+
+# Stays English on purpose: the test app's GitHub test-build updater (ForkUpdater; debug-signed side-by-side test APKs only, never the release app)
+main/java/dev/nxnative/android/ForkUpdater.java	An update check or download is already running
+main/java/dev/nxnative/android/ForkUpdater.java	 for a newer build…
+main/java/dev/nxnative/android/ForkUpdater.java	Checking 
+main/java/dev/nxnative/android/ForkUpdater.java	 is this build (
+main/java/dev/nxnative/android/ForkUpdater.java	Up to date: 
+main/java/dev/nxnative/android/ForkUpdater.java	Updates
+main/java/dev/nxnative/android/ForkUpdater.java	Update available
+main/java/dev/nxnative/android/ForkUpdater.java	Update
+main/java/dev/nxnative/android/ForkUpdater.java	Skip this version
+main/java/dev/nxnative/android/ForkUpdater.java	Later
+main/java/dev/nxnative/android/ForkUpdater.java	Starting…
+main/java/dev/nxnative/android/ForkUpdater.java	Cancel
+main/java/dev/nxnative/android/ForkUpdater.java	Downloading 
+main/java/dev/nxnative/android/ForkUpdater.java	Update not installed
+main/java/dev/nxnative/android/ForkUpdater.java	Open release page
+main/java/dev/nxnative/android/ForkUpdater.java	Check for test builds
+main/java/dev/nxnative/android/ForkUpdater.java	Update repository
+main/java/dev/nxnative/android/ForkUpdater.java	Update repository (owner/name)
+main/java/dev/nxnative/android/ForkUpdater.java	Default
+main/java/dev/nxnative/android/ForkUpdater.java	Check test builds now

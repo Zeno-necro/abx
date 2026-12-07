@@ -31,6 +31,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <stdarg.h>
 #include <unistd.h>
@@ -1461,7 +1462,7 @@ static void maps_hist_log(const mscan *m, int pct, int step, int hist_pct, uint6
     void vka_pso_builds_log(void); vka_pso_builds_log();   // the compiles running now (the driver's compiler is the suspect for the scudo secondary maps)
     armed = 0; last_step = step; last_ns = now;
 }
-static void maps_tick(int *line_due) {
+static int maps_tick(int *line_due) {   // 1: it acted (blocks made coarser, compaction, protections released)
     static uint64_t last_compact_ns, last_line_ns; static int last_step = -1, nred_read, nred_cover;
     int mx = 0; plat_maps_count(&mx);   // (vm.max_map_count, read once)
     uint8_t *gb; size_t gs; void svc_guest_range(uint8_t **base, size_t *size); svc_guest_range(&gb, &gs);
@@ -1472,7 +1473,7 @@ static void maps_tick(int *line_due) {
     pthread_rwlock_unlock(&g_rw);
     int hist_pct = VKA_ENV("DM_VK_MAPS_HIST", 40);
     mscan m; uint64_t t0 = mono_ns();
-    if (!maps_scan(&m, nseg, (uintptr_t)gb, (uintptr_t)gb + gs, hist_pct > 0 ? &g_ms_hist : NULL, hist_pct > 0 ? &g_ms_ghist : NULL) || !m.total) { if (!nred_read++) VRED("memory maps: /proc/self/maps could not be read: the maps budget is off"); return; }
+    if (!maps_scan(&m, nseg, (uintptr_t)gb, (uintptr_t)gb + gs, hist_pct > 0 ? &g_ms_hist : NULL, hist_pct > 0 ? &g_ms_ghist : NULL) || !m.total) { if (!nred_read++) VRED("memory maps: /proc/self/maps could not be read: the maps budget is off"); return 0; }
     double scan_ms = (mono_ns() - t0) / 1e6;
     atomic_store(&g_maps_n, (int)m.total); atomic_store(&g_maps_max, mx);
     int pct = (int)(m.total * 100 / mx), step = pct / 10, act = 0;
@@ -1510,14 +1511,40 @@ static void maps_tick(int *line_due) {
         last_line_ns = now; last_step = step; *line_due = 0;
     }
     maps_hist_log(&m, pct, step, hist_pct, now);
+    return act;
 }
+// The last count for other readers (the pipeline-compile gate, vka_pso.c gate_slots): the maps at the last scan (-1: none yet, or DM_VK_MAPS=0), *mx vm.max_map_count
+int vka_maps_last(int *mx) { if (mx) *mx = atomic_load(&g_maps_max); return atomic_load(&g_maps_n); }
+// A reason to count again soon (DM_VK_MAPS_ADAPT): something that adds maps happened (a background pipeline compile ended with more than one allowed at once, vka_pso.c gate_leave). The next scan comes
+// DM_VK_MAPS_PERIOD_S after the last one instead of DM_VK_MAPS_IDLE_S
+static _Atomic int g_maps_kick;
+void vka_maps_kick(void) { atomic_store_explicit(&g_maps_kick, 1, memory_order_relaxed); }
+// The scan's period (DM_VK_MAPS_ADAPT, default 1): each scan reads all of /proc/self/maps under the address space's lock (12-97 ms on a base AYN Thor with Mario Kart World,
+// 16.6k maps), so it runs every DM_VK_MAPS_PERIOD_S (5) only while it matters: the count at 40 % of vm.max_map_count or more (where the dirty tracker's blocks start to grow,
+// 10 points under the speculative compiles' hold), climbing faster than 2000 maps per 30 s, the scan acting (blocks, compaction), or a kick (vka_maps_kick); otherwise every
+// DM_VK_MAPS_IDLE_S (30). The wait is slept a second at a time so a kick ends an idle one once DM_VK_MAPS_PERIOD_S has passed. DM_VK_MAPS_ADAPT=0: every DM_VK_MAPS_PERIOD_S
 static void *maps_main(void *arg) {
     (void)arg; pthread_setname_np(pthread_self(), "vk-maps");
-    int line_due = 1;
+    setpriority(PRIO_PROCESS, 0, 10);   // this thread (Linux: per-thread nice), under the game's threads: it inherits its creator's nice otherwise
+    int line_due = 1, next = 0, was_idle = 0, nlog = 0; long prev = -1; uint64_t prev_t = 0;
     for (;;) {
         int s = VKA_ENV("DM_VK_MAPS_PERIOD_S", 5); if (s < 1) s = 1;
-        sleep((unsigned)s);
-        maps_tick(&line_due);
+        int adapt = VKA_ENV("DM_VK_MAPS_ADAPT", 1);
+        if (!adapt) sleep((unsigned)s);   // (as before)
+        else { int w = next > s ? next : s; for (int k = 0; k < w; k++) { if (k >= s && atomic_load_explicit(&g_maps_kick, memory_order_relaxed)) break; sleep(1); } }
+        int act = maps_tick(&line_due);
+        if (!adapt) { next = 0; prev = -1; continue; }
+        int kick = atomic_exchange(&g_maps_kick, 0);
+        int n = atomic_load(&g_maps_n), mx = atomic_load(&g_maps_max); uint64_t t = mono_ns();
+        long grow30 = prev >= 0 && n >= 0 && t > prev_t ? (long)((double)(n - prev) * 30e9 / (double)(t - prev_t)) : 0;
+        int idle_s = VKA_ENV("DM_VK_MAPS_IDLE_S", 30); if (idle_s < s) idle_s = s;
+        int busy = n < 0 || mx <= 0 || prev < 0 || act || kick || (long)n * 100 >= 40L * mx || grow30 > 2000;
+        next = busy ? s : idle_s;
+        if (n >= 0) { prev = n; prev_t = t; }
+        if (!busy != was_idle && nlog < 64) { nlog++;
+            VLOG("memory maps: counted every %d s from now (%d of %d, %ld per 30 s%s; DM_VK_MAPS_ADAPT)", next, n, mx, grow30,
+                 busy ? (act ? ", the scan acted" : kick ? ", a compile ended" : (long)n * 100 >= 40L * mx ? ", at 40 % or more" : ", climbing") : ", under 40 % and steady"); }
+        was_idle = !busy;
     }
     return NULL;
 }

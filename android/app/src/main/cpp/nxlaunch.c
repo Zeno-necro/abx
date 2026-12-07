@@ -578,32 +578,45 @@ static int uclamp_min_set(int tid, uint32_t v) {   // 0, or the errno
 #endif
 }
 static int g_uc_tid;   // the replay thread given uclamp_min by DM_VK_PRIME=2 (cleared again when the mode changes)
-static int prime_place(int mode, const cpu_set_t *fast, const cpu_set_t *mid) {
-    static cpu_set_t wide, back; static int ready, rtid, uc_logged, wlog; static unsigned long long rwait; static uint64_t rt_ns;
-    if (!ready) {
-        int n = (int)sysconf(_SC_NPROCESSORS_CONF); if (n > CPU_SETSIZE) n = CPU_SETSIZE;
-        cpu_set_t little; CPU_ZERO(&little);
-        for (int c = 0; c < n; c++) if (!CPU_ISSET(c, fast) && !CPU_ISSET(c, mid)) CPU_SET(c, &little);
-        CPU_OR(&wide, fast, mid); CPU_OR(&back, mid, &little);
-        ready = 1;
-    }
-    // Widen: the replay waited for its core(s), or the prime core is capped below the middle cluster
+// The sets and tables both placements share (DM_VK_PRIME above, and DM_VK_PIN_BG below): wide = fast | middle (the replay widened), back = middle | small (the background
+// threads, never the fast cores); fg the frame's helper threads (the middle cluster), bg the background ones
+static cpu_set_t g_pl_wide, g_pl_back; static int g_pl_ready;
+static const char *const g_pl_fg[] = {"vk-enc", "vk-complete", "vk-tlsig", "vk-present", "vk-upload", "vk-upasync", NULL};
+static const char *const g_pl_bg[] = {"vk-psoasync", "vk-prewarm", "vk-psopt", "vk-pcache", "vk-rss", "vk-maps", NULL};
+static void pl_sets(const cpu_set_t *fast, const cpu_set_t *mid) {
+    if (g_pl_ready) return;
+    int n = (int)sysconf(_SC_NPROCESSORS_CONF); if (n > CPU_SETSIZE) n = CPU_SETSIZE;
+    cpu_set_t little; CPU_ZERO(&little);
+    for (int c = 0; c < n; c++) if (!CPU_ISSET(c, fast) && !CPU_ISSET(c, mid)) CPU_SET(c, &little);
+    CPU_OR(&g_pl_wide, fast, mid); CPU_OR(&g_pl_back, mid, &little);
+    g_pl_ready = 1;
+}
+// The replay thread's wait for a core (/proc/self/task/<tid>/schedstat, the second field: run_delay in ns) since the last placement: 1 when it grew more than 30 ms a second
+// (about 1 ms a frame at 30 fps). g_pl_rtid is the replay thread the last placement saw (0: none yet)
+static int g_pl_rtid; static unsigned long long g_pl_rwait; static uint64_t g_pl_rt_ns;
+static uint64_t pl_now(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec; }
+static int replay_widen(uint64_t now) {
     int widen = 0;
-    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); uint64_t now = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
-    if (rtid > 0) {
-        char path[64]; snprintf(path, sizeof path, "/proc/self/task/%d/schedstat", rtid);
+    if (g_pl_rtid > 0) {
+        char path[64]; snprintf(path, sizeof path, "/proc/self/task/%d/schedstat", g_pl_rtid);
         FILE *f = fopen(path, "r"); unsigned long long run = 0, wait = 0; int ok = 0;
         if (f) { ok = fscanf(f, "%llu %llu", &run, &wait) == 2; fclose(f); }
-        if (ok && rt_ns && now > rt_ns && wait >= rwait && (wait - rwait) * 1000ull > (unsigned long long)(now - rt_ns) * 30ull) widen = 1;
-        if (ok) { rwait = wait; rt_ns = now; } else rt_ns = 0;
+        if (ok && g_pl_rt_ns && now > g_pl_rt_ns && wait >= g_pl_rwait && (wait - g_pl_rwait) * 1000ull > (unsigned long long)(now - g_pl_rt_ns) * 30ull) widen = 1;
+        if (ok) { g_pl_rwait = wait; g_pl_rt_ns = now; } else g_pl_rt_ns = 0;
     }
+    return widen;
+}
+static void pl_seen_replay(int rt) { if (rt != g_pl_rtid) { g_pl_rtid = rt; g_pl_rt_ns = 0; } }   // a new replay thread: its wait from the next placement
+static int prime_place(int mode, const cpu_set_t *fast, const cpu_set_t *mid) {
+    static int uc_logged, wlog;
+    pl_sets(fast, mid);
+    // Widen: the replay waited for its core(s), or the prime core is capped below the middle cluster
+    int widen = replay_widen(pl_now());
     int pc = first_cpu(fast), mc = first_cpu(mid);
     long pmax = pc >= 0 ? cpu_khz_of(pc, "scaling_max_freq") : 0, mmax = mc >= 0 ? cpu_khz_of(mc, "scaling_max_freq") : 0;
     if (pmax > 0 && mmax > 0 && pmax < mmax) widen |= 2;
     if (mode == 1 && widen != wlog) { wlog = widen; fprintf(stderr, "[nxlaunch] DM_VK_PRIME: the replay thread %s\n", !widen ? "on the prime core(s) again" : widen & 2 ? "widened to prime plus middle (the prime core's clock is capped below the middle cluster's)" : "widened to prime plus middle (it waited for a core)"); }
     DIR *d = opendir("/proc/self/task"); if (!d) return 0;
-    static const char *const fg[] = {"vk-enc", "vk-complete", "vk-tlsig", "vk-present", "vk-upload", "vk-upasync", NULL};
-    static const char *const bg[] = {"vk-psoasync", "vk-prewarm", "vk-psopt", "vk-pcache", "vk-rss", NULL};
     int placed = 0, rt = 0; struct dirent *e;
     while ((e = readdir(d))) {
         int tid = atoi(e->d_name); if (tid <= 0) continue;
@@ -622,11 +635,11 @@ static int prime_place(int mode, const cpu_set_t *fast, const cpu_set_t *mid) {
                 }
                 continue;
             }
-            to = widen ? &wide : fast;
+            to = widen ? &g_pl_wide : fast;
         } else if (!strncmp(name, "0x", 2)) to = mid;
         else {
-            for (int k = 0; fg[k] && !to; k++) if (!strcmp(name, fg[k])) to = mid;
-            for (int k = 0; bg[k] && !to; k++) if (!strcmp(name, bg[k])) to = &back;
+            for (int k = 0; g_pl_fg[k] && !to; k++) if (!strcmp(name, g_pl_fg[k])) to = mid;
+            for (int k = 0; g_pl_bg[k] && !to; k++) if (!strcmp(name, g_pl_bg[k])) to = &g_pl_back;
         }
         if (!to) continue;
         cpu_set_t cur;
@@ -634,7 +647,53 @@ static int prime_place(int mode, const cpu_set_t *fast, const cpu_set_t *mid) {
         if (!sched_setaffinity(tid, sizeof *to, to)) placed++;
     }
     closedir(d);
-    if (rt != rtid) { rtid = rt; rt_ns = 0; }   // a new replay thread: its wait from the next placement
+    pl_seen_replay(rt);
+    return placed;
+}
+// DM_VK_PIN_BG (default 1; read at each placement; 0: the Use fast cores placement below as it was): with a middle cluster, Use fast cores also places the threads it left on
+// every core, so none of them takes the replay's fast core: the frame's helper threads (g_pl_fg) on the middle cluster, the background ones (g_pl_bg: pipeline builds, prewarm,
+// the cache saver, the memory counters) on the middle and small cores, and the replay widens to fast plus middle until the next placement when it waited for a core more than
+// 30 ms a second (replay_widen; the pace line's 'replay ... waited for a core' was 5-17 ms a frame in MKW with the background builds on the prime core). Without a middle
+// cluster: as with 0. A thread keeps its cores after a live change to 0 until the next start
+static void pl_note(char *buf, size_t cap, const char *name) {   // a name once into the first placement's log line
+    size_t l = strlen(name), bl = strlen(buf);
+    for (const char *p = buf; (p = strstr(p, name)); p += l) if ((p == buf || p[-1] == ' ') && (p[l] == ' ' || !p[l])) return;
+    if (bl + l + 2 < cap) { if (bl) buf[bl++] = ' '; memcpy(buf + bl, name, l + 1); }
+}
+static int pin_bg_place(const cpu_set_t *fast, const cpu_set_t *mid) {
+    static int wlog, logged;
+    pl_sets(fast, mid);
+    int widen = replay_widen(pl_now());
+    if (widen != wlog) { wlog = widen; fprintf(stderr, "[nxlaunch] DM_VK_PIN_BG: the replay thread %s\n", widen ? "widened to fast plus middle (it waited for a core)" : "on the fast core(s) again"); }
+    DIR *d = opendir("/proc/self/task"); if (!d) return 0;
+    char lf[160] = "", lm[256] = "", lb[256] = ""; int games = 0;
+    int placed = 0, rt = 0; struct dirent *e;
+    while ((e = readdir(d))) {
+        int tid = atoi(e->d_name); if (tid <= 0) continue;
+        char path[64], name[32] = ""; snprintf(path, sizeof path, "/proc/self/task/%d/comm", tid);
+        FILE *f = fopen(path, "r"); if (!f) continue;
+        if (!fgets(name, sizeof name, f)) name[0] = 0; fclose(f);
+        name[strcspn(name, "\n")] = 0;
+        const cpu_set_t *to = NULL;
+        if (!strcmp(name, "vk-replay")) { rt = tid; to = widen ? &g_pl_wide : fast; pl_note(lf, sizeof lf, name); }
+        else if (!strcmp(name, "vk-enc")) { to = mid; pl_note(lm, sizeof lm, name); }
+        else if (!strncmp(name, "0x", 2)) { to = mid; games++; }
+        else {
+            for (int k = 0; g_pl_fg[k] && !to; k++) if (!strcmp(name, g_pl_fg[k])) { to = mid; pl_note(lm, sizeof lm, name); }
+            for (int k = 0; g_pl_bg[k] && !to; k++) if (!strcmp(name, g_pl_bg[k])) { to = &g_pl_back; pl_note(lb, sizeof lb, name); }
+        }
+        if (!to) continue;
+        cpu_set_t cur;
+        if (!sched_getaffinity(tid, sizeof cur, &cur) && CPU_EQUAL(&cur, to)) continue;
+        if (!sched_setaffinity(tid, sizeof *to, to)) placed++;   // fails while a core is parked: the next call places it
+    }
+    closedir(d);
+    pl_seen_replay(rt);
+    if (!logged && rt) {
+        logged = 1;
+        fprintf(stderr, "[nxlaunch] DM_VK_PIN_BG: fast (%d core(s)): %s; middle (%d): %s and %d game thread(s); middle and small (%d, never the fast cores): %s\n",
+                CPU_COUNT(fast), lf, CPU_COUNT(mid), lm[0] ? lm : "-", games, CPU_COUNT(&g_pl_back), lb[0] ? lb : "- (none running yet)");
+    }
     return placed;
 }
 JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_pinThreads(JNIEnv *env, jclass cls) {
@@ -665,6 +724,14 @@ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_pinThreads(JNIEnv *env, 
         last = mode;
         if (g_uc_tid && mode != 2) { uclamp_min_set(g_uc_tid, 0); g_uc_tid = 0; }   // (left mode 2: the clamp back to none)
         if (mode) return prime_place(mode, &fast, &mid);
+    }
+    {   // DM_VK_PIN_BG (above): 0, or no middle cluster, is the placement below, unchanged
+        static int lastbg = -1;
+        int bg = env_int("DM_VK_PIN_BG", 1) ? 1 : 0;
+        if (bg && CPU_EQUAL(&mid, &fast)) bg = 0;
+        if (bg != lastbg) { if (lastbg >= 0 || bg) fprintf(stderr, "[nxlaunch] DM_VK_PIN_BG=%d: %s\n", bg, bg ? "the frame's helper threads on the middle cluster, background threads on the middle and small cores, the replay widened when it waits"
+                                                                                                    : "only the replay, the encoder and the game's threads placed"); lastbg = bg; }
+        if (bg) return pin_bg_place(&fast, &mid);
     }
     DIR *d = opendir("/proc/self/task"); if (!d) return 0;
     int placed = 0; struct dirent *e;
