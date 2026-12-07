@@ -8,8 +8,12 @@
 // the frame's GPU work against the target instead of only its busy percentage (on the SM8850 phone the same replayed frame took 35 ms of GPU time right after a busy
 // stretch and 94-98 ms after 2.6 s of idle GPU: its clock follows load). DM_VK_ADPF_GPU=0 (live) reports CPU time only
 #if defined(__ANDROID__)
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE 1   // sched_getcpu (the core census)
+#endif
 #include "vka.h"
 #include <dlfcn.h>
+#include <sched.h>
 #include <stdlib.h>
 #include <sys/resource.h>
 #include <time.h>
@@ -114,8 +118,63 @@ static int span_pct(void) { int vka_floor_adpf(void); int p = VKA_ENV("DM_VK_ADP
 static int64_t span_target(double period_s, int pct) { (void)period_s; int64_t vka_floor_period_ns(void); return vka_floor_period_ns() * pct / 100; }
 uint64_t vka_floor_span_of(uint64_t f); uint64_t vka_frame_start_ns(uint64_t f); uint64_t now_ns(void);
 static void pace_tick(double period_s);
+// DM_VK_ADPF_TGT_PCT=<p> (live; default 100, 80 with DM_PERF_EXP; experimental): with the plain reports (no AWorkDuration report with GPU time: before API 35, or
+// DM_VK_ADPF_GPU=0) the session's target is p % of the present period. Those reports carry the thread's CPU time against the whole period, which reads as slack the
+// PowerHAL may answer by lowering the clocks; a target below the period keeps some of it. 100 (or more) is the period, as before; at least 25. Not phone-checked
+static int64_t adpf_tgt_pct(int64_t period_ns) {
+    int d = VKA_ENV("DM_PERF_EXP", 0) ? 80 : 100, p = VKA_ENV("DM_VK_ADPF_TGT_PCT", d);
+    if (p >= 100) return period_ns;
+    if (p < 25) p = 25;
+    return period_ns * p / 100;
+}
+static int adpf_plain(void) { return !(H.report2 && H.wd_create && H.wd_gpu && VKA_ENV("DM_VK_ADPF_GPU", 1)); }
+// ---------- The core census (DM_VK_CORE_CENSUS, live, default DM_PERF_EXP, 0; 0 off): which cluster the frame's threads run on ----------
+// The replay thread (one in 32 of the pace line's timed draws, vka_draw.c), the command encoder (one in 16 of its batches, vka_enc.c) and the presenting thread (each
+// vka_perf_frame) sample sched_getcpu into per-cluster counts: a few calls a frame, read only by the pace cost line ("cores: replay prime X % / mid Y % / small Z %").
+// The clusters are the cores' cpu_capacity (else cpuinfo_max_freq): prime the highest, small the lowest, mid the rest. Changes nothing but the line
+static _Atomic unsigned long long g_cc[3][3];   // [who: replay, encoder, present][cluster: prime, mid, small]
+enum { CC_MAXCPU = 64 };
+static signed char g_ccl[CC_MAXCPU]; static int g_ccn; static pthread_once_t g_cc_once = PTHREAD_ONCE_INIT;
+static long cc_read(const char *fmt, int c) {
+    char p[112]; snprintf(p, sizeof p, fmt, c); FILE *f = fopen(p, "re"); long v = 0;
+    if (f) { if (fscanf(f, "%ld", &v) != 1) v = 0; fclose(f); }
+    return v;
+}
+static void cc_map(void) {
+    long n = sysconf(_SC_NPROCESSORS_CONF); if (n > CC_MAXCPU) n = CC_MAXCPU; if (n < 0) n = 0;
+    long v[CC_MAXCPU], top = 0, low = 0; int cap = n > 0;
+    for (int c = 0; c < n; c++) { v[c] = cc_read("/sys/devices/system/cpu/cpu%d/cpu_capacity", c); if (v[c] <= 0) cap = 0; }
+    if (!cap) for (int c = 0; c < n; c++) v[c] = cc_read("/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", c);
+    for (int c = 0; c < n; c++) if (v[c] > 0) { if (v[c] > top) top = v[c]; if (!low || v[c] < low) low = v[c]; }
+    for (int c = 0; c < n; c++) g_ccl[c] = (signed char)(!top || v[c] <= 0 ? -1 : v[c] == top ? 0 : v[c] == low ? 2 : 1);
+    g_ccn = (int)n;
+}
+void vka_core_sample(int who, unsigned every) {
+    static __thread unsigned n[3];
+    if (who < 0 || who > 2 || ++n[who] < every) return;
+    n[who] = 0;
+    if (!VKA_ENV("DM_VK_CORE_CENSUS", VKA_ENV("DM_PERF_EXP", 0))) return;
+    pthread_once(&g_cc_once, cc_map);
+    int c = sched_getcpu();
+    if (c < 0 || c >= g_ccn || g_ccl[c] < 0) return;
+    atomic_fetch_add_explicit(&g_cc[who][g_ccl[c]], 1, memory_order_relaxed);
+}
+static void cc_line(char *b, size_t n) {   // the counts since the last line, as shares (the pace cost line's thread only)
+    static unsigned long long last[3][3];
+    static const char *const who[3] = {"replay", "encoder", "present"};
+    size_t o = 0; b[0] = 0;
+    for (int w = 0; w < 3 && o < n; w++) {
+        unsigned long long d[3], t = 0;
+        for (int k = 0; k < 3; k++) { unsigned long long x = atomic_load_explicit(&g_cc[w][k], memory_order_relaxed); d[k] = x - last[w][k]; last[w][k] = x; t += d[k]; }
+        int r = t ? snprintf(b + o, n - o, "%s%s prime %.0f %% / mid %.0f %% / small %.0f %%", o ? ", " : "", who[w], 100.0 * d[0] / t, 100.0 * d[1] / t, 100.0 * d[2] / t)
+                  : snprintf(b + o, n - o, "%s%s no samples", o ? ", " : "", who[w]);
+        if (r < 0) break;
+        o += (size_t)r;
+    }
+}
 void vka_perf_frame(double period_s) {
     pace_tick(period_s);
+    vka_core_sample(2, 1);
     if (period_s > 0.004 && period_s < 0.2) {   // the shortest period the game asked for (vka_dev.c vka_floor_period_ns)
         extern _Atomic int64_t vka_period_min_ns; int64_t p = (int64_t)(period_s * 1e9), m = atomic_load_explicit(&vka_period_min_ns, memory_order_relaxed);
         if (!m || p < m) atomic_store_explicit(&vka_period_min_ns, p, memory_order_relaxed);
@@ -141,6 +200,7 @@ void vka_perf_frame(double period_s) {
         }
     }
     int64_t tgt = pct ? span_target(period_s, pct) : period_s > 0.004 && period_s < 0.2 ? (int64_t)(period_s * 1e9) : 16666667;
+    if (!with_gpu) tgt = adpf_tgt_pct(tgt);   // (the plain reports: DM_VK_ADPF_TGT_PCT)
     pthread_mutex_lock(&g_mu);
     session_update();
     if (g_s && tgt != g_target) { g_target = tgt; H.target(g_s, tgt); VLOG("ADPF target %.2f ms", tgt / 1e6); }
@@ -228,15 +288,15 @@ static void pace_cost(uint64_t f, double nf, uint64_t draws, double rec_ms) {
     char dp[700], ep[400]; double dus = 0; vka_draw_pace(dp, sizeof dp, &dus); vka_enc_pace(ep, sizeof ep, nf);
     double dms = nf ? dus * (double)draws / nf / 1e3 : 0, pms = nf ? (pr - p0) / 1e6 / nf : 0, bms = nf ? (bg - b0) / 1e6 / nf - pms : 0, cms = nf ? (cm - c0) / 1e6 / nf : 0;
     double sms = nf ? (sl - sl0) / 1e6 / nf : 0, jms = nf ? (jn - jn0) / 1e6 / nf : 0, ims = nf ? (ji - ji0) / 1e6 / nf : 0;
-    char rs[160], es[160];
+    char rs[160], es[160], cc[300]; cc_line(cc, sizeof cc);
     if (rok && !rfirst && nf) snprintf(rs, sizeof rs, "on a core %.1f ms, waited for a core %.1f ms, %.0f blocked / %.0f preempted switches", rd.run_ns / 1e6 / nf, rd.wait_ns / 1e6 / nf, rd.vol / nf, rd.invol / nf);
     else snprintf(rs, sizeof rs, "%s", rok ? "from the next line" : "not readable");
     if (eok && !efirst && nf) snprintf(es, sizeof es, "on a core %.1f ms, waited for a core %.1f ms, %.0f blocked / %.0f preempted switches", ed.run_ns / 1e6 / nf, ed.wait_ns / 1e6 / nf, ed.vol / nf, ed.invol / nf);
     else snprintf(es, sizeof es, "%s", eok ? "from the next line" : et ? "not readable" : "off");
     if (nf) VLOG("pace cost up to frame %llu, a frame: recording %.1f ms = draws %.1f + texture prepare %.1f + submission start %.1f (waiting for a command buffer slot's GPU work %.1f, segment joins %.1f (queue idle %.1f), the rest %.1f) + commit %.1f (encoder drain %.1f, uploads %.1f, queue submit %.1f) + other records %.1f; all queue submits %.1f a frame: their lock %.1f ms, the driver %.1f ms; the lock held by the present %.1f ms (its submit %.1f, vkQueuePresentKHR %.1f) and the GPU clock floor %.1f; replay thread %s; encoder %s; "
-                 "encoder calls ms (count): %s; %s", (unsigned long long)f, rec_ms, dms, pms, bms, sms, jms, ims, bms - sms - jms, cms, (ce - ce0) / 1e6 / nf, (cu - cu0) / 1e6 / nf, (cs - cs0) / 1e6 / nf,
+                 "encoder calls ms (count): %s; %s; cores: %s", (unsigned long long)f, rec_ms, dms, pms, bms, sms, jms, ims, bms - sms - jms, cms, (ce - ce0) / 1e6 / nf, (cu - cu0) / 1e6 / nf, (cs - cs0) / 1e6 / nf,
                  rec_ms - dms - pms - bms - cms, (qn - qn0) / nf, (ql - ql0) / 1e6 / nf, (qc - qc0) / 1e6 / nf,
-                 (qh[0] - qh0[0] + qh[1] - qh0[1]) / 1e6 / nf, (qh[0] - qh0[0]) / 1e6 / nf, (qh[1] - qh0[1]) / 1e6 / nf, (qh[2] - qh0[2]) / 1e6 / nf, rs, es, ep[0] ? ep : "none", dp[0] ? dp : "no draws timed");
+                 (qh[0] - qh0[0] + qh[1] - qh0[1]) / 1e6 / nf, (qh[0] - qh0[0]) / 1e6 / nf, (qh[1] - qh0[1]) / 1e6 / nf, (qh[2] - qh0[2]) / 1e6 / nf, rs, es, ep[0] ? ep : "none", dp[0] ? dp : "no draws timed", cc);
     rtid = rt; etid = et; if (rok) r0 = r1; if (eok) e0 = e1; b0 = bg; p0 = pr; c0 = cm; sl0 = sl; jn0 = jn; ji0 = ji; ce0 = ce; cu0 = cu; cs0 = cs; ql0 = ql; qc0 = qc; qn0 = qn; for (int i = 0; i < 4; i++) qh0[i] = qh[i];
 }
 static void pace_tick(double period_s) {
@@ -270,7 +330,8 @@ void dm_perf_time_constraint(uint64_t period_ns, uint64_t comp_ns) {
     vka_perf_thread(-8);
     if (!avail()) return;
     pthread_mutex_lock(&g_mu);
-    if (!(H.report2 && span_pct()) && period_ns >= 4000000 && period_ns <= 200000000 && (int64_t)period_ns != g_target) { g_target = (int64_t)period_ns; if (g_s) H.target(g_s, g_target); }   // (with DM_VK_ADPF_SPAN vka_perf_frame sets it)
+    int64_t pt = adpf_plain() ? adpf_tgt_pct((int64_t)period_ns) : (int64_t)period_ns;   // (DM_VK_ADPF_TGT_PCT as vka_perf_frame applies it)
+    if (!(H.report2 && span_pct()) && period_ns >= 4000000 && period_ns <= 200000000 && pt != g_target) { g_target = pt; if (g_s) H.target(g_s, g_target); }   // (with DM_VK_ADPF_SPAN vka_perf_frame sets it)
     pthread_mutex_unlock(&g_mu);
 }
 // ---------- The [longframe] line's attribution on the Vulkan replay (hle_nvn.c lf_attr's hooks) ----------

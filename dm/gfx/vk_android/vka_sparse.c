@@ -31,6 +31,7 @@ struct vks_img {
 };
 static pthread_mutex_t g_ks = PTHREAD_MUTEX_INITIALIZER;
 static tblock **g_tb; static uint32_t g_ntb, g_ctb;
+static int g_ever;   // g_stl was made (vks_ever)
 static VkSemaphore g_stl; static uint64_t g_sval, g_sig;   // the sparse timeline: g_sval = the last bind batch's value handed to the queue, g_sig = the last value anything signals
                                                              // (the empty submissions before each batch take values too: a value >= a batch's means it has run)
 typedef struct { vks_img *s; uint64_t seq; VkSparseImageMemoryBind b; } pimg;   // pending binds, with the image they bind into and their order
@@ -164,6 +165,7 @@ vks_img *vks_new(VkImage img, uint32_t type, uint32_t w, uint32_t h, uint32_t le
         VkSemaphoreTypeCreateInfo st = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO, .semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE};
         VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, .pNext = &st};
         if (vk.vkCreateSemaphore(V.dev, &sci, NULL, &g_stl)) { g_stl = VK_NULL_HANDLE; ok = 0; VRED("sparse timeline not made: dense images instead"); }
+        else __atomic_store_n(&g_ever, 1, __ATOMIC_RELEASE);
     }
     for (uint32_t ly = 0; ly < layers && ok; ly++)   // levels NVN keeps in its mip tail but Vulkan tiles: bound whole
         for (uint32_t lv = s->tiled; lv < s->mtfl && ok; lv++)
@@ -298,4 +300,5 @@ void vks_stats(char *o, size_t n) {
     pthread_mutex_unlock(&g_ks);
 }
 uint64_t vks_bytes_nolock(void) { return g_bytes; }
+int vks_ever(void) { return __atomic_load_n(&g_ever, __ATOMIC_ACQUIRE); }   // a sparse image was ever made (vka_exec.c DM_VK_ENC_COMMIT: binds queued later must not pass a commit still queued)
 #endif

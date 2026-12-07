@@ -67,7 +67,7 @@ static void busy_protect(size_t pg) {
     uint8_t st = PG_PROT;
     if (!r || !atomic_compare_exchange_strong(&r->state[i], &st, PG_BUSY)) { printf("busy page: not protected\n"); g_fail++; return; }
     mprotect(page, pg, PROT_READ | PROT_WRITE);   // what unprotect_page does before it stores the generation
-    atomic_store(&r->gen[i], atomic_fetch_add(&g_now, 1) + 1);
+    { uint64_t g = atomic_fetch_add(&g_now, 1) + 1; sum_raise(r, i, g); atomic_store(&r->gen[i], g); }   // (its summaries first, as stamp_page)
     g_c_state = &r->state[i];
     pthread_t tc; pthread_create(&tc, NULL, thread_c, NULL);
     uint64_t stamp = nvn_dirty_now();   // an uploader's stamp, then its protect

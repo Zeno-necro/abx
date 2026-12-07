@@ -282,6 +282,9 @@ static int init_once(void) {
     vk.vkGetDeviceQueue(V.dev, V.qf, 0, &V.q);
     if (x_ph && fph.queuePerfHint) V.perf_hint = (void *)vk.vkGetDeviceProcAddr(V.dev, "vkQueueSetPerfHintQCOM");
     VLOG("GPU clock floor (VK_QCOM_queue_perf_hint): %s", V.perf_hint ? "available (DM_VK_GPU_FLOOR)" : x_ph ? "extension without the feature" : "not on this device");
+    // The master toggle of the experimental performance switches (Settings > Advanced > Performance > Experimental performance): each such switch defaults to it,
+    // VKA_ENV("DM_<switch>", VKA_ENV("DM_PERF_EXP", 0)), and one set on its own still wins
+    VLOG("experimental performance switches (DM_PERF_EXP): %s", VKA_ENV("DM_PERF_EXP", 0) ? "on (each one set on its own still wins)" : "off");
     vka_kgsl_after(V.perf_hint != NULL);
 #if defined(__ANDROID__)
     { int vka_floor_adpf(void), vka_floor_kgsl(void); if (!V.perf_hint && !vka_floor_kgsl()) VLOG("GPU clock floor through ADPF: %s", vka_floor_adpf() ? "each frame's span and GPU time reported against the game's shortest period (DM_VK_GPU_FLOOR_ADPF)" : "off (DM_VK_GPU_FLOOR=0 or DM_VK_GPU_FLOOR_ADPF=0)"); }
@@ -547,6 +550,7 @@ static VkResult submit_x(VkCommandBuffer cb, uint64_t signal, uint32_t nwait, co
 // Super Mario Bros. Wonder's program 1 hung when frame generation was switched on and off (the submission behind the gate never ran, the present never came back)
 int vka_queue_idle(void) {
     if (vka_hung()) return 0;
+    vka_ac_wait_all();   // DM_VK_ENC_COMMIT: commits still queued on the encoder thread handed to the queue first (none: returns at once)
     uint64_t q = vka_fence_queued();
     VkSemaphoreWaitInfo wi = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, .semaphoreCount = 1, .pSemaphores = &V.tl, .pValues = &q};
     int cw = q ? vka_worker_cpu_wait(q) : 0;
@@ -1038,6 +1042,7 @@ VkCommandBuffer vka_up_begin(void) {
 }
 void vka_up_end(void) { vka_scr_up = 0; }
 static int is_batch(VkCommandBuffer cb) { for (int i = 0; i < NUP; i++) if (cb && g_ub[i].cb == cb) return 1; return 0; }
+int vka_up_is_open(VkCommandBuffer cb) { return cb && g_ui >= 0 && g_ub[g_ui].cb == cb; }
 // No batch can be begun (a slot's batch still runs after the hang time): the upload goes on in the submission being recorded, with its staging (the batch before it was sent,
 // so its image's first barrier and copies come before; an upload stopped half-way would leave a tracked image with part of its content for good)
 static VkCommandBuffer up_fallback(void) { vka_scr_up = 0; return vka_rp_cb(); }
@@ -1047,7 +1052,7 @@ VkCommandBuffer vka_up_cur(VkCommandBuffer cb) {   // the open batch when cb was
     VkCommandBuffer n = vka_up_begin(); return n ? n : up_fallback();
 }
 VkCommandBuffer vka_up_point(VkCommandBuffer cb) {
-    if (g_ui < 0 || cb != g_ub[g_ui].cb) return cb;
+    if (g_ui < 0 || cb != g_ub[g_ui].cb || vka_tex_up_defer()) return cb;   // (vka_tex_up_defer: asynchronous deswizzles queued where the drain cannot take the pool lock: at the next flush)
     pthread_mutex_lock(&g_smu); VkDeviceSize n = g_ubytes; pthread_mutex_unlock(&g_smu);
     int lr = up_low_ram();
     double mb = VKA_ENVF("DM_VK_UPLOAD_BATCH_MB", (double)vklr_upload_batch_mb(vka_mem_total(), lr));
@@ -1056,7 +1061,9 @@ VkCommandBuffer vka_up_point(VkCommandBuffer cb) {
     VkCommandBuffer nb = vka_up_begin(); return nb ? nb : up_fallback();
 }
 void vka_up_flush(void) {
+    vka_tex_up_drain();   // the batch's staging written by the asynchronous deswizzles first (vka_tex.c DM_VK_UPLOAD_ASYNC; nothing queued: returns at once)
     if (g_ui < 0) return;
+    vka_ac_wait_all();   // DM_VK_ENC_COMMIT: commits still queued on the encoder thread go to the queue before this batch, as without it (none: returns at once)
     unsigned k = (unsigned)g_ui; g_ui = -1;
     VkCommandBuffer cb = g_ub[k].cb;
     vka_barrier(cb);   // everything the batch wrote, for every later submission on the queue

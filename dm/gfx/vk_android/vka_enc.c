@@ -414,6 +414,7 @@ static void run(const hdr *h) {
     #undef C
 }
 void vka_perf_thread(int nice);
+void vka_core_sample(int who, unsigned every);   // vka_perf.c: the core census
 // The encoder's tail, stored every DM_VK_ENC_TAIL bytes of calls made (live from the next submission; default 16384; 0 = after every call, as before), and always when it has
 // caught up with the head it read (so vka_enc_sync, which waits for the whole ring, is never held back by it) or while the replay thread sleeps on it. A tail store is a
 // store-release, a full fence and a load: after each of the ~60,000 calls of a heavy frame the fence waited for the driver's stores of that call to drain. The replay thread
@@ -468,6 +469,7 @@ static void *enc_main(void *arg) {
             }
         }
         atomic_fetch_add_explicit(&g_busy_ns, mono_ns() - b0, memory_order_relaxed);
+        vka_core_sample(1, 16);   // (the encoder's core, one batch in 16)
     }
     return NULL;
 }
@@ -517,6 +519,19 @@ int vka_enc_call(void (*fn)(const void *), const void *arg, size_t n) {
 }
 // The replay thread goes on in another command buffer (a part of the submission, vka_exec.c chunk) whose reset and begin it queued with vka_enc_call
 void vka_enc_switch(VkCommandBuffer cb) { atomic_store(&g_ecb, cb); flush_pub(); }   // (the part's submit handed over at once)
+// DM_VK_ENC_COMMIT (vka_exec.c): the replay thread starts recording cb without waiting for the ring to drain; cb's reset and begin are its first queued call
+// (vka_enc_call). 0: the encoder is off for this submission (DM_VK_ENC=0, the GPU profiler, DM_VK_NANSCAN or texture statistics): nothing changed, vka_enc_start's way
+int vka_enc_start_async(VkCommandBuffer cb) {
+    extern int vka_gp_active;
+    if (!VKA_ENV("DM_VK_ENC", 1) || vka_gp_active || vka_nan_on() || vka_texstats_on() || !up()) return 0;
+    { int bt = VKA_ENV("DM_VK_ENC_BATCH", 4096); g_batch = bt < 0 ? 0 : bt > (1 << 20) ? (1 << 20) : (uint32_t)bt; }   // (as vka_enc_start)
+    { int us = VKA_ENV("DM_VK_ENC_SPIN", 200); atomic_store_explicit(&g_spin_ns, (uint64_t)(us < 0 ? 0 : us > 100000 ? 100000 : us) * 1000, memory_order_relaxed); }
+    { int tb = VKA_ENV("DM_VK_ENC_TAIL", 16384); atomic_store_explicit(&g_tail_every, tb <= 0 ? 0 : tb > (1 << 20) ? (1u << 20) : (uint32_t)tb, memory_order_relaxed); }
+    atomic_store(&g_ecb, cb);
+    return 1;
+}
+// DM_VK_ENC_COMMIT: the submission's end and submit were queued with vka_enc_call; the replay thread goes on at once (no call deferred until the next start)
+void vka_enc_detach(void) { atomic_store(&g_ecb, VK_NULL_HANDLE); flush_pub(); }
 // The pace line's view of the encoder: per frame, the time of each kind of call (from the timed sample) and their counts, since the last reading
 void vka_enc_pace(char *b, size_t n, double frames) {
     static uint64_t ln[E_N], lt[E_N], ltn[E_N];

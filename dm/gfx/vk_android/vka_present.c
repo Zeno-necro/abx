@@ -1017,6 +1017,7 @@ static void *present_main(void *arg) {
         if (g_win_ack != g_win_gen) { window_take(); continue; }
         pq_item it = g_pq[g_pq_read % PQ]; g_pq_read++;
         pthread_mutex_unlock(&g_pmu);
+        vka_ac_wait_queued(it.fence);   // DM_VK_ENC_COMMIT: the frame's commits still queued on the encoder thread handed to the queue before the copy (none: returns at once)
         vka_img *gen[VKA_FG_MAX]; double hold = 0, out_period = 0;   // frame generation: the images shown before this frame, each for hold seconds
         int ng = g_surf ? vka_fg_frame(it.t.serial, it.has_crop ? it.crop : NULL, it.period, it.fence, (int)it.t.d.format, gen, &hold, &out_period) : 0;
         double game_period = it.period;
@@ -1062,6 +1063,9 @@ void vka_present_fill(uint64_t tk, const tex_t *t, double period_s, const int cr
     // be queued after this copy, which then waits for it forever (a wait-before-signal on one queue). On the Adreno 840 phone that froze the queue while the first level loaded
     // (fence N+2 never reached at N, android-perf c1ff15fa, three runs), and the compositor waiting on the frame restarted the system server
     it->ticket = tk; it->fence = vka_fence_queued(); it->src = NULL; it->hold = 0;
+    // DM_VK_ENC_COMMIT: a commit queued on the encoder thread before this present is handed to the queue later; its value is waited for, and handed to the queue
+    // first (present_main waits for that before the copy's submission: vka_ac_wait_queued). Never on: as before
+    if (vka_ac_queued()) { uint64_t s = vka_ac_sig(); if (s > it->fence) it->fence = s; }
     uint64_t res = vka_fence_last();
     if (res > it->fence && !vka_worker_on()) { static _Atomic uint64_t n; uint64_t k = atomic_fetch_add(&n, 1) + 1;
         if (k <= 3 || !(k & (k - 1))) VLOG("present ticket %llu came while fence %llu was still being recorded (%llu queued): the present waits for %llu (%llu such presents)",

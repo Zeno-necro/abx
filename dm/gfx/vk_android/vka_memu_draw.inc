@@ -35,6 +35,26 @@ static int memu_hoistable(const vka_shader *s) {
     }
     return 1;
 }
+// DM_VK_MEMU_UB (vka_exec.c memu_walk): 1 when the draw's task and mesh shaders read guest memory only through their stages' bound uniform and storage buffers (besides
+// textures, samplers and their own constants), so the bound ranges tell whether they read an inline update the look-ahead passed; 0 also when they do not resolve.
+// A storage buffer whose address is in a uniform buffer, a buffer texture, raw global memory or an unknown binding: 0
+int vka_memu_ub_bound_only(const vka_dstate *d) {
+    vka_shader *ts = NULL, *ms = NULL; unsigned bad = 0;
+    const prog_t *mp = d->bst[7];   // (as MEMU_ADD below)
+    { vka_shader *m = NULL; unsigned b2 = 0; if (d->bst[1] && d->bst[1] != mp && resolve(d->bst[1], 7, &m, &b2) && (m || (b2 & 1u << 7))) mp = d->bst[1]; }
+    if (!resolve(mp, 6, &ts, &bad) || !resolve(mp, 7, &ms, &bad) || bad || !ms) return 0;
+    const vka_shader *sh[2] = {ts, ms};
+    for (int k = 0; k < 2; k++) {
+        const vka_shader *s = sh[k];
+        if (!s) continue;
+        if (!s->e || (s->e->bind_count && !s->b)) return 0;
+        for (unsigned i = 0; i < s->e->bind_count; i++) switch (s->b[i].kind) {
+            case DMSH_VK_KIND_SBUF_UBO: case DMSH_VK_KIND_UBO_PTR: case DMSH_VK_KIND_TBUF: case DMSH_VK_KIND_GMEM_MAP: case DMSH_VK_KIND_GMEM_LOG: case DMSH_VK_KIND_UNKNOWN: return 0;
+            default: break;
+        }
+    }
+    return 1;
+}
 // A game barrier the replay met (vka_exec.c); kept: taken inside the open pass (vka_rp_game_barrier). One not taken there ended the pass with a full barrier, or came
 // with no pass open: the entries the look-ahead made past it would have run before the work it orders, so they go (the next mesh draw looks ahead again from there)
 void vka_memu_bar_met(int kept) {

@@ -202,6 +202,9 @@ void vka_up_end(void);
 VkCommandBuffer vka_up_point(VkCommandBuffer cb);
 VkCommandBuffer vka_up_cur(VkCommandBuffer cb);
 void vka_up_flush(void);
+int vka_up_is_open(VkCommandBuffer cb);             // cb is the open upload batch (replay thread)
+void vka_tex_up_drain(void);                        // vka_tex.c DM_VK_UPLOAD_ASYNC: the queued deswizzles into the open batch's staging done (vka_up_flush)
+int vka_tex_up_defer(void);                         // 1: such deswizzles are queued and this thread does not hold the pool lock (vka_up_point leaves the batch open)
 void vka_up_throttle(void);                         // waits while more than DM_VK_UPLOAD_INFLIGHT_MB of batch staging is in flight (no lock held)
 void vka_up_stats(uint64_t *batches, uint64_t *waits, double *wait_ms);
 VkCommandBuffer vka_rp_cb(void);                    // the replay's command buffer being recorded (vka_exec.c; NULL: none)
@@ -227,6 +230,7 @@ void vks_free(vks_img *s);                          // img_destroy, before vkDes
 void vks_queue_locked(uint32_t *nw, VkSemaphore *ws, uint64_t *wv, VkPipelineStageFlags *wst);   // before a vkQueueSubmit of the replay or an upload batch, under V.qmu
 void vks_stats(char *b, size_t n);
 uint64_t vks_bytes_nolock(void);
+int vks_ever(void);                                 // a sparse image was ever made (its binds go to the queue before the next submission handed to it)
 
 // ---------- Guest memory (vka_mem.c) ----------
 // Guest RAM is anonymous memory; each NVN memory pool becomes placed Vulkan memory at its own address when it is made (mtl_pool_add) and anonymous again when it goes (mtl_pool_del):
@@ -430,7 +434,8 @@ VkImageView vka_tex_id_view_rec(int id, VkCommandBuffer cb, uint8_t dim, int sto
 VkFormat vka_tex_id_vkfmt(int id);   // the format texture ID id is viewed in, not its (possibly shared) image's (vka_tex.c)
 VkImageView vka_tex_id_view_bits(int id, VkCommandBuffer cb, VkImageLayout *layout);   // a storage view of its image as R32_UINT (4-byte texels), not written into the bindless table (vka_tex.c)
 int vka_tex_id_pending_rec(int id, uint8_t dim);
-int vka_tex_id_storage_pending(int id);            // texture ID id's image exists without storage use and would be remade with it at its next storage binding (a draw ends its pass first)
+int vka_tex_id_first_in_pass_ok(int id, uint8_t dim);   // DM_VK_FIRST_IN_PASS: texture ID id's first use, sampled, records only into the upload batch (a draw may keep its pass open)
+int vka_tex_id_storage_pending(int id);           // texture ID id's image exists without storage use and would be remade with it at its next storage binding (a draw ends its pass first)
 int vka_tex_id_class(int id);                       // the numeric class of texture ID id's view format: 1 uint, 2 sint, 0 other
 int vka_tex_id_class_rec(int id);                   // the same, memoized for the recording thread (by the ID's registration version)
 VkSampler vka_samp_id_rec(int id);
@@ -554,6 +559,7 @@ int vka_pass_keep(void);                             // DM_VK_PASS_KEEP=0: a SET
 void vka_rp_set_rt(const p_set_rt *rt);              // OP_SET_RT while a pass stays open: notes a continuation of the same targets
 int vka_rp_ub_defer(uint64_t dst, uint64_t n, const void *data);   // OP_UPDATE_UB while a pass is open: 1 = kept for the pass's UBOs and flushed at vka_rp_end
 int vka_rp_open_for(const p_set_rt *rt, int has_rt);   // a pass is open over these targets
+int vka_rt_same(const p_set_rt *a, int ha, const p_set_rt *b, int hb);   // the same targets (the same textures and views), as a pass compares them
 int vka_rp_on(void);                                 // a pass is open
 int vka_mesh_on(void);                               // VK_EXT_mesh_shader is on (and its draws are not drawn through compute)
 int vka_cpu_read(uint64_t addr, void *out, size_t n);   // guest bytes as the CPU sees them now (1 = read)
@@ -564,6 +570,7 @@ void vka_rp_zstats(char *b, size_t n);   // DM_VK_PARTLOG: the depth state of th
 void vka_rp_note_ts(void);                 // a timestamp recorded (inside the open pass or not: counted when one is open)
 int vka_rp_game_barrier(uint32_t bits);                // a game barrier (OP_BARRIER): 1 = taken inside the open pass (DM_VK_BAR_KEEP), 0 = the caller ends the pass and records a full barrier
 void vka_rp_bar_stats(char *b, size_t n, double frames);
+void vka_rp_end_stats(char *b, size_t n, double frames);   // pass-end census since the last call, per frame (vka_draw.c; "" when no pass ended)
 void vka_rp_prep_clear(const p_set_rt *rt, int has_rt); // before a clear of these targets: a pass or pending clears of other targets end
 // A clear of a bound target: everything the clear outside a pass needs (vka_clear_outside, vka_exec.c), and the value for the attachment inside one
 typedef struct { int ci; vka_img *im; VkFormat fmt; VkImageAspectFlags asp; uint32_t lv, l0, nl; VkRect2D rc; int whole; VkClearValue out, in; } vka_pclear;
@@ -593,6 +600,13 @@ void vka_enc_sync(void);                    // every deferred call made (a direc
 int vka_enc_on(void);
 int vka_enc_call(void (*fn)(const void *), const void *arg, size_t n);   // fn on the encoder thread in order (1), or 0: encoder off
 void vka_enc_switch(VkCommandBuffer cb);    // recording goes on in cb (queued reset / begin)
+int vka_enc_start_async(VkCommandBuffer cb);  // DM_VK_ENC_COMMIT: as vka_enc_start without waiting for the ring (cb's reset and begin queued next); 0 = encoder off, nothing done
+void vka_enc_detach(void);                  // DM_VK_ENC_COMMIT: the submission's end and submit queued; no call deferred from now on, none waited for
+// DM_VK_ENC_COMMIT (vka_exec.c): submission ends and submits the encoder thread still makes. Each wait returns at once when none is pending (the switch off)
+void vka_ac_wait_all(void);                 // every one queued so far made (any thread but the encoder's: an upload batch's submit, vka_queue_idle)
+void vka_ac_wait_queued(uint64_t fence);    // until the timeline value fence was handed to the queue, or none is pending (the present thread)
+uint64_t vka_ac_queued(void);               // how many were queued (0: the switch never on)
+uint64_t vka_ac_sig(void);                  // the highest timeline value one of them signals
 void vka_enc_stats(char *b, size_t n, double frames);   // the replay statistics' line (empty when unused)
 int vka_nan_split(vka_img *const *ims, int n);
 int vka_nan_probe(uint64_t fs);

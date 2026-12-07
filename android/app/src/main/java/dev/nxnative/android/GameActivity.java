@@ -280,7 +280,20 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     /** At the start and when a recreated screen attaches to the running game (attach: the old screen's loops were stopped); one loop, never two */
     private void pinStart() {
         ui.removeCallbacks(pinRun);
-        if (Prefs.pinThreads(this, titleId())) ui.postDelayed(pinRun, 2000);
+        if (Prefs.pinThreads(this, titleId()) || primePin) ui.postDelayed(pinRun, 2000);
+    }
+    /** DM_VK_PRIME (nxlaunch.c prime_place; default DM_PERF_EXP) non-zero in the run's lines: the placement runs even with Use fast cores off (static: a recreated screen keeps it) */
+    private static boolean primePin;
+    private static boolean primeOn(List<String> lines) {
+        String prime = null, exp = null;
+        for (String kv : lines) {
+            int eq = kv.indexOf('='); if (eq <= 0) continue;
+            String k = kv.substring(0, eq).trim(), v = kv.substring(eq + 1).trim();
+            if (k.equals("DM_VK_PRIME")) prime = v; else if (k.equals("DM_PERF_EXP")) exp = v;
+        }
+        String s = prime != null && !prime.isEmpty() ? prime : exp;   // (as the host reads it: an empty value is unset)
+        if (s == null || s.isEmpty()) return false;
+        try { return (int) Double.parseDouble(s) != 0; } catch (NumberFormatException e) { return false; }
     }
 
     /**
@@ -845,7 +858,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             String resNote = resPresets.isEmpty() ? null   // the choice in force, for the log: which preset (or Advanced), and the window and scene it gave
                     : "[nxlaunch] resolution " + Prefs.resolutionChoice(this, id) + (Prefs.resPreset(this, id).isEmpty() ? " (nothing chosen: the earlier settings' match or the default)" : "")
                     + ": window " + Prefs.startWindow(this, id) + ", scene " + (sceneName.isEmpty() ? "the game's own palette" : sceneName);
-            pinStart();   // Use fast cores (Game settings, Settings)
+            primePin = primeOn(user);
+            pinStart();   // Use fast cores (Game settings, Settings), or DM_VK_PRIME / DM_PERF_EXP
             skipStart();
             layerStart();
             // DM_TEST_CRASH (a test crash, ExitWatch): the test app only

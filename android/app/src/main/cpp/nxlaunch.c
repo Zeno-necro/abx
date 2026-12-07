@@ -17,6 +17,8 @@
 #include <string.h>
 #include <sys/inotify.h>
 #include <sys/prctl.h>
+#include <sys/syscall.h>
+#include <stdint.h>
 #include <ucontext.h>
 #include <time.h>
 #include <unistd.h>
@@ -549,6 +551,92 @@ static long cpu_max_khz(int c) {
     FILE *f = fopen(path, "r"); long v = 0; if (f) { if (fscanf(f, "%ld", &v) != 1) v = 0; fclose(f); }
     return v;
 }
+// DM_VK_PRIME (experimental; default DM_PERF_EXP, 0; read at each placement, so a live change takes effect within 5 s): the single prime core leased to the replay. Only
+// with at most 2 cores at the top clock and a middle cluster (else the placement above, unchanged). 1: vk-replay on the prime core(s); the frame's other threads (vk-enc,
+// vk-complete, vk-tlsig, vk-present, vk-upload, vk-upasync and the game's "0x" threads, the -8 present thread among them) on the middle cluster; the background ones
+// (vk-psoasync, vk-prewarm, vk-psopt, vk-pcache, vk-rss) on the middle and small cores. The replay widens to prime plus middle until the next placement when it waited
+// for a core more than 30 ms a second since the last one (/proc schedstat; about 1 ms a frame at 30 fps), or when the prime core's clock cap (scaling_max_freq) is below
+// the middle cluster's (thermal). 2: the replay keeps its cores and gets uclamp_min 1024 (sched_setattr, SCHED_FLAG_UTIL_CLAMP_MIN | KEEP_ALL; refused: logged once), the
+// others as with 1. 0: the placement above (GameActivity runs it only with Use fast cores on or DM_VK_PRIME / DM_PERF_EXP set at start)
+static int env_int(const char *k, int def) { const char *e = getenv(k); return e && *e ? atoi(e) : def; }
+static long cpu_khz_of(int c, const char *file) {
+    char path[112]; snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpufreq/%s", c, file);
+    FILE *f = fopen(path, "r"); long v = 0; if (f) { if (fscanf(f, "%ld", &v) != 1) v = 0; fclose(f); }
+    return v;
+}
+static int first_cpu(const cpu_set_t *s) { for (int c = 0; c < CPU_SETSIZE; c++) if (CPU_ISSET(c, s)) return c; return -1; }
+struct nx_sched_attr { uint32_t size, sched_policy; uint64_t sched_flags; int32_t sched_nice; uint32_t sched_priority; uint64_t sched_runtime, sched_deadline, sched_period; uint32_t sched_util_min, sched_util_max; };
+#define NX_SCHED_FLAG_KEEP_ALL 0x18ull         // SCHED_FLAG_KEEP_POLICY | SCHED_FLAG_KEEP_PARAMS: the policy and nice stay
+#define NX_SCHED_FLAG_UTIL_CLAMP_MIN 0x20ull
+static int uclamp_min_set(int tid, uint32_t v) {   // 0, or the errno
+#ifdef __NR_sched_setattr
+    struct nx_sched_attr a; memset(&a, 0, sizeof a);
+    a.size = (uint32_t)sizeof a; a.sched_flags = NX_SCHED_FLAG_KEEP_ALL | NX_SCHED_FLAG_UTIL_CLAMP_MIN; a.sched_util_min = v;
+    return syscall(__NR_sched_setattr, tid, &a, 0) ? errno : 0;
+#else
+    (void)tid; (void)v; return ENOSYS;
+#endif
+}
+static int g_uc_tid;   // the replay thread given uclamp_min by DM_VK_PRIME=2 (cleared again when the mode changes)
+static int prime_place(int mode, const cpu_set_t *fast, const cpu_set_t *mid) {
+    static cpu_set_t wide, back; static int ready, rtid, uc_logged, wlog; static unsigned long long rwait; static uint64_t rt_ns;
+    if (!ready) {
+        int n = (int)sysconf(_SC_NPROCESSORS_CONF); if (n > CPU_SETSIZE) n = CPU_SETSIZE;
+        cpu_set_t little; CPU_ZERO(&little);
+        for (int c = 0; c < n; c++) if (!CPU_ISSET(c, fast) && !CPU_ISSET(c, mid)) CPU_SET(c, &little);
+        CPU_OR(&wide, fast, mid); CPU_OR(&back, mid, &little);
+        ready = 1;
+    }
+    // Widen: the replay waited for its core(s), or the prime core is capped below the middle cluster
+    int widen = 0;
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); uint64_t now = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+    if (rtid > 0) {
+        char path[64]; snprintf(path, sizeof path, "/proc/self/task/%d/schedstat", rtid);
+        FILE *f = fopen(path, "r"); unsigned long long run = 0, wait = 0; int ok = 0;
+        if (f) { ok = fscanf(f, "%llu %llu", &run, &wait) == 2; fclose(f); }
+        if (ok && rt_ns && now > rt_ns && wait >= rwait && (wait - rwait) * 1000ull > (unsigned long long)(now - rt_ns) * 30ull) widen = 1;
+        if (ok) { rwait = wait; rt_ns = now; } else rt_ns = 0;
+    }
+    int pc = first_cpu(fast), mc = first_cpu(mid);
+    long pmax = pc >= 0 ? cpu_khz_of(pc, "scaling_max_freq") : 0, mmax = mc >= 0 ? cpu_khz_of(mc, "scaling_max_freq") : 0;
+    if (pmax > 0 && mmax > 0 && pmax < mmax) widen |= 2;
+    if (mode == 1 && widen != wlog) { wlog = widen; fprintf(stderr, "[nxlaunch] DM_VK_PRIME: the replay thread %s\n", !widen ? "on the prime core(s) again" : widen & 2 ? "widened to prime plus middle (the prime core's clock is capped below the middle cluster's)" : "widened to prime plus middle (it waited for a core)"); }
+    DIR *d = opendir("/proc/self/task"); if (!d) return 0;
+    static const char *const fg[] = {"vk-enc", "vk-complete", "vk-tlsig", "vk-present", "vk-upload", "vk-upasync", NULL};
+    static const char *const bg[] = {"vk-psoasync", "vk-prewarm", "vk-psopt", "vk-pcache", "vk-rss", NULL};
+    int placed = 0, rt = 0; struct dirent *e;
+    while ((e = readdir(d))) {
+        int tid = atoi(e->d_name); if (tid <= 0) continue;
+        char path[64], name[32] = ""; snprintf(path, sizeof path, "/proc/self/task/%d/comm", tid);
+        FILE *f = fopen(path, "r"); if (!f) continue;
+        if (!fgets(name, sizeof name, f)) name[0] = 0; fclose(f);
+        name[strcspn(name, "\n")] = 0;
+        const cpu_set_t *to = NULL;
+        if (!strcmp(name, "vk-replay")) {
+            rt = tid;
+            if (mode == 2) {   // its cores stay; the clamp once per thread
+                if (tid != g_uc_tid) {
+                    int r = uclamp_min_set(tid, 1024);
+                    if (!r) { g_uc_tid = tid; placed++; fprintf(stderr, "[nxlaunch] DM_VK_PRIME=2: the replay thread %d has uclamp_min 1024\n", tid); }
+                    else if (!uc_logged) { uc_logged = 1; fprintf(stderr, "[nxlaunch] DM_VK_PRIME=2: uclamp_min refused (%s): the replay thread keeps the scheduler's clamp\n", strerror(r)); }
+                }
+                continue;
+            }
+            to = widen ? &wide : fast;
+        } else if (!strncmp(name, "0x", 2)) to = mid;
+        else {
+            for (int k = 0; fg[k] && !to; k++) if (!strcmp(name, fg[k])) to = mid;
+            for (int k = 0; bg[k] && !to; k++) if (!strcmp(name, bg[k])) to = &back;
+        }
+        if (!to) continue;
+        cpu_set_t cur;
+        if (!sched_getaffinity(tid, sizeof cur, &cur) && CPU_EQUAL(&cur, to)) continue;
+        if (!sched_setaffinity(tid, sizeof *to, to)) placed++;
+    }
+    closedir(d);
+    if (rt != rtid) { rtid = rt; rt_ns = 0; }   // a new replay thread: its wait from the next placement
+    return placed;
+}
 JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_pinThreads(JNIEnv *env, jclass cls) {
     (void)env; (void)cls;
     static cpu_set_t fast, mid; static int ready;
@@ -565,6 +653,18 @@ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_pinThreads(JNIEnv *env, 
         ready = 1;
         fprintf(stderr, "[nxlaunch] thread placement: the replay thread on %d core(s) at %ld MHz, the encoder and the game on %d%s\n",
                 CPU_COUNT(&fast), top / 1000, CPU_COUNT(&mid), CPU_EQUAL(&mid, &fast) ? " (the same: no middle cluster)" : "");
+    }
+    {   // DM_VK_PRIME (above): 0 is the placement below, unchanged
+        static int last = -1;
+        int mode = env_int("DM_VK_PRIME", env_int("DM_PERF_EXP", 0)), want = mode;
+        if (mode < 0 || mode > 2) mode = 0;
+        if (mode && (CPU_COUNT(&fast) > 2 || CPU_EQUAL(&mid, &fast))) mode = 0;
+        if (mode != last && (last >= 0 || mode)) fprintf(stderr, "[nxlaunch] DM_VK_PRIME=%d: %s\n", want, mode == 1 ? "the replay thread on the prime core(s), the frame's other threads on the middle cluster, background threads on the middle and small cores"
+                                                                        : mode == 2 ? "the replay thread with uclamp_min 1024, the frame's other threads on the middle cluster, background threads on the middle and small cores"
+                                                                        : want ? "not used (more than 2 cores at the top clock, no middle cluster or an unknown mode): the placement of Use fast cores" : "the placement of Use fast cores");
+        last = mode;
+        if (g_uc_tid && mode != 2) { uclamp_min_set(g_uc_tid, 0); g_uc_tid = 0; }   // (left mode 2: the clamp back to none)
+        if (mode) return prime_place(mode, &fast, &mid);
     }
     DIR *d = opendir("/proc/self/task"); if (!d) return 0;
     int placed = 0; struct dirent *e;

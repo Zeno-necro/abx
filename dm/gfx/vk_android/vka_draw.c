@@ -312,6 +312,7 @@ static int rt_same(const p_set_rt *a, int ha, const p_set_rt *b, int hb) {
     }
     return 1;
 }
+int vka_rt_same(const p_set_rt *a, int ha, const p_set_rt *b, int hb) { return rt_same(a, ha, b, hb); }
 // ---------- Classic render passes (DM_VK_CLASSIC_RP) ----------
 // The game's passes as VkRenderPass objects begun with an imageless VkFramebuffer instead of dynamic rendering. Qualcomm's driver (Adreno 740, 512.863) spends 13 us of
 // CPU in a vkCmdBeginRendering + vkCmdEndRendering pair at the least and ~40 us in Donkey Kong Bananza's level (a quarter of the encoder thread, with ~110 passes a frame);
@@ -438,10 +439,15 @@ void vka_rp_zstats(char *b, size_t n) {
 void vka_rp_note_ts(void) { if (R.on && R.df) g_zs.nts++; if (g_zlog_pass && zlog_room()) VLOG("zlog timestamp inside pass %llu", (unsigned long long)vka_n_rp); }
 // Game barriers (OP_BARRIER) that came with a pass open: taken inside it (DM_VK_BAR_KEEP), ended it at once, ended it later at a draw that needed it (bar_hazard)
 static uint64_t g_bar_in, g_bar_kept, g_bar_late;
+// Pass-end census (log only, vka_rp_end_stats): open passes ended (all), and by the draw path's causes: an image first used or remade (make_images), a game barrier's hazard
+// (bar_hazard), a deferred inline uniform update's hazard (ub_hazard), depth sampled and written around SetRenderTargets; the rest are other callers (dispatches, clears,
+// copies, parts, targets, commits). kept: draws whose pending images were all true first uses that kept the pass open (DM_VK_FIRST_IN_PASS)
+static uint64_t g_rpe_all, g_rpe_img, g_rpe_bar, g_rpe_ub, g_rpe_ds, g_rpe_kept;
 int vka_rp_on(void) { return R.on; }
 void vka_rp_end(void) {
     if (PC.n) pc_flush();
     if (!R.on) return;
+    g_rpe_all++;
     if (g_zlog_pass && zlog_room()) VLOG("zlog pass %llu end", (unsigned long long)vka_n_rp);
     g_zlog_pass = 0;
     vka_oq_pass_end();   // an occlusion query active in the pass ends inside it
@@ -726,6 +732,15 @@ void vka_rp_bar_stats(char *b, size_t n, double frames) {
     snprintf(b, n, "game barriers inside a draw pass per frame: %.1f, %.1f taken inside it (DM_VK_BAR_KEEP), %.1f of those ended it later at a draw sampling its targets or writing memory",
              (g_bar_in - i0) / frames, (g_bar_kept - k0) / frames, (g_bar_late - l0) / frames);
     i0 = g_bar_in; k0 = g_bar_kept; l0 = g_bar_late;
+}
+void vka_rp_end_stats(char *b, size_t n, double frames) {
+    static uint64_t a0, m0, b0, u0, d0, k0;
+    uint64_t a = g_rpe_all - a0, m = g_rpe_img - m0, br = g_rpe_bar - b0, u = g_rpe_ub - u0, dd = g_rpe_ds - d0, k = g_rpe_kept - k0;
+    uint64_t drw = m + br + u + dd, oth = a > drw ? a - drw : 0;
+    if (frames <= 0 || (!a && !k)) { if (n) b[0] = 0; }
+    else snprintf(b, n, "render passes ended per frame: %.1f (images first used or remade %.1f, game barrier hazards %.1f, inline uniform hazards %.1f, depth feedback %.1f, other callers %.1f); first uses kept in the pass %.1f (DM_VK_FIRST_IN_PASS)",
+                  a / frames, m / frames, br / frames, u / frames, dd / frames, oth / frames, k / frames);
+    a0 = g_rpe_all; m0 = g_rpe_img; b0 = g_rpe_bar; u0 = g_rpe_ub; d0 = g_rpe_ds; k0 = g_rpe_kept;
 }
 int vka_rp_is_open(void) { return R.on; }
 int vka_rp_open_for(const p_set_rt *rt, int has_rt) { return R.on && rt_same(rt, has_rt, &R.rt, R.has_rt); }
@@ -1598,7 +1613,9 @@ static int bind_sets(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], cons
     if (g_sets_dry) { g_dry_pool = any_pool; return 1; }   // DM_VK_INSTANCE: the writes only (sets_push binds them)
     return sets_push(lay, bp, any_pool);
 }
-// Images first used by a draw (from the walk, walk_all), or remade with storage use (vka_tex.c img_storage_upgrade): dry = only whether there is one
+// Images first used by a draw (from the walk, walk_all), or remade with storage use (vka_tex.c img_storage_upgrade): dry = only whether there is one (1: 1 at the first).
+// dry 2 (DM_VK_FIRST_IN_PASS with a pass open): a mask, 1 = something pending, 2 = it needs the pass closed: anything but a sampled texture's true first use whose first
+// content goes only into the upload batch (vka_tex_id_first_in_pass_ok): storage upgrades, stand-ins' real images, buffer textures' copies, depth, sparse
 static int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], int dry) {
     (void)d; int any = 0;
     for (int st = 0; st < VKA_NSTAGE; st++) {
@@ -1607,11 +1624,13 @@ static int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], in
         for (int i = 0; i < g_wk.n[st]; i++) if ((r[i].what == VKA_R_TEX || r[i].what == VKA_R_IMG) && r[i].tid
                                                  && (vka_tex_id_pending_rec(r[i].tid, r[i].dim) || (r[i].what == VKA_R_IMG && vka_tex_id_storage_pending(r[i].tid))   // (an image remade with storage use copies its content: outside the pass)
                                                      || (r[i].what == VKA_R_TEX && vka_tex_id_stand_rec(r[i].tid, r[i].dim, r[i].sid)))) {   // (a stand-in image this binding's view or sampler needs the real image of: vka_tex.c "Stand-in images")
+            if (dry == 2) { any |= 1; if (!(r[i].what == VKA_R_TEX && vka_tex_id_first_in_pass_ok(r[i].tid, r[i].dim))) return 3; continue; }
             any = 1; if (dry) return 1;
             vka_tex_id_view(r[i].tid, g_cb, r[i].dim, wbf_view_of_binding(r[i].what == VKA_R_IMG, r[i].flags, DMSH_VK_BF_RW), NULL);
             if (r[i].what == VKA_R_TEX) vka_tex_id_stand_own(r[i].tid, r[i].dim, r[i].sid, g_cb);   // (after the view: the image may have been made just now)
         }
         for (int i = 0; i < g_wk.n[st]; i++) if (r[i].what == VKA_R_TEX && r[i].tid && vka_tbuf_pending(r[i].tid, r[i].dim)) {   // a buffer texture read as an image: its copy (vka_tbuf.c), outside the pass
+            if (dry == 2) return 3;
             any = 1; if (dry) return 1;
             vka_tbuf_refresh(r[i].tid, r[i].dim, g_cb);
         }
@@ -2059,10 +2078,12 @@ static int bisect_drop(vka_shader *const *sh) {
     return 1;
 }
 
+void vka_core_sample(int who, unsigned every);   // vka_perf.c: the core census
 void vka_draw(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const p_draw *dw, const p_draw_idx *di) {
     static int tick;
     if (!g_prof_all && (g_prof_every <= 0 || ++tick < g_prof_every)) { draw_body(d, rt, has_rt, sc, has_sc, dw, di); return; }
     tick = 0; g_prof = 1; g_pt_ph = -1;
+    vka_core_sample(0, 32);   // (the replay thread's core, one in 32 timed draws)
     uint64_t t0 = cntvct();
     draw_body(d, rt, has_rt, sc, has_sc, dw, di);
     g_pt_tot += cntvct() - t0; g_pt_n++; g_prof = g_prof_all;
@@ -2421,14 +2442,22 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
                 VLOG("bindings of draw %016llx stage %d: binding %u elem %u what %u desc %u dim %#x flags %#x tid %d sid %d addr %#llx size %#llx %s", (unsigned long long)sh[st]->key, st,
                      x->binding, x->elem, x->what, x->desc, x->dim, x->flags, x->tid, x->sid, (unsigned long long)x->addr, (unsigned long long)x->size, why); }
     }
-    if (make_images(d, sh, 1)) { vka_rp_end(); make_images(d, sh, 0); }
-    if (R.on && R.bar_pending && bar_hazard(sh, d)) { g_bar_late++; vka_rp_end(); }   // the game barrier taken inside the pass is needed here: the pass ends (its full barrier) first
-    if (R.on && UB.n && ub_hazard(d, sh, mesh, dw, di)) vka_rp_end();
+    {   // DM_VK_FIRST_IN_PASS (live; default DM_PERF_EXP, 0): with a pass open, a draw whose only pending images are sampled textures' true first uses (their first content
+        // recorded into the upload batch, earlier on the queue, by vka_tex_get whatever the pass state) keeps the pass; anything else ends it first, as with 0
+        int fip = R.on && VKA_ENV("DM_VK_FIRST_IN_PASS", VKA_ENV("DM_PERF_EXP", 0)) != 0;
+        int mi = make_images(d, sh, fip ? 2 : 1);
+        if (mi) {
+            if (!fip || (mi & 2)) { if (R.on) g_rpe_img++; vka_rp_end(); } else g_rpe_kept++;
+            make_images(d, sh, 0);
+        }
+    }
+    if (R.on && R.bar_pending && bar_hazard(sh, d)) { g_bar_late++; g_rpe_bar++; vka_rp_end(); }   // the game barrier taken inside the pass is needed here: the pass ends (its full barrier) first
+    if (R.on && UB.n && ub_hazard(d, sh, mesh, dw, di)) { g_rpe_ub++; vka_rp_end(); }
     if (R.on && (R.df || R.sf) && rt_same(rt, has_rt, &R.rt, R.has_rt)) {   // SetRenderTargets of the same targets between a depth write and sampling depth (or sampling depth then writing it)
         int ds = (R.rt_cont || !R.dread) ? depth_sampled(sh, d) : 0;
         int hd_ = R.df != VK_FORMAT_UNDEFINED, hs_ = R.sf != VK_FORMAT_UNDEFINED;
         int dw_ = !d->rast_discard && ((hd_ && d->ds.dt && d->ds.dw) || (hs_ && d->ds.st && (d->st_wmask[0] || d->st_wmask[1])));
-        if ((ds && R.rt_cont) || (dw_ && R.dread)) vka_rp_end();
+        if ((ds && R.rt_cont) || (dw_ && R.dread)) { g_rpe_ds++; vka_rp_end(); }
         else if (ds) R.dread = 1;
     }
     uint64_t tstats = 0;   // DM_VK_TEX_STATS: this draw's fragment shader, its inputs' level 0 scanned and logged

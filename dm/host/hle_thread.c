@@ -72,6 +72,7 @@ typedef struct thr {
     uint64_t nyield, nyield_seen, nbackoff, nbackoff_seen;   // Yields (SleepThread 0/-1/-2) and those the back-off turned into short sleeps, with both counts at the last power report (dm_yield_top)
     uint64_t nspin, nspin_seen, spin_site; const char *spin_mod;   // Spin wait passes (dm_spin_wait; those that yield count in nyield too) and where the last one was
     uint64_t srun_svc, srun_t0, spin_ret;     // Current spin wait: nsvc at its passes, when it began, when the last pass returned
+    uint64_t srun_win; struct spin_site *srun_ss;   // DM_SPIN_ADAPT only: the current spin wait's poll window and its site's entry (NULL: none; dm_spin_wait)
     uint64_t cpu_seen_us;                     // CPU time (µs) at the last power report (dm_thread_cpu)
     uint64_t yrun_svc, yrun_t0, yrun_sig, yrun_sig2, poll_ret;   // Current run of yields: nsvc of the last yield, when the run began, and the caller's x19–x28 at the last two yields (a run lasts while no other SVC comes between two yields and those registers match one of the last two, thr_yield); when the last yield or short timed-out wait returned (poll_wait_begin)
     plat_thread_t mport;       // Host thread (to get CPU time, to stop it for a dump)
@@ -845,17 +846,104 @@ static void thr_yield(thr_t *me, const uint64_t *regs) {
 // (yield_backoff_ns, DM_YIELD_BACKOFF), which leaves the core to the threads doing the work. A sched_yield on every pass instead (DM_SPIN_POLL=0) raised the Mac's frame p95 by 2-5 ms,
 // as a yield there hands the core to other processes. DM_SPIN=0: no sleeps either. gate = the gate's address, site = the loop head (module offset)
 #define SPIN_GAP_NS 20000
+// DM_SPIN_ADAPT=1 (experimental, at start; default DM_PERF_EXP, 0): a poll window per spin site instead of DM_SPIN_POLL at every site. The 2 ms window was tuned on the Mac; on a
+// phone with one or two fast cores a worker polling that long takes a core from the threads doing the work. Each site (gate and loop head; an open-addressed table of SPIN_SITES
+// entries, updated with relaxed atomics, so two threads at one site may lose an update) keeps an average of its wait lengths (each new sample weighs 1/8) and a rough p90 (the same
+// average of max(length, average)); once a site has SPIN_ADAPT_WARM waits its window is 2 × p90, at least SPIN_ADAPT_MIN_NS and at most DM_SPIN_POLL. A wait that outlasts it goes
+// on as before past DM_SPIN_POLL: sched_yield on each pass, then the yield back-off's sleeps (yield_for). A wait's length is noted when the thread's next wait starts.
+// Every 5 s one thread logs the sites with the most wait time ("spin waits (DM_SPIN_ADAPT)"). 0: every site polls for DM_SPIN_POLL, as before (t_spinadapt)
+#define SPIN_SITES 256
+#define SPIN_ADAPT_WARM 8
+#define SPIN_ADAPT_MIN_NS 20000ull
+#define SPIN_ADAPT_LOG_NS 5000000000ull
+struct spin_site { _Atomic uint64_t key, site, n, ema, hi, tot, tot_seen; _Atomic(const char *) mod; };
+static struct spin_site g_spin_sites[SPIN_SITES];
+static _Atomic uint64_t g_spin_log_t;
+static int spin_adapt_env(void) {
+    const char *a = getenv("DM_SPIN_ADAPT"), *x = getenv("DM_PERF_EXP");
+    if (a && *a) return atoi(a) != 0;   // set on its own: wins over the master toggle
+    return x && *x && atoi(x) != 0;
+}
+// The entry of a site, made on its first wait; NULL when the 16 slots it may take are all held by other sites (that site keeps DM_SPIN_POLL)
+static struct spin_site *spin_site_get(uint64_t gate, uint64_t site, const char *mod) {
+    uint64_t key = (gate * 0x9E3779B97F4A7C15ull) ^ site; if (!key) key = 1;
+    unsigned h = (unsigned)((key * 0x9E3779B97F4A7C15ull) >> 56);
+    for (unsigned i = 0; i < 16; i++) {
+        struct spin_site *s = &g_spin_sites[(h + i) & (SPIN_SITES - 1)];
+        uint64_t k = atomic_load_explicit(&s->key, memory_order_acquire);
+        if (!k) {
+            uint64_t z = 0;
+            if (atomic_compare_exchange_strong_explicit(&s->key, &z, key, memory_order_acq_rel, memory_order_acquire)) {
+                atomic_store_explicit(&s->site, site, memory_order_relaxed); atomic_store_explicit(&s->mod, mod, memory_order_release);
+                return s;
+            }
+            k = z;   // another thread took the slot first
+        }
+        if (k == key) return s;
+    }
+    return NULL;
+}
+static void spin_site_note(struct spin_site *s, uint64_t len) {
+    uint64_t n = atomic_load_explicit(&s->n, memory_order_relaxed), e = atomic_load_explicit(&s->ema, memory_order_relaxed), h = atomic_load_explicit(&s->hi, memory_order_relaxed);
+    if (!n) e = h = len;
+    else { e = e - e / 8 + len / 8; uint64_t m = len > e ? len : e; h = h - h / 8 + m / 8; }
+    atomic_store_explicit(&s->ema, e, memory_order_relaxed); atomic_store_explicit(&s->hi, h, memory_order_relaxed);
+    atomic_store_explicit(&s->n, n + 1, memory_order_relaxed); atomic_fetch_add_explicit(&s->tot, len, memory_order_relaxed);
+}
+static uint64_t spin_site_window(struct spin_site *s, uint64_t poll_ns) {
+    if (!s || atomic_load_explicit(&s->n, memory_order_relaxed) < SPIN_ADAPT_WARM) return poll_ns;
+    uint64_t w = 2 * atomic_load_explicit(&s->hi, memory_order_relaxed);
+    if (w < SPIN_ADAPT_MIN_NS) w = SPIN_ADAPT_MIN_NS;
+    return w < poll_ns ? w : poll_ns;
+}
+// At most every SPIN_ADAPT_LOG_NS, by the thread whose wait start claims it: the three sites with the most wait time since the last line
+static void spin_site_log(uint64_t now, uint64_t poll_ns) {
+    uint64_t t = atomic_load_explicit(&g_spin_log_t, memory_order_relaxed);
+    if (!t) { atomic_compare_exchange_strong_explicit(&g_spin_log_t, &t, now, memory_order_relaxed, memory_order_relaxed); return; }   // the first wait only takes the baseline
+    if (now < t || now - t < SPIN_ADAPT_LOG_NS) return;
+    if (!atomic_compare_exchange_strong_explicit(&g_spin_log_t, &t, now, memory_order_relaxed, memory_order_relaxed)) return;
+    double secs = (double)(now - t) / 1e9;
+    struct spin_site *top[3] = {0}; uint64_t d[3] = {0}; unsigned nsites = 0;
+    for (unsigned i = 0; i < SPIN_SITES; i++) {
+        struct spin_site *s = &g_spin_sites[i];
+        if (!atomic_load_explicit(&s->key, memory_order_acquire)) continue;
+        nsites++;
+        uint64_t tot = atomic_load_explicit(&s->tot, memory_order_relaxed), dd = tot - atomic_load_explicit(&s->tot_seen, memory_order_relaxed);
+        atomic_store_explicit(&s->tot_seen, tot, memory_order_relaxed);
+        for (int j = 0; j < 3; j++) if (dd > d[j]) { for (int k = 2; k > j; k--) { top[k] = top[k - 1]; d[k] = d[k - 1]; } top[j] = s; d[j] = dd; break; }
+    }
+    char buf[512]; size_t o = 0;
+    for (int j = 0; j < 3 && top[j] && o < sizeof buf; j++) {
+        const char *mod = atomic_load_explicit(&top[j]->mod, memory_order_acquire);
+        o += (size_t)snprintf(buf + o, sizeof buf - o, "%s%s+%#llx %.1f ms/s (window %llu µs, p90 %llu µs, %llu waits)", j ? ", " : "", mod ? mod : "?",
+                              (unsigned long long)atomic_load_explicit(&top[j]->site, memory_order_relaxed), (double)d[j] / 1e6 / secs,
+                              (unsigned long long)(spin_site_window(top[j], poll_ns) / 1000), (unsigned long long)(atomic_load_explicit(&top[j]->hi, memory_order_relaxed) / 1000),
+                              (unsigned long long)atomic_load_explicit(&top[j]->n, memory_order_relaxed));
+    }
+    if (!o) snprintf(buf, sizeof buf, "none");
+    LOG("spin waits (DM_SPIN_ADAPT) over %.1f s: %u sites; most wait time: %s", secs, nsites, buf);
+}
 void dm_spin_wait(uint64_t gate, uint64_t site) {
-    static int on = -1; static uint64_t poll_ns;
-    if (on < 0) { const char *e = getenv("DM_SPIN"), *p = getenv("DM_SPIN_POLL"); poll_ns = (p && *p ? strtoull(p, 0, 10) : 2000) * 1000; on = !(e && *e && atoi(e) == 0);
-                  if (!on) LOG("DM_SPIN=0: spin waits do not yield or sleep"); else if (p && *p) LOG("DM_SPIN_POLL: spin waits poll for %llu µs, then yield", (unsigned long long)(poll_ns / 1000)); }
+    static int on = -1, adapt; static uint64_t poll_ns;
+    if (on < 0) { const char *e = getenv("DM_SPIN"), *p = getenv("DM_SPIN_POLL"); poll_ns = (p && *p ? strtoull(p, 0, 10) : 2000) * 1000; adapt = !(e && *e && atoi(e) == 0) && spin_adapt_env(); on = !(e && *e && atoi(e) == 0);
+                  if (!on) LOG("DM_SPIN=0: spin waits do not yield or sleep"); else if (p && *p) LOG("DM_SPIN_POLL: spin waits poll for %llu µs, then yield", (unsigned long long)(poll_ns / 1000));
+                  if (adapt) LOG("DM_SPIN_ADAPT=1: each spin site polls for twice its learned p90 wait (at least %llu µs, at most %llu µs), then yields", SPIN_ADAPT_MIN_NS / 1000, (unsigned long long)(poll_ns / 1000)); }
     thr_t *me = pthread_getspecific(g_keythr);
     if (!me) return;
     uint64_t now = now_ns();
-    if (me->srun_svc != me->nsvc || now - me->spin_ret > SPIN_GAP_NS) me->srun_t0 = now;   // a new wait
+    int fresh = me->srun_svc != me->nsvc || now - me->spin_ret > SPIN_GAP_NS;
+    if (fresh) {   // a new wait
+        if (adapt && me->srun_ss && me->spin_ret >= me->srun_t0) spin_site_note(me->srun_ss, me->spin_ret - me->srun_t0);   // the thread's last wait has ended
+        me->srun_t0 = now;
+    }
     me->srun_svc = me->nsvc; me->nspin++;
     if (site != me->spin_site || !me->spin_mod) { const module_t *m = module_of((void *)gate); me->spin_mod = m ? m->name : "?"; me->spin_site = site; }
-    if (on && now - me->srun_t0 >= poll_ns) { me->nyield++; yield_for(me, now - me->srun_t0); }
+    uint64_t win = poll_ns;
+    if (adapt) {
+        if (fresh) { me->srun_ss = spin_site_get(gate, site, me->spin_mod); me->srun_win = spin_site_window(me->srun_ss, poll_ns); spin_site_log(now, poll_ns); }
+        win = me->srun_win;
+    }
+    if (on && now - me->srun_t0 >= win) { me->nyield++; yield_for(me, now - me->srun_t0); }
     me->spin_ret = now_ns();
 }
 // Short timed waits as polls. A wait with a timeout under 20 µs (a condition variable, WaitSynchronization or WaitForAddress) that times out is a poll, as a SleepThread that short is
