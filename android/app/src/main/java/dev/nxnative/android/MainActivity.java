@@ -90,6 +90,7 @@ public final class MainActivity extends Activity {
         if (saved == null) { setIntent(gated(getIntent())); fromIntent(getIntent()); }   // start() reads no_pause from getIntent() too
         GpuGl.probe(this, () -> { if (!isFinishing() && settingsGame != null) gameSettingsAgain(); });   // the GPU's name and, before any readiness check, the system driver's facts for the recommendations
         Updater.onStart(this);   // the release app: a newer release on GitHub opens the update popup (once per process start: not on a resume or a rotation)
+        ForkUpdater.onStart(this);   // the test app: a GitHub build with another commit is offered (at most every 6 h; Settings > Updates turns it off)
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
@@ -709,6 +710,9 @@ public final class MainActivity extends Activity {
         upd.addView(new Ui.Setting(this, "🩹", Tx.s(R.string.settings_small_fix_updates), null)
                 .toggle(this, Prefs.hotfixUpdates(this), (b, on) -> Prefs.hotfixUpdates(this, on))
                 .value(Tx.s(R.string.settings_small_fix_updates_help)).view);
+        ForkUpdater.addRows(this, upd);   // the test app: check for test builds, update repository, check now
+        upd.addView(new Ui.Setting(this, "🛡️", "Admin panel", v -> startActivity(new Intent(this, AdminActivity.class))).chevron(this)
+                .value("Automatic updates and the opt-in gameplay log upload").view);   // AdminActivity
         upd.addView(new Ui.Setting(this, "📖", Tx.s(R.string.settings_player_wiki), v -> openLink(WIKI_URL)).chevron(this)
                 .value(Tx.s(R.string.settings_guides_what_every_setting_does)).view);
 
@@ -999,6 +1003,7 @@ public final class MainActivity extends Activity {
         Ondevice.resume(this);
         Updater.resume(this);   // back from "Install unknown apps" with an update download waiting
         ExitWatch.resume(this);
+        LogUpload.onHome(this);   // a game run may have ended: its log goes to the log repository when the player turned that on (Admin panel; background thread)
         sampleTick();   // the shader check's cards (the line goes on by itself in the background)
         updateTick();   // a game that ended unexpectedly: "The game stopped unexpectedly", once (and every 2 s while a game runs and Home shows)
     }

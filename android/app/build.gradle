@@ -28,6 +28,10 @@ def nxVersionCode = providers.gradleProperty('nxVersionCode').getOrElse('1') as 
 def signStore = System.getenv('NX_SIGN_STORE'), signAlias = System.getenv('NX_SIGN_ALIAS'), signPass = System.getenv('NX_SIGN_PASS')
 if (nxLive && !(signStore && signAlias && signPass && new File(signStore).isFile()))
     throw new GradleException('nxLive needs the release key: NX_SIGN_STORE (an existing keystore), NX_SIGN_ALIAS and NX_SIGN_PASS')
+// Stable test key (CI): when NX_TEST_STORE names an existing PKCS12 keystore (alias "nxtest") and NX_TEST_PASS is its store and key password, the debug
+// signing config uses it, so every build of a test app carries the same signer and updates in place. Otherwise the machine's own debug key is used, as before
+def testStore = System.getenv('NX_TEST_STORE'), testPass = System.getenv('NX_TEST_PASS')
+def useTestKey = testStore && testPass && new File(testStore).isFile()
 // -PnxMinSdk=31 lowers the APK's minSdk from 33 to 31 (Android 12/12L) for an experimental test build (internal android12 note); the default stays 33. Only 31..33 are accepted.
 def nxMinSdk = (providers.gradleProperty('nxMinSdk').getOrElse('33') as int)
 if (nxMinSdk < 31 || nxMinSdk > 33) throw new GradleException("nxMinSdk must be 31, 32 or 33, not $nxMinSdk")
@@ -291,6 +295,7 @@ android {
     }
     signingConfigs {
         if (nxLive) live { storeFile file(signStore); storePassword signPass; keyAlias signAlias; keyPassword signPass }
+        if (useTestKey) debug { storeFile file(testStore); storePassword testPass; keyAlias 'nxtest'; keyPassword testPass; storeType 'pkcs12' }
     }
     buildTypes {
         debug { jniDebuggable true }

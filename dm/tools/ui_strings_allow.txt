@@ -302,3 +302,36 @@ main/java/dev/nxnative/android/ForkUpdater.java	Update repository
 main/java/dev/nxnative/android/ForkUpdater.java	Update repository (owner/name)
 main/java/dev/nxnative/android/ForkUpdater.java	Default
 main/java/dev/nxnative/android/ForkUpdater.java	Check test builds now
+
+# Stays English on purpose: the test app's Admin panel (AdminActivity: automatic test-build updates and the opt-in gameplay log upload; side-by-side test APKs only, never the release app)
+main/java/dev/nxnative/android/AdminActivity.java	Admin panel
+main/java/dev/nxnative/android/AdminActivity.java	Updates
+main/java/dev/nxnative/android/AdminActivity.java	Check for updates automatically
+main/java/dev/nxnative/android/AdminActivity.java	Check for updates now
+main/java/dev/nxnative/android/AdminActivity.java	Gameplay logs
+main/java/dev/nxnative/android/AdminActivity.java	Send gameplay logs automatically
+main/java/dev/nxnative/android/AdminActivity.java	Only on Wi-Fi
+main/java/dev/nxnative/android/AdminActivity.java	Log repository
+main/java/dev/nxnative/android/AdminActivity.java	GitHub token
+main/java/dev/nxnative/android/AdminActivity.java	fine-grained token with Contents read/write on the log repository only
+main/java/dev/nxnative/android/AdminActivity.java	Clear token
+main/java/dev/nxnative/android/AdminActivity.java	Removes the stored token from this phone
+main/java/dev/nxnative/android/AdminActivity.java	Send last log now
+main/java/dev/nxnative/android/AdminActivity.java	Last upload
+main/java/dev/nxnative/android/AdminActivity.java	/ in the log repository. The token is stored only in this app's private storage, 
+main/java/dev/nxnative/android/AdminActivity.java	Logs go to logs/
+main/java/dev/nxnative/android/AdminActivity.java	is sent only to api.github.com and is never written to a log.
+main/java/dev/nxnative/android/AdminActivity.java	Nothing sent yet
+main/java/dev/nxnative/android/AdminActivity.java	Not set: automatic uploads need one
+main/java/dev/nxnative/android/AdminActivity.java	Set (••••••••, hidden)
+main/java/dev/nxnative/android/AdminActivity.java	Log repository (owner/name)
+main/java/dev/nxnative/android/AdminActivity.java	Default
+main/java/dev/nxnative/android/AdminActivity.java	Cancel
+main/java/dev/nxnative/android/AdminActivity.java	A token is set: paste a new one to replace it
+main/java/dev/nxnative/android/AdminActivity.java	github_pat_…
+main/java/dev/nxnative/android/AdminActivity.java	Save
+main/java/dev/nxnative/android/AdminActivity.java	Not saved: that does not look like a GitHub token
+main/java/dev/nxnative/android/AdminActivity.java	Clear
+main/java/dev/nxnative/android/AdminActivity.java	Token cleared
+main/java/dev/nxnative/android/MainActivity.java	Admin panel
+main/java/dev/nxnative/android/MainActivity.java	Automatic updates and the opt-in gameplay log upload

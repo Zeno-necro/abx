@@ -2,6 +2,13 @@
 #   android/ondevice/build.sh <work dir>   (the on-device packer's stage: CPython 3.14 for Android, Capstone, lz4, libnxpack, the NativeAOT translator, SPIRV-Tools)
 #   cd android/app && ./gradlew -PnxPackStage=<work dir>/stage apk
 # The APK is debug-signed ("Banana Native test", dev.nxnative.android) and uploaded as the run's artifact. It holds no game: games are prepared on the phone.
+# Stable signing (optional repository secrets, Settings > Secrets and variables > Actions):
+#   NX_TEST_KEYSTORE_B64  base64 of a PKCS12 keystore holding the key under alias "nxtest"
+#   NX_TEST_KEY_PASS      its store and key password (the same for both)
+# With both set, every build is signed with that key, so a newer APK installs over an older one in place (the in-app updater can update it).
+# Without them the runner's throwaway debug key is used: each build has a different signer and must be uninstalled before installing (which deletes app data).
+# Make one once, e.g.: keytool -genkeypair -keystore nxtest.p12 -storetype pkcs12 -alias nxtest -keyalg RSA -keysize 4096 -validity 10000 -dname CN=nxtest
+#   then: base64 -w0 nxtest.p12   (paste as NX_TEST_KEYSTORE_B64; keep nxtest.p12 safe and out of the repository)
 name: Build APK
 on:
   workflow_dispatch:
@@ -29,6 +36,21 @@ jobs:
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VER" "cmake;3.22.1" > /dev/null
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VER" >> "$GITHUB_ENV"
+      - name: Stable test signing key (secrets NX_TEST_KEYSTORE_B64, NX_TEST_KEY_PASS)
+        env:
+          KS_B64: ${{ secrets.NX_TEST_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.NX_TEST_KEY_PASS }}
+        run: |
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ]; then
+            printf '%s' "$KS_B64" | base64 -d -i > "$RUNNER_TEMP/nxtest.p12"
+            echo "NX_TEST_STORE=$RUNNER_TEMP/nxtest.p12" >> "$GITHUB_ENV"
+            echo "NX_TEST_PASS=$KS_PASS" >> "$GITHUB_ENV"
+            echo "NX_SIGNER=stable test key (nxtest)" >> "$GITHUB_ENV"
+            echo "Signing with the stable test key"
+          else
+            echo "NX_SIGNER=runner debug key (changes every build)" >> "$GITHUB_ENV"
+            echo "::warning::NX_TEST_KEYSTORE_B64 / NX_TEST_KEY_PASS are not set: this build uses the runner's random debug key, so it cannot update an installed app in place"
+          fi
       - name: On-device packer stage (android/ondevice/build.sh)
         run: zsh android/ondevice/build.sh "$RUNNER_TEMP/ondev" || { for f in "$RUNNER_TEMP"/ondev/*.log "$RUNNER_TEMP"/ondev/build/*.log; do [ -f "$f" ] && { echo "== $f"; tail -40 "$f"; }; done; exit 1; }
       - name: API 33+ test APK
@@ -45,7 +67,8 @@ jobs:
           cp out/nxnative-android-mkw8gb.apk "$RUNNER_TEMP/apks/banana-native-android12-api31-test.apk"
       - name: Source and checksums
         run: |
-          printf 'commit=%s\nref=%s\napi33_min_sdk=33\nandroid12_min_sdk=31\npackage=dev.nxnative.android.mkw8gb (debug-signed, side-by-side test app)\n' "$GITHUB_SHA" "$GITHUB_REF" > "$RUNNER_TEMP/apks/build-info.txt"
+          printf 'commit=%s\nref=%s\napi33_min_sdk=33\nandroid12_min_sdk=31\npackage=dev.nxnative.android.mkw8gb (debug-signed, side-by-side test app)\nsigner=%s\n' "$GITHUB_SHA" "$GITHUB_REF" "$NX_SIGNER" > "$RUNNER_TEMP/apks/build-info.txt"
+          rm -f "$RUNNER_TEMP/nxtest.p12"
           cd "$RUNNER_TEMP/apks"
           sha256sum *.apk > SHA256SUMS
       - uses: actions/upload-artifact@v4

@@ -412,8 +412,8 @@ final class Updater {
         return apk;
     }
 
-    /** Installs a checked download; when installs from this app are not allowed yet, the system's screen for it first (resume continues) */
-    private static void install(Activity a, File apk) {
+    /** Installs a checked download; when installs from this app are not allowed yet, the system's screen for it first (resume continues). ForkUpdater calls it too */
+    static void install(Activity a, File apk) {
         if (!a.getPackageManager().canRequestPackageInstalls()) {
             pending = apk;
             new PadFocus.Builder(a).setTitle(Tx.s(R.string.settings_allow_installs))
