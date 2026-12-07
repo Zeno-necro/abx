@@ -550,7 +550,7 @@ static VkResult submit_x(VkCommandBuffer cb, uint64_t signal, uint32_t nwait, co
 // Super Mario Bros. Wonder's program 1 hung when frame generation was switched on and off (the submission behind the gate never ran, the present never came back)
 int vka_queue_idle(void) {
     if (vka_hung()) return 0;
-    vka_ac_wait_all();   // DM_VK_ENC_COMMIT: commits still queued on the encoder thread handed to the queue first (none: returns at once)
+    vka_ac_wait_idle();   // DM_VK_ENC_COMMIT: commits still queued on the encoder thread handed to the queue first, as a CPU wait (none: returns at once)
     uint64_t q = vka_fence_queued();
     VkSemaphoreWaitInfo wi = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, .semaphoreCount = 1, .pSemaphores = &V.tl, .pValues = &q};
     int cw = q ? vka_worker_cpu_wait(q) : 0;
@@ -736,7 +736,10 @@ uint64_t vka_gate_add(volatile uint32_t *w, uint32_t mode, uint32_t value, uint6
             if (vk.vkCreateEvent(V.dev, &ei, NULL, &e)) { e = VK_NULL_HANDLE; VRED_ONCE("gate event not made: the host's writes before a gate opens are not ordered for the GPU"); }
             else { *ev = e; vka_after(fence, gate_ev_free, (void *)(uintptr_t)e); }   // (the gated submission's fence: past its wait)
         }
-        g_gate[g_gate_in++ % NGATE] = (gate_t){w, mode, value, g, fence, now_ns(), park_ns, vka_fence_queued(), 0, 0, e};
+        // pre: the last value handed to the queue, or (DM_VK_ENC_COMMIT) one still queued on the encoder thread ahead of the gated submission, so its time does not start
+        // while those are still to run (0 without the switch: as before)
+        uint64_t pre = vka_fence_queued(); { uint64_t as = vka_ac_sig(); if (as >= fence) as = fence ? fence - 1 : 0; if (as > pre) pre = as; }
+        g_gate[g_gate_in++ % NGATE] = (gate_t){w, mode, value, g, fence, now_ns(), park_ns, pre, 0, 0, e};
         atomic_fetch_add(&g_gate_pend, 1);
         pthread_cond_broadcast(&g_gcv);
     }

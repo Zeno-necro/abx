@@ -46,8 +46,9 @@ int main(int argc, char **argv) {
     if (off) assert(y == 0); else assert(y == 91);
     puts(off ? "PASS: DM_SPIN_ADAPT=0: a short-handoff site still polls 2 ms" : "PASS: a short-handoff site yields after twice its learned p90");
 
-    // Long waits (3 ms): the window stays DM_SPIN_POLL, so a 1 ms wait there never yields, and a 3 ms one yields from 2 ms on only
-    for (int i = 0; i < 10; i++) assert(spin(gate, 0x200, 3000, 100) == 11);
+    // Long waits (3 ms): the window stays DM_SPIN_POLL, so a 1 ms wait there never yields, and a 3 ms one yields from 2 ms on only (passes at 2000..3000 µs: 51 of 151).
+    // The passes are 20 µs apart, no more than SPIN_GAP_NS: a wider step starts a new wait at every pass (no pass would yield, and each would note a wait of 0)
+    for (int i = 0; i < 10; i++) assert(spin(gate, 0x200, 3000, 20) == 51);
     assert(spin(gate, 0x200, 1000, 10) == 0);
     puts("PASS: a long-wait site keeps the 2 ms window");
 

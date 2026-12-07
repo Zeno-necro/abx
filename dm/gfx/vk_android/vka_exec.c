@@ -663,7 +663,7 @@ uint64_t vka_ac_sig(void) { return atomic_load(&g_ac_sigv); }
 static void ac_done(uint64_t n) { pthread_mutex_lock(&g_ac_mu); atomic_store(&g_ac_d, n); pthread_cond_broadcast(&g_ac_cv); pthread_mutex_unlock(&g_ac_mu); }
 static int ac_idle(void) { return atomic_load(&g_ac_d) >= atomic_load(&g_ac_qa); }
 // Waits (bounded by the hang time) until every commit queued so is made, or (fence) until that timeline value was handed to the queue; never on the encoder thread (it makes them)
-static void ac_wait(uint64_t fence) {
+static void ac_wait(uint64_t fence, int cpu) {
     int vka_enc_tid(void);
     if (ac_idle() || (fence && vka_fence_queued() >= fence) || gettid() == vka_enc_tid()) return;
     uint64_t to = vka_hang_ns(); if (to > 3600000000000ull) to = 3600000000000ull;
@@ -671,9 +671,13 @@ static void ac_wait(uint64_t fence) {
     uint64_t ns = (uint64_t)dl.tv_nsec + to;
     dl.tv_sec += (time_t)(ns / 1000000000ull); dl.tv_nsec = (long)(ns % 1000000000ull);
     int timed_out = 0;
-    // Counted as a CPU wait on what the queued commits signal (vka_worker_cpu_wait, as vka_wait_done): a gate one of them waits at, which may hold the encoder thread
-    // in vkQueueSubmit, opens once nothing is before it (vka_queue_idle under vka_gate_host_stall waited for the whole hang time without it)
-    uint64_t cwf = fence ? fence : atomic_load(&g_ac_sigv); { uint64_t fq = vka_fence_queued(); if (fq > cwf) cwf = fq; }
+    // cpu (vka_ac_wait_idle: vka_queue_idle, which then blocks on the GPU for all of it anyway): counted as a CPU wait on what the queued commits signal
+    // (vka_worker_cpu_wait, as vka_wait_done): a gate one of them waits at, which may hold the encoder thread in vkQueueSubmit, opens once nothing is before it
+    // (vka_queue_idle under vka_gate_host_stall waited for the whole hang time without it). Never for the present's or an upload batch's wait: those wait only for the
+    // encoder to hand the commits to the queue, not for the GPU, and registering them opened gates before the game's CPU signal (the GPU then read data not yet
+    // written); without the switch they block on V.qmu instead and are not CPU waiters either
+    uint64_t cwf = 0;
+    if (cpu) { cwf = atomic_load(&g_ac_sigv); uint64_t fq = vka_fence_queued(); if (fq > cwf) cwf = fq; }
     int cw = cwf ? vka_worker_cpu_wait(cwf) : 0;
     pthread_mutex_lock(&g_ac_mu);
     while (!ac_idle() && !(fence && vka_fence_queued() >= fence)) if (pthread_cond_timedwait(&g_ac_cv, &g_ac_mu, &dl)) { timed_out = 1; break; }
@@ -682,8 +686,9 @@ static void ac_wait(uint64_t fence) {
     if (timed_out && !ac_idle()) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VRED("DM_VK_ENC_COMMIT: a submission's end queued on the encoder thread not made in %.1f s (made %llu of %llu): not waited for",
                                                                                       to / 1e9, (unsigned long long)atomic_load(&g_ac_d), (unsigned long long)atomic_load(&g_ac_qa)); }
 }
-void vka_ac_wait_all(void) { ac_wait(0); }
-void vka_ac_wait_queued(uint64_t fence) { if (fence) ac_wait(fence); }
+void vka_ac_wait_all(void) { ac_wait(0, 0); }
+void vka_ac_wait_idle(void) { ac_wait(0, 1); }
+void vka_ac_wait_queued(uint64_t fence) { if (fence) ac_wait(fence, 0); }
 typedef struct { VkCommandBuffer cb; VkQueryPool sqp; uint32_t q, sq; } head_arg;   // q: the slot's first query (UINT32_MAX: no timestamps); sqp, sq: its segment queries
 static void begin_head(const void *a) {   // the encoder thread: the next submission's command buffer reset and begun (vka_rp_sub_begin's own calls, in its order)
     head_arg h; memcpy(&h, a, sizeof h);

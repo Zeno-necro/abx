@@ -603,7 +603,8 @@ void vka_enc_switch(VkCommandBuffer cb);    // recording goes on in cb (queued r
 int vka_enc_start_async(VkCommandBuffer cb);  // DM_VK_ENC_COMMIT: as vka_enc_start without waiting for the ring (cb's reset and begin queued next); 0 = encoder off, nothing done
 void vka_enc_detach(void);                  // DM_VK_ENC_COMMIT: the submission's end and submit queued; no call deferred from now on, none waited for
 // DM_VK_ENC_COMMIT (vka_exec.c): submission ends and submits the encoder thread still makes. Each wait returns at once when none is pending (the switch off)
-void vka_ac_wait_all(void);                 // every one queued so far made (any thread but the encoder's: an upload batch's submit, vka_queue_idle)
+void vka_ac_wait_all(void);                 // every one queued so far made (any thread but the encoder's: an upload batch's submit)
+void vka_ac_wait_idle(void);                // as vka_ac_wait_all, counted as a CPU wait on what they signal (vka_queue_idle only: it then waits for the GPU)
 void vka_ac_wait_queued(uint64_t fence);    // until the timeline value fence was handed to the queue, or none is pending (the present thread)
 uint64_t vka_ac_queued(void);               // how many were queued (0: the switch never on)
 uint64_t vka_ac_sig(void);                  // the highest timeline value one of them signals
