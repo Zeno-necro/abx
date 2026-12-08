@@ -295,7 +295,7 @@ android {
     }
     signingConfigs {
         if (nxLive) live { storeFile file(signStore); storePassword signPass; keyAlias signAlias; keyPassword signPass }
-        if (useTestKey) debug { storeFile file(testStore); storePassword testPass; keyAlias 'nxtest'; keyPassword testPass; storeType 'pkcs12' }
+        if (useTestKey) debug { storeFile file(testStore); storePassword testPass; keyAlias(System.getenv('NX_TEST_ALIAS') ?: 'nxtest'); keyPassword testPass; storeType 'pkcs12' }
     }
     buildTypes {
         debug { jniDebuggable true }

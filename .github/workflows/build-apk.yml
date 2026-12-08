@@ -3,7 +3,7 @@
 #   cd android/app && ./gradlew -PnxPackStage=<work dir>/stage apk
 # The APK is debug-signed ("Banana Native test", dev.nxnative.android) and uploaded as the run's artifact. It holds no game: games are prepared on the phone.
 # Stable signing (optional repository secrets, Settings > Secrets and variables > Actions):
-#   NX_TEST_KEYSTORE_B64  base64 of a PKCS12 keystore holding the key under alias "nxtest"
+#   NX_TEST_KEYSTORE_B64  base64 of a PKCS12 keystore holding one key (its alias is read with keytool)
 #   NX_TEST_KEY_PASS      its store and key password (the same for both)
 # With both set, every build is signed with that key, so a newer APK installs over an older one in place (the in-app updater can update it).
 # Without them the runner's throwaway debug key is used: each build has a different signer and must be uninstalled before installing (which deletes app data).
@@ -45,6 +45,9 @@ jobs:
             printf '%s' "$KS_B64" | base64 -d -i > "$RUNNER_TEMP/nxtest.p12"
             echo "NX_TEST_STORE=$RUNNER_TEMP/nxtest.p12" >> "$GITHUB_ENV"
             echo "NX_TEST_PASS=$KS_PASS" >> "$GITHUB_ENV"
+            ks_alias=$(keytool -list -v -keystore "$RUNNER_TEMP/nxtest.p12" -storetype pkcs12 -storepass "$KS_PASS" | sed -n 's/^Alias name: //p' | head -1)
+            [ -n "$ks_alias" ] || { echo "::error::the NX_TEST_KEYSTORE_B64 keystore has no key (wrong NX_TEST_KEY_PASS?)"; exit 1; }
+            echo "NX_TEST_ALIAS=$ks_alias" >> "$GITHUB_ENV"
             echo "NX_SIGNER=stable test key (nxtest)" >> "$GITHUB_ENV"
             echo "Signing with the stable test key"
           else
