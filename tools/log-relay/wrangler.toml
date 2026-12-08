@@ -1,0 +1,19 @@
+# The log relay (see README.md). The GitHub token is NOT kept here: it is the Worker secret GITHUB_TOKEN (npx wrangler secret put GITHUB_TOKEN)
+name = "abx-log-relay"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+[vars]
+LOG_REPO = "Zeno-necro/abx-logs"   # owner/name of the private repository the logs are committed to
+MAX_BYTES = "1048576"              # largest gzipped log accepted (1 MiB: fits the Workers Free CPU budget; a typical race log gzips to ~150-250 KB). Raise with RELAY_MAX_GZ in LogUpload.java on the Paid plan
+                                   # on the Free plan lower it to about 262144 and lower RELAY_MAX_GZ in LogUpload.java to match
+
+# Workers Paid plan only (a deploy on the Free plan rejects it): more CPU time per request for large logs. Uncomment on Paid.
+# [limits]
+# cpu_ms = 30000
+
+# Optional: a KV namespace makes the rate limits hold across Cloudflare's isolates (without it each isolate counts on its own).
+# Create it with: npx wrangler kv namespace create RATE   then uncomment the block below and paste the id it prints.
+# [[kv_namespaces]]
+# binding = "RATE"
+# id = "<the id printed by wrangler kv namespace create RATE>"

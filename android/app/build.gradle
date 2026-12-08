@@ -32,6 +32,12 @@ if (nxLive && !(signStore && signAlias && signPass && new File(signStore).isFile
 // signing config uses it, so every build of a test app carries the same signer and updates in place. Otherwise the machine's own debug key is used, as before
 def testStore = System.getenv('NX_TEST_STORE'), testPass = System.getenv('NX_TEST_PASS')
 def useTestKey = testStore && testPass && new File(testStore).isFile()
+// The log relay (tools/log-relay): NX_LOG_RELAY, the Worker's https URL without a path (CI: the repository variable vars.NX_LOG_RELAY, not a secret: the URL is not
+// confidential, the GitHub token stays in Cloudflare). Unset or empty: no built-in relay (LogUpload then needs the user's own token or the admin panel's Relay URL).
+// Only https://host[:port][/path] of URL-safe characters is accepted, so the value goes into BuildConfig as a Java string with nothing to escape
+def nxLogRelay = (System.getenv('NX_LOG_RELAY') ?: '').trim().replaceAll('/+$', '')
+if (nxLogRelay && !(nxLogRelay ==~ /https:\/\/[A-Za-z0-9.-]+(:[0-9]{1,5})?(\/[A-Za-z0-9._~-]+)*/))
+    throw new GradleException('NX_LOG_RELAY must be an https URL such as https://abx-log-relay.example.workers.dev (no query, quotes or spaces)')
 // -PnxMinSdk=31 lowers the APK's minSdk from 33 to 31 (Android 12/12L) for an experimental test build (internal android12 note); the default stays 33. Only 31..33 are accepted.
 def nxMinSdk = (providers.gradleProperty('nxMinSdk').getOrElse('33') as int)
 if (nxMinSdk < 31 || nxMinSdk > 33) throw new GradleException("nxMinSdk must be 31, 32 or 33, not $nxMinSdk")
@@ -274,6 +280,8 @@ android {
         buildConfigField 'String', 'NX_XLATE_SOURCE', "\"${lockOf('xlate_source')}\""
         // The rewriter's files in pack_android.py's rewrite key (its REWRITER tuple): the launcher computes the key a pack's code must have (PackCheck)
         buildConfigField 'String', 'NX_REWRITER', "\"$nxRewriter\""
+        // The built-in log relay's URL ("" = none; checked above: https and URL-safe characters only, so nothing needs escaping)
+        buildConfigField 'String', 'NX_LOG_RELAY', "\"$nxLogRelay\""
         externalNativeBuild {
             cmake {
                 arguments "-DNX_GAMES=${nxGames.join(',')}", '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', "-DNX_LSFG=${nxLsfg ? 'ON' : 'OFF'}"

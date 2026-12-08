@@ -58,12 +58,16 @@ jobs:
         run: zsh android/ondevice/build.sh "$RUNNER_TEMP/ondev" || { for f in "$RUNNER_TEMP"/ondev/*.log "$RUNNER_TEMP"/ondev/build/*.log; do [ -f "$f" ] && { echo "== $f"; tail -40 "$f"; }; done; exit 1; }
       - name: API 33+ test APK
         working-directory: android/app
+        env:
+          NX_LOG_RELAY: ${{ vars.NX_LOG_RELAY }}
         run: |
           mkdir -p "$RUNNER_TEMP/apks"
           ./gradlew --no-daemon --stacktrace -PnxPackStage="$RUNNER_TEMP/ondev/stage" -PnxApp=mkw8gb '-PnxLabel=Banana Native MKW 8 GB' -PnxMinSdk=33 apk
           cp out/nxnative-android-mkw8gb.apk "$RUNNER_TEMP/apks/banana-native-api33-test.apk"
       - name: Android 12 / API 31 test APK
         working-directory: android/app
+        env:
+          NX_LOG_RELAY: ${{ vars.NX_LOG_RELAY }}
         run: |
           rm -f out/nxnative-android-mkw8gb.apk
           ./gradlew --no-daemon --stacktrace -PnxPackStage="$RUNNER_TEMP/ondev/stage" -PnxApp=mkw8gb '-PnxLabel=Banana Native MKW 8 GB' -PnxMinSdk=31 apk

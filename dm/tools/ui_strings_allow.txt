@@ -333,5 +333,25 @@ main/java/dev/nxnative/android/AdminActivity.java	Save
 main/java/dev/nxnative/android/AdminActivity.java	Not saved: that does not look like a GitHub token
 main/java/dev/nxnative/android/AdminActivity.java	Clear
 main/java/dev/nxnative/android/AdminActivity.java	Token cleared
+main/java/dev/nxnative/android/AdminActivity.java	Relay URL
+main/java/dev/nxnative/android/AdminActivity.java	developer override of the build's log relay; blank = built-in
+main/java/dev/nxnative/android/AdminActivity.java	Without a token, logs go over HTTPS through the developer's relay to the developer's private log repository, 
+main/java/dev/nxnative/android/AdminActivity.java	and only after you agree once.
+main/java/dev/nxnative/android/AdminActivity.java	Not set: logs go through the developer relay
+main/java/dev/nxnative/android/AdminActivity.java	Built-in: 
+main/java/dev/nxnative/android/AdminActivity.java	Built-in: none in this build
+main/java/dev/nxnative/android/AdminActivity.java	Upload route: your token
+main/java/dev/nxnative/android/AdminActivity.java	Upload route: developer relay
+main/java/dev/nxnative/android/AdminActivity.java	Upload route: none (no token, no relay)
+main/java/dev/nxnative/android/AdminActivity.java	Send gameplay logs to the developer?
+main/java/dev/nxnative/android/AdminActivity.java	What is sent: the game's log of each run (gzipped) and a short summary. A log holds your device model, Android version, GPU and driver, 
+main/java/dev/nxnative/android/AdminActivity.java	the game's title ID, the storage paths of the game files and performance lines. It holds no account data.\n\n
+main/java/dev/nxnative/android/AdminActivity.java	Where it goes: over HTTPS through the developer's log relay into the developer's private log repository, for debugging and 
+main/java/dev/nxnative/android/AdminActivity.java	performance work.\n\nYou can turn automatic uploads off at any time.
+main/java/dev/nxnative/android/AdminActivity.java	Agree
+main/java/dev/nxnative/android/AdminActivity.java	https://…
+main/java/dev/nxnative/android/AdminActivity.java	Developer override, https only. Blank uses the build's relay.
+main/java/dev/nxnative/android/AdminActivity.java	Not saved: the relay URL must be https://host (no query)
+main/java/dev/nxnative/android/AdminActivity.java	\n\nRelay: 
 main/java/dev/nxnative/android/MainActivity.java	Admin panel
 main/java/dev/nxnative/android/MainActivity.java	Automatic updates and the opt-in gameplay log upload
