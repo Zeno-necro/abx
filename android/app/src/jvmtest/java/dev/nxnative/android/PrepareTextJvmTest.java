@@ -25,6 +25,10 @@ public final class PrepareTextJvmTest {
         Locale.setDefault(Locale.US);
         String log = "/storage/emulated/0/Switch2/0400A3A01EE4C000-work/ondevice/logs/shaders.log";
 
+        check(PrepareText.offerBuildAll(true, 0, 11604) && PrepareText.offerBuildAll(true, 297, 11604), "Build all is offered while hardly any shader is built");
+        check(!PrepareText.offerBuildAll(true, 580, 11604) && !PrepareText.offerBuildAll(false, 0, 11604) && !PrepareText.offerBuildAll(true, 0, 0),
+                "not once a twentieth is there, for a game the phone cannot prepare, or with no known total");
+
         PrepareText.Failure f = PrepareText.toolStopped("Translating shaders", 1, "[RED] 12 of 8157 shaders did not build: no library written (DMSH_VK_REQUIRE_ALL)", log);
         plain(f.text, "shaders that did not build");
         check(f.fix.equals(PrepareText.FIX_ANYWAY) && f.detail.contains(log) && f.detail.contains("12 of 8157") && f.detail.contains("exit code 1"), "Try anyway, the tool's line in Details: " + f.detail);

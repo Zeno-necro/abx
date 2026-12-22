@@ -302,6 +302,15 @@ A decoder hands out as many outputs as it has slots, and while every slot is tak
 - **Found on:** [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md): 101 guide movies (`Movie/*.webm`, VP9 960×540, no sound); its player reads the pictures as NV12 (`ReadDecoderOutputImageNv12`, output format 3).
 - **Open:** AV1 (no decoder on the host: Initialize fails with a red line, so a client takes its error path instead of reaching the service), encrypted input, native image handles (the GPU route of decoded pictures), alias pools and the readback of part of a picture are not served (each prints a red line once). No game here plays VP8 or H.264 through this API yet: those paths are checked by the test only. Donkey Kong Bananza's player imports all four decoders; its movies are VP9.
 
+### A picture read before it is decoded aborts an SDK 19 player
+
+- **Symptom:** a game on SDK 19 stops as a movie starts, in some runs only: `game called nn::diag abort: Result 0x1c286f` right after `[codec] VP9 decoder 1 started`, with no `first picture` line (Mario Kart World 1.0.0, `main+0x19e8190` under `main+0x19e7030`, its 2560x1440 movie, 140 s into a session).
+- **Cause:** 0x1c286f is module 111, description 3604: no picture in the buffer yet. The return address follows the player's properties read (`main+0x19e702c`). Why it read early is not known (no log line shows it): a registered buffer's first sync handle reads as reached with nothing in the buffer, so a player thread that runs before the first release would do this.
+- **Fix:** `cv_wait_fill` (`hle_codec_video.c`): SDK 19's properties read waits for the picture, at most `DM_CODEC_WAIT_MS` (1000). A buffer acquired but never released is given to the decoder first. Stop, Flush, Unregister and Finalize end the wait; after one that ran out, reads are answered at once until a picture comes. The first eight early reads are logged with the buffer's state (`properties read before its picture`).
+- **Check:** `dm/tools/tests/test_android_codecwait.py` (Linux, sanitizers, a stand-in codec): both kinds of early read, a release during the wait, the bound, and Flush, Unregister and Finalize during it.
+- **Found on:** [Mario Kart World](../../dm/games/0400C3F00006E000/README.md) 1.0.0, a user session on a Galaxy S10 (2026-12-22).
+- **Open:** not run on a phone; if the abort comes back, the new log lines tell which read it was.
+
 ### SDK 21's `nn::codec` entry points
 
 - **Symptom:** a Switch 2 game on SDK 21 aborts when a movie starts: `game called nn::diag abort: Result 0, call site sdk+0x32f998`, the call site inside `nn::codec::InitializeVp9DecoderByTransferMemory` (Mario Kart World 1.8.0, sdk 21.4.0, when the player teleports on the map, about 2.5 minutes into a session); no `[codec]` line before it.

@@ -227,7 +227,7 @@ final class PrepareText {
                 + Words.s("prepare_the_whole_set_of_shaders", "The whole set of shaders is optional: tick \"") + ALSO_SHADERS() + Words.s("prepare_to_translate_it_in_the", "\" to translate it in the same job (") + timeText + Words.s("prepare_best_on_the_charger_or", ", best on the charger), or do it later with Build all on the game's page.");
     }
 
-    /** The one-time explanation at the first start of a game with no shader library (MainActivity.launch, Prefs.layerExplained) */
+    /** The explanation at the first start of a game with no shader library, and at each start while Build all is offered (MainActivity.launch, {@link #offerBuildAll}) */
     static String LAYER_FIRST_RUN() { return Words.s("prepare_shaders_build_as_you_play_the", "Shaders build as you play. The first start can show a black or half-empty picture for several minutes, ")
             + Words.s("prepare_longest_in_a_big_game", "longest in a big game (it starts with the title and intro, then each new place): the phone is making the first shaders and gets warm, so keep it charging. ")
             + Words.s("prepare_a_label_at_the_top", "A label at the top shows the progress, and later starts are much faster because the shaders are kept. ")
@@ -252,6 +252,9 @@ final class PrepareText {
 
     /** Its Build all button; minutes: ShaderLibs.minutes of the game's shader count */
     static String buildAllLabel(int[] minutes) { return String.format(Locale.US, "Build all (about %d-%d min)", minutes[0], minutes[1]); }
+
+    /** Whether Play offers Build all first: the phone can prepare the game (dump) and under a twentieth of its shaders is built, so most of the picture would be missing */
+    static boolean offerBuildAll(boolean dump, int built, int total) { return dump && built < total / 20; }
 
     /** The game page's row for a game the phone cannot prepare that plays on an older shader library (GameSettings.olderShadersRow) */
     static String OLDER_NO_DUMP() { return Words.s("prepare_the_game_plays_with_the_shader", "The game plays with the shaders it has, of an older version. This game's file is not one the phone can prepare, so the new ones come from a computer: ")

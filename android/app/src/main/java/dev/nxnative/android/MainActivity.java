@@ -2301,10 +2301,16 @@ public final class MainActivity extends Activity {
         // (a dump) or another pack folder
         String lp = Pack.libraryProblem(new File(g.packDir), g.titleId);
         if (lp != null && Pack.shadersOnDemand(new File(g.packDir), g.titleId, Prefs.layerEnv(this, g.titleId))) {   // no library to play on, the shader layer builds what the game asks for as it runs: no question
-            if (!Prefs.layerExplained(this, g.titleId)) {   // the first start of this game on demand: once, what to expect (Prefs.layerExplained)
+            Profile prof = Profile.of(g.titleId);
+            int total = prof == null ? 0 : prof.shaderTotal;
+            // Build all is offered here while hardly any shader is there, not on the first start only: with none, nothing is drawn (Mario Kart World on a Galaxy S10: black for its first 160 s)
+            boolean offer = PrepareText.offerBuildAll(dump, LayerPending.built(new File(new File(g.packDir, "shaders"), LayerDir.NAME), BuildConfig.NX_DMSH_VK_CHAIN), total);
+            if (offer || !Prefs.layerExplained(this, g.titleId)) {   // the first start of this game on demand: what to expect (Prefs.layerExplained)
                 Prefs.markLayerExplained(this, g.titleId);
-                new PadFocus.Builder(this).setTitle(Tx.s(R.string.home_shaders_build_as_you_play)).setMessage(PrepareText.LAYER_FIRST_RUN())
-                        .setPositiveButton(Tx.s(R.string.common_play), (d, w) -> start(g)).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
+                AlertDialog.Builder b = new PadFocus.Builder(this).setTitle(Tx.s(R.string.home_shaders_build_as_you_play)).setMessage(PrepareText.LAYER_FIRST_RUN())
+                        .setPositiveButton(Tx.s(R.string.common_play), (d, w) -> start(g)).setNegativeButton(Tx.s(R.string.common_cancel), null);
+                if (offer) b.setNeutralButton(PrepareText.buildAllLabel(ShaderLibs.minutes(total)), (d, w) -> prepareShaders(g));
+                b.show();
                 return;
             }
             start(g);
