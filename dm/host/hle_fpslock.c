@@ -791,10 +791,10 @@ void dm_fps_lock_tick(void) {
     if (state == -1) return;
     if (state == -2) {
         pthread_once(&g_found, lock_find);
-        if (!nrow && !nier && !fb.n && !uq.base && !ue_missing) { state = -1; return; }
+        if (!nrow && !nier && !fb.n && !uq.base && !sk.n && !ue_missing) { state = -1; return; }
         int t = dm_fps_target();
         if (t && ue_missing) LOG("[RED] main: Unreal %s not found by the rewriter (ue_cvar.py NAMES; game profile ue_fps_cvar): the game's own frame limit stays", DM_GAME_UE_FPS_CVAR);
-        if (!nrow && !nier && !fb.n && !uq.base) { state = -1; return; }
+        if (!nrow && !nier && !fb.n && !uq.base && !sk.n) { state = -1; return; }
         state = 0;
     }
     int g = dm_fps_target_gen();
@@ -824,6 +824,7 @@ void dm_fps_lock_tick(void) {
         if (!first) for (int r = 0; r < NROWS; r++) nlog[r] = over[r] = 0;
     }
     for (int r = 0; r < nrow; r++) if (rows[r]->kind == STEPS_I32) steps_tick(rows[r], r, target, src);   // every frame: the frame limit counts too, without a cap
+    if (sk.n) sk_tick(target, src);   // every frame as well: the frame limit without a cap, and the game's own type back when the cap goes
     if (!target) {   // no cap: the decoupling and the pin run in sead_rate, the controller's own gate
         // Without that gate in the pack (a pack the rewriter made before the profile opted in, or by a build that did not find the site) nothing else holds the pin, and the
         // controller flipped 1 <-> 2 under the host's tick: the 2x speed phases of #207 again. The floor row names the same controller, so the pin is held from here
@@ -866,7 +867,6 @@ void dm_fps_lock_tick(void) {
         }
     }
     if (fb.n) fb_tick(target, src);
-    if (sk.n) sk_tick(target, src);
     if (uq.base && 60 % target == 0 && 60 / target <= 4) unity_vsync_tick(target, src);   // a count of whole vsyncs: 40 and 45 leave it (targetFrameRate, where found, takes them)
     for (int r = 0; r < nrow; r++) {
         const lock_t *L = rows[r]; if (!rate_ok(L->kind, target) || L->kind == STEPS_I32) continue;   // step counts: steps_tick

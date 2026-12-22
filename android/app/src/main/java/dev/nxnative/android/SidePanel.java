@@ -691,7 +691,7 @@ final class SidePanel extends FrameLayout {
                 new AlertDialog.Builder(act).setTitle(Tx.s(R.string.common_resolution)).setSingleChoiceItems(labels, cur0 != null ? ps.indexOf(cur0) : simple ? -1 : ps.size(), (d, w) -> {
                     Prefs.resPreset(act, game(), w < ps.size() ? ps.get(w).id : ResPresets.ADVANCED);   // the game's own setting: the next start takes it too
                     if (now) {
-                        int[] m = p.resolutionLive(Prefs.startWindow(act, game()));
+                        int[] m = p.resolutionLive(Prefs.startWindow(act, game()), ((GameActivity) act).hasOverlay(Prefs.resolutionChoice(act, game())));
                         if (m != null && !Native.graphicsSet(m)) Native.note("Resolution: this host cannot change the window live; it applies at the next start");
                     }
                     d.dismiss();

@@ -522,6 +522,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private Profile.Render startRender;   // the render setting this run started with (settingsEnv), null for a game without a render_cfg row
     Profile.Render startRender() { return startRender; }
 
+    private String startOverlay = "";   // the Resolution preset whose scene overlay this run started with ("" for none)
+    /** Whether this run started with a Resolution preset's scene overlay (the in-game panel: Profile.resolutionLive) */
+    boolean hasOverlay(String preset) { return !startOverlay.isEmpty() && startOverlay.equals(preset); }
+
     private String settingsEnv(String id, List<String> env) {
         // Game resolution: the game's own setting, else the main screen's: the window size the host gives the game (window_fn), or the graphics scale and operation
         // mode that give that size (graphics_scale rows), as its profile says (Profile.resolutionEnv); nothing for a game with neither
@@ -845,7 +849,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             ResPresets.Preset rp = ResPresets.of(resPresets, sceneName);
             if (rp != null) {   // a preset with a scene of its own: its overlay is named by its id
                 File ov = SceneRes.overlay(pack.scenes, packDir, rp.id);
-                if (ov != null) env.add(SceneRes.envLine(ov));
+                if (ov != null) {
+                    env.add(SceneRes.envLine(ov)); startOverlay = rp.id;
+                    env.addAll(sceneProf.resolutionEnv(rp.window, true));   // (after settingsEnv's lines: a window only this overlay gives, Profile.overlayRow)
+                }
                 sceneNote = SceneRes.note(rp.id, rp.label + " \u00b7 " + rp.detail(), ov);
             } else if (!scenes.isEmpty()) {   // an overlay (scene_scale), or game arguments the engine takes (scene_arg: DM_GAME_ARGS_ADD, nothing in the pack)
                 File ov = SceneRes.overlay(scenes, pack.scenes, packDir, sceneName);

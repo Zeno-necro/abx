@@ -15,9 +15,6 @@
 #include "vka_extents.h"
 #include "vka_zshare.h"
 #include <stdlib.h>
-#if defined(__linux__)
-#include <sys/mman.h>
-#endif
 
 #define UNIT 256ull
 #define BLOCK (64ull << 20)
@@ -111,18 +108,15 @@ VkResult vka_imem_bind_zero(VkImage img, uint32_t type, const VkMemoryRequiremen
         // A stand-in image ("Stand-in images", vka_tex.c): its ASTC 12x12 void-extent blocks are constant, (0, 0, 0, 1) without alpha or (0, 0, 0, 0) with it
         // (vkz_fmt_alpha of its real format), and every image of the key shares them. The allocation is mapped and filled once here instead of by a fill copy on
         // each image's first use (an ASTC image cannot be cleared, and one fill per shape is copied to every stand-in of it instead of a command buffer each: hundreds a
-        // second on Mario Kart World). Not host-visible (or the map failed): zeroed memory with the fill left to the first use (vka_tex.c stand_fill_ok 0)
+        // second on Mario Kart World). Not host-visible and coherent (or the map failed): zeroed memory with the fill left to the first use (vka_tex.c stand_fill_ok 0)
         int pre_ = 0;
         if (stand && mr->size && (mr->size & 15) == 0 && mr->size <= V.max_alloc) {
             VkPhysicalDeviceMemoryProperties mp; vk.vkGetPhysicalDeviceMemoryProperties(V.pd, &mp);
-            if (type < mp.memoryTypeCount && (mp.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) {
-                void *p = NULL; uint32_t alpha = 0; memcpy(&alpha, (const uint8_t *)key + klen - sizeof alpha, sizeof alpha);   // (the key's last word: vkz_fmt_alpha)
+            if (type < mp.memoryTypeCount && (~mp.memoryTypes[type].propertyFlags & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) == 0) {
+                void *p = NULL; uint64_t alpha = 0; memcpy(&alpha, (const uint8_t *)key + klen - sizeof alpha, sizeof alpha);   // (the key's last word: vkz_fmt_alpha)
                 if (!vk.vkAllocateMemory(V.dev, &ai, NULL, &dm) && !vk.vkMapMemory(V.dev, dm, 0, VK_WHOLE_SIZE, 0, &p) && p) {
                     uint8_t blk[16]; vkz_astc_const(blk, 0, 0, 0, alpha ? 0 : 0xFFFF);
                     for (size_t k = 0; k < mr->size; k += 16) memcpy((uint8_t *)p + k, blk, 16);
-#if defined(__linux__)
-                    msync(p, mr->size, MS_SYNC);   // (flushed before the GPU reads it: this memory type need not be coherent)
-#endif
                     vk.vkUnmapMemory(V.dev, dm);
                     pre_ = 1;
                 } else if (dm) { vk.vkFreeMemory(V.dev, dm, NULL); dm = VK_NULL_HANDLE; }

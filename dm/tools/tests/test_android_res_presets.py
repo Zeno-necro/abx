@@ -92,7 +92,8 @@ class Wiring(unittest.TestCase):
         prefs = (SRC / 'Prefs.java').read_text(encoding='utf-8')
         self.assertIn('"res_preset"', prefs.split('GAME_SETTINGS')[1].split(';')[0], 'Reset to defaults forgets it')
         side = (SRC / 'SidePanel.java').read_text(encoding='utf-8')
-        self.assertIn('p.resolutionLive(Prefs.startWindow(act, game()))', side, 'the in-game panel changes the preset\'s window live')
+        self.assertIn('p.resolutionLive(Prefs.startWindow(act, game()), ((GameActivity) act).hasOverlay(', side, 'the in-game panel changes the preset\'s window live, an overlay\'s only when the run has it')
+        self.assertLess(act.index('settingsEnv(id, env)'), act.index('sceneProf.resolutionEnv(rp.window, true)'), "the window an overlay gives comes after the plain one and wins")
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')

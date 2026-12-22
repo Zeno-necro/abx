@@ -88,7 +88,7 @@ render_cond	on
 # The 3D scenes' size follows the operation mode and the Switch 2 graphics scale, not the window (README, Render resolution): the Android launcher's Game resolution
 # sets these instead of DM_WINDOW_SIZE. <choice> <DM_GRAPHICS_SCALE> <operation mode>: handheld scale 0 crops 1920x1080, handheld scale 2 1280x720 (phone rH0 / rH2);
 # Original has no row: the game's own (console, scale 1: 2048x1152). Phone 1440p is that same console scale 1 (2048x1152, the largest size the game draws). Phone 480p has its own
-# row: the 480p Resolution preset's overlay sets the game's internal 3D and screen heights to 480 lines (scene_res_fields below). A choice with no row takes the largest row
+# row: the 480p Resolution preset's overlay sets the game's internal 3D and screen heights to 480 lines (scene_res_fields below); without that overlay the launcher takes the 720p row (Profile.overlayRow). A choice with no row takes the largest row
 # that fits in it, or the smallest (Phone 540p: 1280x720; Profile.resolutionEnv)
 graphics_scale	2560x1440	1	console
 graphics_scale	1920x1080	0	handheld

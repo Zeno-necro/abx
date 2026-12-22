@@ -65,13 +65,16 @@ final class Profile {
      * smallest is 1280x720); Original without a row sets nothing (the game's own). A row whose scale and mode a larger row also has is a size the scales do not give: it adds
      * DM_GRAPHICS_SIZE=&lt;its size&gt;, which the game's size gate draws (Mario Tennis Fever's 960x540, android/mtf_size.c). None for a game with neither.
      */
-    List<String> resolutionEnv(String choice) {
+    List<String> resolutionEnv(String choice) { return resolutionEnv(choice, false); }
+
+    /** overlay: the start really has the scene overlay of the preset that names this window, so a row only that overlay gives its size (overlayRow) may be taken */
+    List<String> resolutionEnv(String choice, boolean overlay) {
         List<String> env = new ArrayList<>();
         if (resolution.equals("window")) env.add("DM_WINDOW_SIZE=" + choice);
         else {
-            int[] m = scaleRow(choice);
+            int[] m = scaleRow(choice, overlay);
             if (m != null) { env.add("DM_GRAPHICS_SCALE=" + m[0]); env.add("DM_OPMODE=" + m[1]); }
-            int[] g = gateSize(scalePick(choice));
+            int[] g = gateSize(scalePick(choice, overlay));
             if (g != null) env.add("DM_GRAPHICS_SIZE=" + g[0] + "x" + g[1]);
         }
         return env;
@@ -212,9 +215,12 @@ final class Profile {
      * 0x0 unless the row has DM_GRAPHICS_SIZE; {-1, -1, 0, 0} where it sets nothing (Original without a row: the game's own, as a start without the lines); null for a game without
      * graphics_scale rows.
      */
-    int[] resolutionLive(String choice) {
+    int[] resolutionLive(String choice) { return resolutionLive(choice, false); }
+
+    /** overlay: the running game started with the scene overlay of the preset that names this window (resolutionEnv) */
+    int[] resolutionLive(String choice, boolean overlay) {
         if (!resolutionLive()) return null;
-        int[] m = scaleRow(choice), g = gateSize(scalePick(choice));
+        int[] m = scaleRow(choice, overlay), g = gateSize(scalePick(choice, overlay));
         return m == null ? new int[] {-1, -1, 0, 0} : new int[] {m[0], m[1], g != null ? g[0] : 0, g != null ? g[1] : 0};
     }
 
@@ -237,8 +243,8 @@ final class Profile {
     }
 
     /** The choice's graphics_scale row as {scale, operation mode (0 handheld, 1 console)}: its own row, else the largest that fits in it, else the smallest; null when none applies */
-    private int[] scaleRow(String choice) {
-        String r = scalePick(choice);
+    private int[] scaleRow(String choice, boolean overlay) {
+        String r = scalePick(choice, overlay);
         if (r == null) return null;
         int eq = r.indexOf('='), sl = r.indexOf('/');
         try { return new int[] {Integer.parseInt(r.substring(eq + 1, sl)), r.substring(sl + 1).equals("handheld") ? 0 : 1}; } catch (NumberFormatException e) { return null; }
@@ -308,7 +314,26 @@ final class Profile {
     }
 
     /** The graphics_scale row a choice takes ("WxH=scale/mode"): its own, else the largest that fits in it, else the smallest; null without rows */
-    private String scalePick(String choice) {
+    private String scalePick(String choice) { return scalePick(choice, false); }
+
+    /**
+     * Whether a graphics_scale row draws its size only with a preset's scene overlay: its scale and mode are a larger row's too (gateSize) and the presets that name its window
+     * all have a scene of their own. Mario Kart World's 848x480 is handheld scale 0, which without the 480-line overlay draws 1920x1080: more than the 1280x720 it stands below
+     */
+    private boolean overlayRow(String row) {
+        if (gateSize(row) == null) return false;
+        String c = row.substring(0, row.indexOf('='));
+        boolean named = false;
+        for (String p : presets.split(";")) {
+            String[] f = p.split("\\|", -1);
+            if (f.length < 4 || !f[2].trim().equals(c)) continue;
+            if (f[3].trim().equals("default")) return false;
+            named = true;
+        }
+        return named;
+    }
+
+    private String scalePick(String choice, boolean overlay) {
         if (!resolution.startsWith("scale:")) return null;
         String hit = null, fit = null, least = null;
         long fitPx = -1, leastPx = Long.MAX_VALUE;
@@ -317,6 +342,7 @@ final class Profile {
             int eq = r.indexOf('='), sl = r.indexOf('/');
             if (eq <= 0 || sl < eq) continue;
             String c = r.substring(0, eq);
+            if (overlayRow(r) && !(overlay && c.equals(choice))) continue;
             if (c.equals(choice)) { hit = r; break; }
             int[] s = size(c);
             if (s == null || want == null) continue;

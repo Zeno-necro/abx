@@ -47,6 +47,14 @@ public final class ResPresetsJvmTest {
         check(scenes.size() == 6 && scenes.get(1).mode.equals("floor") && scenes.get(1).scale == 0.6133 && Double.isNaN(scenes.get(5).scale), "scene rows with scale and mode: " + scenes);
         check("1280x720".equals(p.windowRow("960x540")) && "1920x1080".equals(p.windowRow("1920x1080")) && "original".equals(p.windowRow("original")), "window rows");
         check("1280x720".equals(profile("window", "", "").windowRow("1280x720")), "a window_fn game: the value itself");
+        // A row whose size only its preset's overlay gives (Mario Kart World's 848x480, the same scale as 1920x1080): never taken without that overlay
+        Profile mk = profile("scale:2560x1440=1/console,1920x1080=0/handheld,1280x720=2/handheld,848x480=0/handheld", "",
+                "standard|Standard|1920x1080|default|0|0|0|open;performance|Performance|1280x720|default|0|0|0|open;low|480p|848x480|fixed|480|848|480|open");
+        List<String> p720 = List.of("DM_GRAPHICS_SCALE=2", "DM_OPMODE=0");
+        check(mk.resolutionEnv("848x480").equals(p720) && mk.resolutionEnv("960x540").equals(p720), "480p without its overlay, and 540p: 1280x720: " + mk.resolutionEnv("848x480"));
+        check(mk.resolutionEnv("848x480", true).contains("DM_GRAPHICS_SCALE=0") && mk.resolutionEnv("1920x1080").equals(List.of("DM_GRAPHICS_SCALE=0", "DM_OPMODE=0")), "480p with its overlay: " + mk.resolutionEnv("848x480", true));
+        check(mk.resolutionLive("848x480")[0] == 2 && mk.resolutionLive("848x480", true)[0] == 0, "the same while the game runs");
+        check(ResPresets.current(ResPresets.presets(mk), mk, List.of(), "", true, "848x480", "").equals("performance"), "an earlier Phone 480p choice: Performance, as it drew before");
 
         // The choice in force (ResPresets.current)
         check(ResPresets.current(ResPresets.parse(""), p, scenes, "", true, "1280x720", "").isEmpty(), "a game without presets");

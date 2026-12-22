@@ -21,7 +21,8 @@ public final class BuildConfig {
     public static final String NX_PROFILES = "040074A01BF12000\\tDonkey Kong Bananza\\t22852\\tabcdef012345\\t458752 main=aa";
 }
 '''
-HARNESS = '''#include <dirent.h>
+HARNESS = '''#define _GNU_SOURCE   // (glibc: nftw, FTW_DEPTH, realpath)
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>

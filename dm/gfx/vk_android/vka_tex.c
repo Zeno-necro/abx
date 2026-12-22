@@ -208,7 +208,6 @@ static uint64_t g_img_bytes;
 static uint64_t g_img_made_n, g_img_made_b, g_img_evict_n, g_img_evict_b;
 static vksoft_set g_soft_hard; static uint64_t g_soft_n, g_soft_bytes, g_soft_made, g_soft_whole;   // (under g_tmu) soft textures ("Soft textures" below): live, the storage bytes left out, made, made whole
 static int g_zwant;   // (under g_tmu) img_create_ may make a zero-shared image: vka_tex_get's new image whose content is ST_ZERO ("Zero-shared images" below)
-static int g_zstand_pre;   // (under g_tmu, beside g_zwant) stand-in images have their ASTC blocks filled at image creation (vka_imgmem.c bind_zero)
 static int g_zstand_ok;   // (under g_tmu, beside g_zwant) that image may be a stand-in image ("Stand-in images" below: any zero-shared target, sparse or dense)
 static _Atomic int g_nstand;   // stand-in images alive (a draw's check costs nothing while there is none: vka_tex_id_stand_rec)
 static uint64_t g_stand_made;   // (under g_tmu) stand-in images made since start
@@ -664,15 +663,15 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
             // allocation whatever their own format (Mario Kart World's 8192² RG16 and R16 ones)
             // The key: its whole create info and memory requirements and, last (bind_zero fills the allocation with the ASTC blocks of its alpha class at creation),
             // vkz_fmt_alpha of the real format: alpha and non-alpha stand-ins of one shape do not share an allocation
-            struct { VkImageCreateFlags fl; VkFormat f; uint32_t w, h, lv, ly; VkImageUsageFlags u; uint32_t mt; VkDeviceSize size, al; uint32_t alpha; } sk;
+            struct { VkImageCreateFlags fl; VkFormat f; uint32_t w, h, lv, ly; VkImageUsageFlags u; uint32_t mt; VkDeviceSize size, al; uint64_t alpha; } sk;   // (alpha: 64 bits, so no padding follows it: bind_zero reads the key's last 8 bytes)
             memset(&sk, 0, sizeof sk);
             sk.fl = sci.flags; sk.f = sci.format; sk.w = im->w; sk.h = im->h; sk.lv = im->levels; sk.ly = im->layers; sk.u = sci.usage; sk.mt = smt; sk.size = smr.size; sk.al = smr.alignment;
-            sk.alpha = (uint32_t)vkz_fmt_alpha((uint32_t)f->vk);
+            sk.alpha = vkz_fmt_alpha((uint32_t)f->vk) != 0;
             int sp = 0;
             if (smt != UINT32_MAX && !vka_imem_bind_zero(si, smt, &smr, &sk, (uint32_t)sizeof sk, &sm, &sf, 1, &sp) && sm.z) {
                 uint64_t real = mr.size;
                 vk.vkDestroyImage(V.dev, im->img, NULL);
-                im->img = si; im->m = sm; fresh = sf; mr = smr; im->stand = 1; im->stand_real = real; g_zstand_pre = sp; atomic_fetch_add(&g_nstand, 1);
+                im->img = si; im->m = sm; fresh = sf; mr = smr; im->stand = 1; im->stand_real = real; im->stand_pre = sp; atomic_fetch_add(&g_nstand, 1);
             } else { vk.vkDestroyImage(V.dev, si, NULL); vka_imem_free(&sm); }   // (no room in the table: sm was its own allocation)
         }
     }
@@ -1956,7 +1955,7 @@ static void img_first_use(vka_img *im, const tex_t *t, VkCommandBuffer cb, int m
         // cannot be cleared; every first use of a stand-in is a draw sampling it, often hundreds a frame). A stand-in has no other content until its first
         // write gives it its real image first (img_own: a new image cleared in its own format).
         im->inited = 1; im->mode = ST_ZERO; g_st_up[ST_ZERO]++;
-        if (!g_zstand_pre) {   // (the fill buffer could not be pre-filled at image creation: filled once per image here; see "Stand-in images")
+        if (!im->stand_pre) {   // (the fill buffer could not be pre-filled at image creation: filled once per image here; see "Stand-in images")
             vka_img_barrier(cb, im->img, im->aspect, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
             if (stand_fill_ok()) stand_fill(im, cb);
         }
@@ -3743,6 +3742,7 @@ static int stand_samp_ok(int sid) {
     return !samp_unsafe(&g_sreg[sid]);
 }
 int vka_tex_samp_pool_bad(int base, int cap) {   // whether sampler IDs [base, base + cap) hold an unsafe sampler; no lock on the common path
+    if (!atomic_load_explicit(&g_nstand, memory_order_relaxed)) return 0;   // (no stand-in alive: no sampler matters, and most games have a depth compare one)
     if (atomic_load_explicit(&g_bad_n, memory_order_acquire) <= 0) return 0;
     if (cap <= 0) return 0;
     pthread_mutex_lock(&g_tmu);
