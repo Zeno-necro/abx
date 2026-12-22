@@ -833,6 +833,7 @@
     <string name="err_android_closed_it_while_it">Android 在它处于后台时关闭了它：手机内存不足。未保存的进度会丢失。</string>
     <string name="err_android_closed_it_the_phone">Android 关闭了它：手机内存不足。游玩前关闭其他应用可能有帮助。</string>
     <string name="err_the_gpu_driver_stopped_responding">GPU 驱动停止响应，游戏不得不关闭。</string>
+    <string name="err_this_phone_s_graphics_driver">此手机的显卡驱动无法显示游戏，因此已停止游戏，而不是一直黑屏。在 Adreno（骁龙）手机上，请安装较新的 Turnip 驱动，并在游戏设置的“GPU 驱动”中选用。</string>
     <string name="err_the_game_reached_something_the">游戏运行到了应用目前无法处理的内容，因此被停止。</string>
     <string name="err_the_game_ran_into_an">游戏遇到错误并崩溃。</string>
     <string name="err_the_app_ran_into_an">应用遇到错误，不得不关闭游戏。</string>
@@ -852,10 +853,12 @@
     <string name="ready_memory_map_2_placed_memory">内存映射 2：放置式内存映射需要它</string>
     <string name="ready_swapchain_without_it_no_picture">交换链：没有它画面无法显示到屏幕上</string>
     <string name="ready_dynamic_rendering_every_render_pas">动态渲染：每个渲染通道都用它录制</string>
+    <string name="ready_extended_dynamic_state_2_the_repl">扩展动态状态 2：回放会动态记录光栅化器丢弃、深度偏移和图元重启</string>
+    <string name="ready_extended_dynamic_state_the_replay">扩展动态状态：回放会动态记录剔除、深度和模板状态</string>
     <string name="ready_timeline_semaphores_the_game_s">时间线信号量：游戏的栅栏基于它构建</string>
     <string name="ready_a_graphics_and_compute_queue">图形与计算队列：所有内容都提交到这样的一个队列</string>
-    <string name="ready_vulkan_1_3_gpu_driver">Vulkan 1.3 GPU 驱动：图形回放是为 Vulkan 1.3 编写的</string>
-    <string name="ready_vulkan_1_3_loader_the">Vulkan 1.3 加载器：图形回放是为 Vulkan 1.3 编写的</string>
+    <string name="ready_vulkan_1_3_gpu_driver">Vulkan 1.1 或更高版本的 GPU 驱动：图形回放使用 Vulkan 1.1（配合提升的扩展）或 Vulkan 1.3</string>
+    <string name="ready_vulkan_1_3_loader_the">Vulkan 1.1 或更高版本的加载器：图形回放使用 Vulkan 1.1（配合提升的扩展）或 Vulkan 1.3</string>
     <string name="ready_android_12_or_newer_the">Android 12 或更高版本（实验性）：应用是为其构建的</string>
     <string name="ready_android_13_or_newer_the">Android 13 或更高版本：应用是为其构建的</string>
     <string name="ready_start_failed">启动失败</string>
@@ -1274,7 +1277,7 @@
     <string name="prepare_n_nit_goes_on_from">"\n\n它会从中断处接着进行。"</string>
     <string name="prepare_translating_shaders_from_your_dump">正在根据你的转储转换着色器（</string>
     <string name="ready_whether_this_gpu_has_what">）：此 GPU 是否具备游戏所需的功能尚不清楚。</string>
-    <string name="ready_the_game_needs_vulkan_1">）：游戏需要 Vulkan 1.3。</string>
+    <string name="ready_the_game_needs_vulkan_1">）：游戏需要带有所需扩展的 Vulkan 1.1，或 Vulkan 1.3。</string>
     <string name="ready_the_gpu_driver_could_not">无法使用 GPU 驱动（</string>
     <string name="prepare_translator_does_not_match_the">转换器与锁定文件不匹配：</string>
     <string name="prepare_this_app_build_s_shader_transl">"此应用版本的着色器转换器与其自带工具不匹配，重试也无济于事。请安装最新的正式版 "</string>

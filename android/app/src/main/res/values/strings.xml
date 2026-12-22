@@ -891,6 +891,7 @@
     <string name="err_android_closed_it_while_it">Android closed it while it was in the background: the phone ran out of memory. Unsaved progress is lost.</string>
     <string name="err_android_closed_it_the_phone">Android closed it: the phone ran out of memory. Closing other apps before playing can help.</string>
     <string name="err_the_gpu_driver_stopped_responding">The GPU driver stopped responding, so the game had to close.</string>
+    <string name="err_this_phone_s_graphics_driver">This phone\'s graphics driver cannot draw the game, so it was stopped instead of showing a black screen. On an Adreno (Snapdragon) phone, install a recent Turnip driver and pick it under GPU driver in the game\'s settings.</string>
     <string name="err_the_game_reached_something_the">The game reached something the app cannot handle yet, so it was stopped.</string>
     <string name="err_the_game_ran_into_an">The game ran into an error and crashed.</string>
     <string name="err_the_app_ran_into_an">The app ran into an error and had to close the game.</string>
@@ -910,10 +911,12 @@
     <string name="ready_memory_map_2_placed_memory">Memory map 2: placed memory maps need it</string>
     <string name="ready_swapchain_without_it_no_picture">Swapchain: without it no picture reaches the screen</string>
     <string name="ready_dynamic_rendering_every_render_pas">Dynamic rendering: every render pass is recorded with it</string>
+    <string name="ready_extended_dynamic_state_2_the_repl">Extended dynamic state 2: the replay records rasterizer discard, depth bias and primitive restart dynamically</string>
+    <string name="ready_extended_dynamic_state_the_replay">Extended dynamic state: the replay records cull, depth and stencil state dynamically</string>
     <string name="ready_timeline_semaphores_the_game_s">Timeline semaphores: the game\'s fences are built on them</string>
     <string name="ready_a_graphics_and_compute_queue">A graphics and compute queue: everything is submitted to one such queue</string>
-    <string name="ready_vulkan_1_3_gpu_driver">Vulkan 1.3 GPU driver: the graphics replay is written for Vulkan 1.3</string>
-    <string name="ready_vulkan_1_3_loader_the">Vulkan 1.3 loader: the graphics replay is written for Vulkan 1.3</string>
+    <string name="ready_vulkan_1_3_gpu_driver">Vulkan 1.1 GPU driver or newer: the graphics replay uses Vulkan 1.1 with promoted extensions, or Vulkan 1.3</string>
+    <string name="ready_vulkan_1_3_loader_the">Vulkan 1.1 loader or newer: the graphics replay uses Vulkan 1.1 with promoted extensions, or Vulkan 1.3</string>
     <string name="ready_android_12_or_newer_the">Android 12 or newer (experimental): the app is built for it</string>
     <string name="ready_android_13_or_newer_the">Android 13 or newer: the app is built for it</string>
     <string name="ready_start_failed">start failed</string>
@@ -1361,7 +1364,7 @@
     <string name="prepare_n_nit_goes_on_from">\n\nIt goes on from where it stopped.</string>
     <string name="prepare_translating_shaders_from_your_dump">Translating shaders from your dump (</string>
     <string name="ready_whether_this_gpu_has_what">): whether this GPU has what the game needs is not known.</string>
-    <string name="ready_the_game_needs_vulkan_1">): the game needs Vulkan 1.3.</string>
+    <string name="ready_the_game_needs_vulkan_1">): the game needs Vulkan 1.1 with the required extensions, or Vulkan 1.3.</string>
     <string name="ready_the_gpu_driver_could_not">The GPU driver could not be used (</string>
 
     <!-- text of the classes without Android (Words.s): Prepare progress, Readiness report, Recommend, Storage, notices -->

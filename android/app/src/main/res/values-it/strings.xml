@@ -842,6 +842,7 @@
     <string name="err_android_closed_it_while_it">Android lo ha chiuso mentre era in background: al telefono è finita la memoria. I progressi non salvati vanno persi.</string>
     <string name="err_android_closed_it_the_phone">Android lo ha chiuso: al telefono è finita la memoria. Chiudere le altre app prima di giocare può aiutare.</string>
     <string name="err_the_gpu_driver_stopped_responding">Il driver GPU ha smesso di rispondere, quindi il gioco ha dovuto chiudersi.</string>
+    <string name="err_this_phone_s_graphics_driver">Il driver grafico di questo telefono non può mostrare il gioco, quindi è stato chiuso invece di lasciare lo schermo nero. Su un telefono Adreno (Snapdragon), installa un driver Turnip recente e sceglilo in Driver GPU nelle impostazioni del gioco.</string>
     <string name="err_the_game_reached_something_the">Il gioco ha raggiunto qualcosa che l\'app non sa ancora gestire, quindi è stato fermato.</string>
     <string name="err_the_game_ran_into_an">Il gioco ha incontrato un errore ed è andato in crash.</string>
     <string name="err_the_app_ran_into_an">L\'app ha incontrato un errore e ha dovuto chiudere il gioco.</string>
@@ -861,10 +862,12 @@
     <string name="ready_memory_map_2_placed_memory">Memory map 2: le placed memory map ne hanno bisogno</string>
     <string name="ready_swapchain_without_it_no_picture">Swapchain: senza di essa nessuna immagine raggiunge lo schermo</string>
     <string name="ready_dynamic_rendering_every_render_pas">Dynamic rendering: ogni render pass viene registrato con esso</string>
+    <string name="ready_extended_dynamic_state_2_the_repl">Stato dinamico esteso 2: il replay registra dinamicamente lo scarto del rasterizzatore, il bias di profondità e il riavvio delle primitive</string>
+    <string name="ready_extended_dynamic_state_the_replay">Stato dinamico esteso: il replay registra dinamicamente lo stato di cull, profondità e stencil</string>
     <string name="ready_timeline_semaphores_the_game_s">Timeline semaphore: le fence del gioco si basano su di essi</string>
     <string name="ready_a_graphics_and_compute_queue">Una coda grafica e di calcolo: tutto viene inviato a una coda di questo tipo</string>
-    <string name="ready_vulkan_1_3_gpu_driver">Driver GPU Vulkan 1.3: il replay grafico è scritto per Vulkan 1.3</string>
-    <string name="ready_vulkan_1_3_loader_the">Loader Vulkan 1.3: il replay grafico è scritto per Vulkan 1.3</string>
+    <string name="ready_vulkan_1_3_gpu_driver">Driver GPU Vulkan 1.1 o successivo: il replay grafico usa Vulkan 1.1 con estensioni promosse, oppure Vulkan 1.3</string>
+    <string name="ready_vulkan_1_3_loader_the">Loader Vulkan 1.1 o successivo: il replay grafico usa Vulkan 1.1 con estensioni promosse, oppure Vulkan 1.3</string>
     <string name="ready_android_12_or_newer_the">Android 12 o successivo (sperimentale): l\'app è costruita per questo</string>
     <string name="ready_android_13_or_newer_the">Android 13 o successivo: l\'app è costruita per questo</string>
     <string name="ready_start_failed">avvio non riuscito</string>
@@ -1289,7 +1292,7 @@
     <string name="prepare_n_nit_goes_on_from">"\n\nRiprende da dove si era fermato."</string>
     <string name="prepare_translating_shaders_from_your_dump">Traduzione degli shader dal tuo dump (</string>
     <string name="ready_whether_this_gpu_has_what">): non si sa se questa GPU abbia ciò che serve al gioco.</string>
-    <string name="ready_the_game_needs_vulkan_1">): il gioco richiede Vulkan 1.3.</string>
+    <string name="ready_the_game_needs_vulkan_1">): il gioco richiede Vulkan 1.1 con le estensioni richieste, oppure Vulkan 1.3.</string>
     <string name="ready_the_gpu_driver_could_not">Impossibile usare il driver GPU (</string>
     <string name="prepare_translator_does_not_match_the">"il traduttore non corrisponde al file di lock: "</string>
     <string name="prepare_this_app_build_s_shader_transl">"Il traduttore di shader di questa build dell'app non corrisponde ai suoi stessi strumenti, quindi riprovare non servirà. Installa l'ultima versione "</string>

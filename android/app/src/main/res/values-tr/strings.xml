@@ -837,6 +837,7 @@
     <string name="err_android_closed_it_while_it">Android, arka plandayken kapattı: telefonun belleği doldu. Kaydedilmemiş ilerleme kaybolur.</string>
     <string name="err_android_closed_it_the_phone">Android kapattı: telefonun belleği doldu. Oynamadan önce diğer uygulamaları kapatmak yardımcı olabilir.</string>
     <string name="err_the_gpu_driver_stopped_responding">GPU sürücüsü yanıt vermeyi bıraktı, bu yüzden oyun kapanmak zorunda kaldı.</string>
+    <string name="err_this_phone_s_graphics_driver">Bu telefonun grafik sürücüsü oyunu gösteremiyor, bu yüzden siyah ekran yerine oyun durduruldu. Adreno (Snapdragon) bir telefonda güncel bir Turnip sürücüsü kurun ve oyun ayarlarındaki GPU sürücüsü bölümünden seçin.</string>
     <string name="err_the_game_reached_something_the">Oyun, uygulamanın henüz işleyemediği bir noktaya geldi, bu yüzden durduruldu.</string>
     <string name="err_the_game_ran_into_an">Oyun bir hatayla karşılaştı ve çöktü.</string>
     <string name="err_the_app_ran_into_an">Uygulama bir hatayla karşılaştı ve oyunu kapatmak zorunda kaldı.</string>
@@ -856,10 +857,12 @@
     <string name="ready_memory_map_2_placed_memory">Bellek eşleme 2: yerleştirilmiş bellek eşlemeleri buna ihtiyaç duyar</string>
     <string name="ready_swapchain_without_it_no_picture">Swapchain: onsuz ekrana görüntü ulaşmaz</string>
     <string name="ready_dynamic_rendering_every_render_pas">Dinamik işleme: her işleme geçişi bununla kaydedilir</string>
+    <string name="ready_extended_dynamic_state_2_the_repl">Genişletilmiş dinamik durum 2: yeniden oynatma rasterleştiriciyi yok saymayı, derinlik sapmasını ve ilkel yeniden başlatmayı dinamik olarak kaydeder</string>
+    <string name="ready_extended_dynamic_state_the_replay">Genişletilmiş dinamik durum: yeniden oynatma ayıklama, derinlik ve şablon durumunu dinamik olarak kaydeder</string>
     <string name="ready_timeline_semaphores_the_game_s">Zaman çizelgesi semaforları: oyunun çitleri bunların üzerine kuruludur</string>
     <string name="ready_a_graphics_and_compute_queue">Bir grafik ve hesaplama kuyruğu: her şey böyle tek bir kuyruğa gönderilir</string>
-    <string name="ready_vulkan_1_3_gpu_driver">Vulkan 1.3 GPU sürücüsü: grafik yeniden oynatması Vulkan 1.3 için yazılmıştır</string>
-    <string name="ready_vulkan_1_3_loader_the">Vulkan 1.3 yükleyici: grafik yeniden oynatması Vulkan 1.3 için yazılmıştır</string>
+    <string name="ready_vulkan_1_3_gpu_driver">Vulkan 1.1 veya daha yeni GPU sürücüsü: grafik yeniden oynatması yükseltilmiş uzantılarla Vulkan 1.1\'i veya Vulkan 1.3\'ü kullanır</string>
+    <string name="ready_vulkan_1_3_loader_the">Vulkan 1.1 veya daha yeni yükleyici: grafik yeniden oynatması yükseltilmiş uzantılarla Vulkan 1.1\'i veya Vulkan 1.3\'ü kullanır</string>
     <string name="ready_android_12_or_newer_the">Android 12 veya daha yenisi (deneysel): uygulama bunun için yapılmıştır</string>
     <string name="ready_android_13_or_newer_the">Android 13 veya daha yenisi: uygulama bunun için yapılmıştır</string>
     <string name="ready_start_failed">başlatma başarısız</string>
@@ -1281,7 +1284,7 @@
     <string name="prepare_n_nit_goes_on_from">"\n\nDurduğu yerden devam eder."</string>
     <string name="prepare_translating_shaders_from_your_dump">Gölgelendiriciler dökümünüzden çevriliyor (</string>
     <string name="ready_whether_this_gpu_has_what">): bu GPU\'nun oyunun ihtiyaç duyduğuna sahip olup olmadığı bilinmiyor.</string>
-    <string name="ready_the_game_needs_vulkan_1">): oyun Vulkan 1.3 gerektirir.</string>
+    <string name="ready_the_game_needs_vulkan_1">): oyun gerekli uzantılarla Vulkan 1.1\'i veya Vulkan 1.3\'ü gerektirir.</string>
     <string name="ready_the_gpu_driver_could_not">GPU sürücüsü kullanılamadı (</string>
     <string name="prepare_translator_does_not_match_the">"çevirici kilit dosyasıyla uyuşmuyor: "</string>
     <string name="prepare_this_app_build_s_shader_transl">"Bu uygulama sürümünün gölgelendirici çeviricisi kendi araçlarıyla uyuşmuyor, bu yüzden yeniden denemek işe yaramaz. En son sürümü kurun "</string>

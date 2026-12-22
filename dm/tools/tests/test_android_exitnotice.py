@@ -61,6 +61,13 @@ class ExitNotice(unittest.TestCase):
         self.assertEqual(self.java('pending', self.file(RUN + 'shown=1\n')), 'false')
         self.assertEqual(self.java('pending', self.file('garbage without keys\n')), 'false')
 
+    def test_a_driver_that_cannot_draw(self):
+        # vka_dev.c no_graphics ends the run with _exit(1) after this record: the reason is told instead of a black screen
+        r = self.cause(RUN + 'state=novulkan\nwhy=Vulkan instance 1.0: the replay needs 1.1 (or 1.3)\n', EXIT_SELF, 1, log='[RED] vk: Vulkan instance 1.0\n')
+        self.assertIn('Turnip', r)
+        self.assertIn('Vulkan instance 1.0: the replay needs 1.1', r)
+        self.assertIn('Turnip', self.cause(RUN + 'state=novulkan\n'))                    # before Android has its exit info, and without a reason
+
     def test_crashes(self):
         self.assertEqual(self.cause(RUN + 'state=java\nexception=java.lang.NullPointerException\n', CRASH), 'The app ran into an error and had to close the game.')
         self.assertEqual(self.cause(RUN, CRASH), 'The app ran into an error and had to close the game.')          # Android saw it, the record did not

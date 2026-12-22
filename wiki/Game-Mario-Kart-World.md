@@ -8,7 +8,7 @@ Supported. It plays on a 16 GB phone: the author ran a full cup of four races (1
 |---|---|
 | Status | Supported |
 | Version | 1.8.0 only. Version 1.0.0 dumps are not supported: the app calls them **Unsupported** and warns that parts of the picture are likely missing (about 110 shaders of that build are in no table). A community change adds 1.0.0 ([#37](https://git.eden-emu.dev/moceure/BananaNative/pulls/37)); it is not merged and untested here |
-| Memory | Needs a 16 GB phone (14 GiB reported); 12 GB phones run out of memory |
+| Memory | Tested on a 16 GB phone (14 GiB reported). The Android RAM saver (on by default at 9 GiB or less) lowers image, texture-cache and stand-in memory for 8 GB phones, but those phones are still untested: Android may stop the game when memory runs short |
 | Driver | Turnip. On the system driver one run showed spreading yellow and black pixels (open in the notes) |
 | Frame rate | Not measured yet as a single figure. Title scene on the tested Honor phone: about 35 fps at 1080p and 46 fps at 720p (handheld mode), 36-37 fps at Original (docked). Races: 42-45 fps in one log, with the game switching between 60 and 30 by load; 52-60 fps on Turnip V39 with the GPU waits off (now the profile's setting). Not measured yet as one figure for a whole race |
 
@@ -25,6 +25,8 @@ Supported. It plays on a 16 GB phone: the author ran a full cup of four races (1
 ## Memory and the texture saver
 
 The game keeps about 4 to 6 GB of images. A memory saver (soft textures) keeps big compressed textures one level smaller, about a quarter of the bytes; the game's road can show purple if a texture the game copies from is missing, which the code guards against. In the 18-minute cup, the game's memory plus swap grew from 4.7 to 6.5 GB with the system moving the rest to swap. Some menu backgrounds were black once; not reproduced.
+
+On Android 12 / 8 GB phones the launcher's RAM saver is on by default and adds file-backed shader and texture pools, a lower texture cache ceiling, three soft-texture levels (one sixteenth of the bytes), and on Turnip driver 18 ZSTAND stand-ins for empty terrain targets (about 800 MiB estimated for this game). The profile also recommends the game's 30 fps cap and the 720p Performance preset for Turnip driver 18, with a 480p Resolution preset (848x480 fixed output) one tap away. These are code and tests only so far: no 8 GB phone run has been reported.
 
 ## Known issues
 

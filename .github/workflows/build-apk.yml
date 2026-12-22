@@ -13,8 +13,30 @@ name: Build APK
 on:
   workflow_dispatch:
   push:
-    branches: [mkw-8gb, thor-perf, codex/android12-mkw-ci, perf-30fps]
+    branches: [mkw-8gb, thor-perf, codex/android12-mkw-ci, perf-30fps, release-2.6]
+env:
+  # The two editions are the same app (dev.nxnative.android.mkw8gb: an update keeps the saves). versionCode stays 1, so an older test APK can still be installed over a newer one
+  NX_VERSION: '2.6'
 jobs:
+  # The launcher's and the tools' tests that need no Mac (tests.yml runs everything, on macOS): the pure Java classes on the JVM, the game profiles, the switch tables
+  android-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.14' }
+      - run: python -m pip install -q lz4 "capstone>=5,<6" fonttools
+      - name: Tool and launcher tests
+        run: |
+          mkdir -p logs
+          ls dm/tools/tests/test_android_*.py dm/tools/tests/test_ui_strings.py dm/tools/tests/test_game_profile.py dm/tools/tests/test_scene_res.py dm/tools/tests/test_env_switches.py \
+             dm/tools/tests/test_advanced_settings.py dm/tools/tests/test_player_env.py dm/tools/tests/test_pack_android.py \
+            | xargs -P 4 -I{} sh -c 'n=$(basename {}); if python -m unittest {} > logs/$n.log 2>&1; then echo "ok $n"; else echo "FAILED $n"; touch logs/$n.failed; fi'
+          for f in logs/*.failed; do [ -e "$f" ] || exit 0; echo "::group::${f%.failed}.log"; tail -60 "${f%.failed}.log"; echo "::endgroup::"; done
+          exit 1
   apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
@@ -56,25 +78,26 @@ jobs:
           fi
       - name: On-device packer stage (android/ondevice/build.sh)
         run: zsh android/ondevice/build.sh "$RUNNER_TEMP/ondev" || { for f in "$RUNNER_TEMP"/ondev/*.log "$RUNNER_TEMP"/ondev/build/*.log; do [ -f "$f" ] && { echo "== $f"; tail -40 "$f"; }; done; exit 1; }
-      - name: API 33+ test APK
+      - name: AYN edition (Android 13 and newer)
         working-directory: android/app
         env:
           NX_LOG_RELAY: ${{ vars.NX_LOG_RELAY }}
         run: |
           mkdir -p "$RUNNER_TEMP/apks"
-          ./gradlew --no-daemon --stacktrace -PnxPackStage="$RUNNER_TEMP/ondev/stage" -PnxApp=mkw8gb '-PnxLabel=Banana Native MKW 8 GB' -PnxMinSdk=33 apk
+          ./gradlew --no-daemon --stacktrace -PnxPackStage="$RUNNER_TEMP/ondev/stage" -PnxApp=mkw8gb '-PnxLabel=Banana Native AYN' -PnxVersion="$NX_VERSION-ayn" -PnxMinSdk=33 apk
+          # (the file names stay: the in-app updater of v0.2.1 and v0.2.2 looks for them; the release shows them under the editions' names)
           cp out/nxnative-android-mkw8gb.apk "$RUNNER_TEMP/apks/banana-native-api33-test.apk"
-      - name: Android 12 / API 31 test APK
+      - name: Android 12 edition (Vulkan 1.1 and newer)
         working-directory: android/app
         env:
           NX_LOG_RELAY: ${{ vars.NX_LOG_RELAY }}
         run: |
           rm -f out/nxnative-android-mkw8gb.apk
-          ./gradlew --no-daemon --stacktrace -PnxPackStage="$RUNNER_TEMP/ondev/stage" -PnxApp=mkw8gb '-PnxLabel=Banana Native MKW 8 GB' -PnxMinSdk=31 apk
+          ./gradlew --no-daemon --stacktrace -PnxPackStage="$RUNNER_TEMP/ondev/stage" -PnxApp=mkw8gb '-PnxLabel=Banana Native Android 12' -PnxVersion="$NX_VERSION-android12" -PnxMinSdk=31 apk
           cp out/nxnative-android-mkw8gb.apk "$RUNNER_TEMP/apks/banana-native-android12-api31-test.apk"
       - name: Source and checksums
         run: |
-          printf 'commit=%s\nref=%s\napi33_min_sdk=33\nandroid12_min_sdk=31\npackage=dev.nxnative.android.mkw8gb (debug-signed, side-by-side test app)\nsigner=%s\n' "$GITHUB_SHA" "$GITHUB_REF" "$NX_SIGNER" > "$RUNNER_TEMP/apks/build-info.txt"
+          printf 'version=%s\ncommit=%s\nref=%s\napi33_min_sdk=33\nandroid12_min_sdk=31\npackage=dev.nxnative.android.mkw8gb (debug-signed, side-by-side test app)\nsigner=%s\n' "$NX_VERSION" "$GITHUB_SHA" "$GITHUB_REF" "$NX_SIGNER" > "$RUNNER_TEMP/apks/build-info.txt"
           rm -f "$RUNNER_TEMP/nxtest.p12"
           cd "$RUNNER_TEMP/apks"
           sha256sum *.apk > SHA256SUMS

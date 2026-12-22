@@ -838,6 +838,7 @@
     <string name="err_android_closed_it_while_it">Android hat es im Hintergrund geschlossen: Dem Handy ging der Speicher aus. Nicht gespeicherter Fortschritt geht verloren.</string>
     <string name="err_android_closed_it_the_phone">Android hat es geschlossen: Dem Handy ging der Speicher aus. Andere Apps vor dem Spielen zu schließen kann helfen.</string>
     <string name="err_the_gpu_driver_stopped_responding">Der GPU-Treiber hat nicht mehr reagiert, daher musste das Spiel geschlossen werden.</string>
+    <string name="err_this_phone_s_graphics_driver">Der Grafiktreiber dieses Handys kann das Spiel nicht darstellen, daher wurde es beendet, statt einen schwarzen Bildschirm zu zeigen. Installiere auf einem Adreno-Handy (Snapdragon) einen aktuellen Turnip-Treiber und wähle ihn unter GPU-Treiber in den Spieleinstellungen.</string>
     <string name="err_the_game_reached_something_the">Das Spiel hat etwas erreicht, das die App noch nicht verarbeiten kann, daher wurde es gestoppt.</string>
     <string name="err_the_game_ran_into_an">Im Spiel ist ein Fehler aufgetreten und es ist abgestürzt.</string>
     <string name="err_the_app_ran_into_an">In der App ist ein Fehler aufgetreten und sie musste das Spiel schließen.</string>
@@ -857,10 +858,12 @@
     <string name="ready_memory_map_2_placed_memory">Memory Map 2: Placed Memory Maps brauchen sie</string>
     <string name="ready_swapchain_without_it_no_picture">Swapchain: Ohne sie erreicht kein Bild den Bildschirm</string>
     <string name="ready_dynamic_rendering_every_render_pas">Dynamic Rendering: Jeder Render-Pass wird damit aufgezeichnet</string>
+    <string name="ready_extended_dynamic_state_2_the_repl">Erweiterter dynamischer Zustand 2: Das Replay zeichnet Rasterizer-Verwerfen, Tiefenversatz und Primitiv-Neustart dynamisch auf</string>
+    <string name="ready_extended_dynamic_state_the_replay">Erweiterter dynamischer Zustand: Das Replay zeichnet Cull-, Tiefen- und Stencil-Zustand dynamisch auf</string>
     <string name="ready_timeline_semaphores_the_game_s">Timeline-Semaphoren: Die Fences des Spiels bauen darauf auf</string>
     <string name="ready_a_graphics_and_compute_queue">Eine Grafik- und Compute-Queue: Alles wird an eine solche Queue gesendet</string>
-    <string name="ready_vulkan_1_3_gpu_driver">Vulkan-1.3-GPU-Treiber: Das Grafik-Replay ist für Vulkan 1.3 geschrieben</string>
-    <string name="ready_vulkan_1_3_loader_the">Vulkan-1.3-Loader: Das Grafik-Replay ist für Vulkan 1.3 geschrieben</string>
+    <string name="ready_vulkan_1_3_gpu_driver">Vulkan-1.1-GPU-Treiber oder neuer: Das Grafik-Replay nutzt Vulkan 1.1 mit hochgestuften Erweiterungen oder Vulkan 1.3</string>
+    <string name="ready_vulkan_1_3_loader_the">Vulkan-1.1-Loader oder neuer: Das Grafik-Replay nutzt Vulkan 1.1 mit hochgestuften Erweiterungen oder Vulkan 1.3</string>
     <string name="ready_android_12_or_newer_the">Android 12 oder neuer (experimentell): Die App ist dafür gebaut</string>
     <string name="ready_android_13_or_newer_the">Android 13 oder neuer: Die App ist dafür gebaut</string>
     <string name="ready_start_failed">Start fehlgeschlagen</string>
@@ -1282,7 +1285,7 @@
     <string name="prepare_n_nit_goes_on_from">"\n\nEs geht dort weiter, wo es angehalten wurde."</string>
     <string name="prepare_translating_shaders_from_your_dump">Shader werden aus deinem Dump übersetzt (</string>
     <string name="ready_whether_this_gpu_has_what">): Ob diese GPU hat, was das Spiel braucht, ist nicht bekannt.</string>
-    <string name="ready_the_game_needs_vulkan_1">): Das Spiel braucht Vulkan 1.3.</string>
+    <string name="ready_the_game_needs_vulkan_1">): Das Spiel braucht Vulkan 1.1 mit den erforderlichen Erweiterungen oder Vulkan 1.3.</string>
     <string name="ready_the_gpu_driver_could_not">Der GPU-Treiber konnte nicht verwendet werden (</string>
     <string name="prepare_translator_does_not_match_the">"Der Übersetzer passt nicht zur Lock-Datei: "</string>
     <string name="prepare_this_app_build_s_shader_transl">"Der Shader-Übersetzer dieses App-Builds passt nicht zu seinen eigenen Tools, daher hilft ein erneuter Versuch nicht. Installiere die neueste Version "</string>

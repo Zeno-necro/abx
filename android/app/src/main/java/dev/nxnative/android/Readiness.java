@@ -55,15 +55,18 @@ final class Readiness {
         @Override public String toString() { return "[" + status + "] " + title + ": " + message; }
     }
 
-    /** What the host needs whatever the game: vka_dev.c stops without the first ones (Vulkan 1.3, the queue, timeline semaphores, dynamic rendering), and without
-     *  placed memory maps, update-after-bind texture tables or a swapchain it runs but draws or shows nothing (its [RED] lines say so) */
+    /** What the host needs whatever the game: vka_dev.c stops without the first ones (Vulkan 1.1 with the promoted extensions or Vulkan 1.3, the queue, timeline
+     *  semaphores, dynamic rendering, extended dynamic state), and without placed memory maps, update-after-bind texture tables or a swapchain it runs but draws or
+     *  shows nothing (its [RED] lines say so) */
     static final List<Req> HOST = Collections.unmodifiableList(List.of(
             new Req(true, "android.sdk", "33", Words.s("ready_android_13_or_newer_the", "Android 13 or newer: the app is built for it")),
-            new Req(true, "vk.instance", "1.3", Words.s("ready_vulkan_1_3_loader_the", "Vulkan 1.3 loader: the graphics replay is written for Vulkan 1.3")),
-            new Req(true, "vk.api", "1.3", Words.s("ready_vulkan_1_3_gpu_driver", "Vulkan 1.3 GPU driver: the graphics replay is written for Vulkan 1.3")),
+            new Req(true, "vk.instance", "1.1", Words.s("ready_vulkan_1_3_loader_the", "Vulkan 1.1 loader or newer: the graphics replay uses Vulkan 1.1 with promoted extensions, or Vulkan 1.3")),
+            new Req(true, "vk.api", "1.1", Words.s("ready_vulkan_1_3_gpu_driver", "Vulkan 1.1 GPU driver or newer: the graphics replay uses Vulkan 1.1 with promoted extensions, or Vulkan 1.3")),
             new Req(true, "queue.graphicsCompute", "1", Words.s("ready_a_graphics_and_compute_queue", "A graphics and compute queue: everything is submitted to one such queue")),
             new Req(true, "feature.timelineSemaphore", "1", Words.s("ready_timeline_semaphores_the_game_s", "Timeline semaphores: the game's fences are built on them")),
             new Req(true, "feature.dynamicRendering", "1", Words.s("ready_dynamic_rendering_every_render_pas", "Dynamic rendering: every render pass is recorded with it")),
+            new Req(true, "feature.extendedDynamicState", "1", Words.s("ready_extended_dynamic_state_the_replay", "Extended dynamic state: the replay records cull, depth and stencil state dynamically")),
+            new Req(true, "feature.extendedDynamicState2", "1", Words.s("ready_extended_dynamic_state_2_the_repl", "Extended dynamic state 2: the replay records rasterizer discard, depth bias and primitive restart dynamically")),
             new Req(true, "ext.VK_KHR_swapchain", "1", Words.s("ready_swapchain_without_it_no_picture", "Swapchain: without it no picture reaches the screen")),
             new Req(true, "ext.VK_KHR_map_memory2", "1", Words.s("ready_memory_map_2_placed_memory", "Memory map 2: placed memory maps need it")),
             new Req(true, "ext.VK_EXT_map_memory_placed", "1", Words.s("ready_placed_memory_maps_the_game", "Placed memory maps: the game's GPU memory is mapped at the game's own addresses; without them nothing is drawn")),
@@ -139,7 +142,7 @@ final class Readiness {
             if (have == null && vulkan && (err != null || unchecked != null)) {   // nothing to compare with: said once
                 if (!seen.contains("error")) {
                     seen.add("error");
-                    out.add(err != null ? new Check(Words.s("ready_gpu_features", "GPU features"), Status.FAIL, Words.s("ready_the_gpu_driver_could_not", "The GPU driver could not be used (") + err + Words.s("ready_the_game_needs_vulkan_1", "): the game needs Vulkan 1.3."), "driver")
+                    out.add(err != null ? new Check(Words.s("ready_gpu_features", "GPU features"), Status.FAIL, Words.s("ready_the_gpu_driver_could_not", "The GPU driver could not be used (") + err + Words.s("ready_the_game_needs_vulkan_1", "): the game needs Vulkan 1.1 with the required extensions, or Vulkan 1.3."), "driver")
                             : new Check(Words.s("ready_gpu_features", "GPU features"), Status.WARNING, "Not checked (" + unchecked + Words.s("ready_whether_this_gpu_has_what", "): whether this GPU has what the game needs is not known."), null));
                 }
                 continue;

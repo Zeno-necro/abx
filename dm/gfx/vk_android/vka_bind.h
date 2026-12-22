@@ -16,7 +16,7 @@ typedef struct {
     vka_range ubo[VKA_NSTAGE][16], ssbo[VKA_NSTAGE][16];
     uint64_t tex[VKA_NSTAGE][VKA_NTEX], samp[VKA_NSTAGE][128], img[VKA_NSTAGE][32];   // handles as bound: texture ID | sampler ID << 20, the pool bases already added (hle_nvn.c bind_handles)
     uint8_t push[2][DMSH_PUSH_SIZE];   // NVN2 pushed constants: graphics, compute
-    int tex_base, samp_base;           // the bound pools' bases, for handles read from memory at replay (nvn_mtl.m ubo_tex_id)
+    int tex_base, samp_base, samp_cap; // the bound pools' bases (and the sampler pool's size), for handles read from memory at replay (nvn_mtl.m ubo_tex_id)
     uint32_t base_instance;            // the draw's base instance (c0 + DMSH_C0_BASE_INSTANCE)
     uint32_t dispatch[3];              // the dispatch's group counts (c0 + DMSH_C0_DISPATCH, and with nvn2 also c0 + DMSH_C0_DISPATCH_NVN2)
     uint32_t nvn2;                     // a Switch 2 game (NVN2): its compute reads the group counts at c0 + DMSH_C0_DISPATCH_NVN2. Set by the replay (vka_nvn2), not here: this file stays host-free

@@ -65,6 +65,13 @@ recommend	gpu.vendor=0x5143,gpu.device=0x43050a01	fps_cap=30
 # (README.md, Render resolution: rH0 / rH2; memory hardly changes, -43 MB of images). Recommended on the A740 so a held 30 has headroom in heavy scenes; the default and
 # Quality stay one tap away (Game settings > Resolution; README.md, Resolution presets on the Adreno 740)
 recommend	gpu.vendor=0x5143,gpu.device=0x43050a01	res_preset=performance
+# Turnip (driver ID 18) on other phones: the same game's own 30 FPS cap (two 1/60 s steps a frame, full speed) and Performance preset (handheld scale 2, 1280x720) as the
+# Thor rows above. A 60 FPS default is out of reach on most Turnip phones, and the cap halves the rendered frames a second; 480p stays one tap away in Resolution. The
+# player's own setting wins over these rows.
+# Same game own 30 FPS cap for Turnip id 18 on other phones (README.md, Frame rate cap; Render resolution: rH0 / rH2)
+recommend	driver.id=18	fps_cap=30
+# Same Performance preset for Turnip id 18 on other phones (README.md, Resolution presets on the Adreno 740; Render resolution: rH0 / rH2)
+recommend	driver.id=18	res_preset=performance
 
 # ---- Graphics ----
 # Large block-compressed textures from the game's files kept without their finest level on the Vulkan replay (Android; README, Memory): ported from plumber-racer-2 (MIT,
@@ -75,21 +82,32 @@ tex_soft	on
 # into a race (open, only with them). The reporter's Snapdragon 8 Gen 3 on Turnip ran 10-20 fps on 0.3.12 and 30-60 with DM_VK_EVENT_WAIT=0. Open: the cost of a cut (not the waits'
 # order) is the cause; DM_VK_EVENT_WAIT=1 honours them for an A/B
 event_wait	off
-option	DM_VK_ZSTAND	Compact empty terrain targets	May reduce memory use by replacing some blank terrain images with smaller ones. This experimental option can cause visual glitches; turn it off if terrain edges or sampling look wrong.	restart
+option	DM_VK_ZSTAND	Compact empty terrain targets	May reduce memory use by replacing some blank terrain images with smaller ones. This experimental option can cause visual glitches, so turn it off if terrain edges or sampling look wrong.	restart
 # agl's render buffer binding: Donkey Kong Bananza's clears are wrapped in render conditions; the same engine, not yet checked on this game
 render_cond	on
 # The 3D scenes' size follows the operation mode and the Switch 2 graphics scale, not the window (README, Render resolution): the Android launcher's Game resolution
 # sets these instead of DM_WINDOW_SIZE. <choice> <DM_GRAPHICS_SCALE> <operation mode>: handheld scale 0 crops 1920x1080, handheld scale 2 1280x720 (phone rH0 / rH2);
-# Original has no row: the game's own (console, scale 1: 2048x1152). Phone 1440p is that same console scale 1 (2048x1152, the largest size the game draws). A choice with no row
-# takes the largest row that fits in it, or the smallest (Phone 540p / 480p: 1280x720; Profile.resolutionEnv)
+# Original has no row: the game's own (console, scale 1: 2048x1152). Phone 1440p is that same console scale 1 (2048x1152, the largest size the game draws). Phone 480p has its own
+# row: the 480p Resolution preset's overlay sets the game's internal 3D and screen heights to 480 lines (scene_res_fields below). A choice with no row takes the largest row
+# that fits in it, or the smallest (Phone 540p: 1280x720; Profile.resolutionEnv)
 graphics_scale	2560x1440	1	console
 graphics_scale	1920x1080	0	handheld
 graphics_scale	1280x720	2	handheld
+graphics_scale	848x480	0	handheld
+# The game's internal 3D and screen resolutions come from System/GymlArchive/general_format.Product_180.sarc.zs: its BYML member
+# Gyml/GamePerformanceGraphicsConfigGParam/30_Extendted.game__GamePerformanceGraphicsConfigGParam.bgyml holds the heights in Resolution{Low,Middle}{For3D,Screen} and the split-screen
+# For3DForDiv/For3DForDiv4 fields (1.8.0: 900, 1080 or 1440 lines). With the handheld operation mode the 3D scene renders at all of For3D's lines and the screen at Screen's lines, so
+# a fixed scene overlay sets every integer field whose dotted key contains For3D or Screen to the target height (dm/tools/scene_res.py scene_res_fields; found by adriadam10's
+# mkw-recomp, MIT, docs/project/upscaling.md and runtime/sdk/fs/romfs_res.c). The original values must be the profile's (another build stops the pack step with a [RED] line).
+scene_res_fields	System/GymlArchive/general_format.Product_180.sarc.zs	30_Extendted.game__GamePerformanceGraphicsConfigGParam.bgyml	For3D,Screen	900,1080,1440
 # Resolution presets (dm/games/README.md res_preset): the window rows above with the game's own scene sizing (default: no RomFS overlay). The first is the default and keeps
-# the start without presets (Phone 1080p: handheld scale 0); Quality is console scale 1 (2048x1152, the game's own). Performance is recommended on the Adreno 740 (recommend rows)
+# the start without presets (Phone 1080p: handheld scale 0); Quality is console scale 1 (2048x1152, the game's own). Low is the true 480p internal render: 480 lines for the
+# 3D scene and the screen, about 848x480 (the final composite still outputs the game's 3840x2160 frame, stretched). Performance is recommended on the Adreno 740 (recommend rows).
+scene_output	848x480	848x480	open
 res_preset	standard	1920x1080	default	Standard
 res_preset	quality	2560x1440	default	Quality
 res_preset	performance	1280x720	default	Performance
+res_preset	low	848x480	fixed:480	480p
 
 # Game settings > Aspect ratio (dm/games/README.md "Aspect ratio without a variant"): the picture shapes the 3D cameras and the 2D layer follow (dm/host/android/mkw_wide.c, patches.py OBS rows).
 # The picture is fitted at that shape (DM_VK_PICTURE_ASPECT) and the cameras take the same ratio; 16:9 stays the default (README.md "Aspect ratio")

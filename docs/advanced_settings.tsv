@@ -131,6 +131,7 @@ DM_LONGFRAME_THREADS	developer	Diagnostics			text			both
 DM_LSFG	developer	Performance			text			both							
 DM_LSFG_DLL	developer	Diagnostics			text			both							
 DM_LSFG_DUMP	developer	Performance			text			both							
+DM_LSFG_FIT	developer	Performance			text			both							
 DM_LSFG_FLOW	developer	Performance			text			both							
 DM_LSFG_MIN_FPS	advanced	Performance	Frame generation floor	generated frames look bad when the game runs slowly (raise it); 0 always generates	number	0..120 fps|0,30,45,60	30 fps	game							
 DM_LSFG_MULT	developer	Performance			text			both							
@@ -182,6 +183,7 @@ DM_NVN_BARRIER	developer	Graphics			text			both
 DM_NVN_BF_WANT	developer	Diagnostics			text			both							
 DM_NVN_BLIT_ORDER	developer	Diagnostics			text			both							
 DM_NVN_CAPTURE	internal	Diagnostics			text			both						Mac or iOS only	
+DM_NVN_CAPTURE_DRY	developer	Diagnostics			text			both							
 DM_NVN_CBDUMP	developer	Diagnostics			text			both							
 DM_NVN_CBDUMP_KEY	developer	Diagnostics			text			both							
 DM_NVN_CBLOG	developer	Diagnostics			text			both							
@@ -484,6 +486,8 @@ DM_VK_COALESCE_PCT	developer	Graphics			text			both
 DM_VK_CORE_CENSUS	developer	Diagnostics			text			both							
 DM_VK_CS_ASYNC	developer	Graphics			text			both							
 DM_VK_CS_SHARED_OVER	developer	Diagnostics			text			both							
+DM_VK_CS_WAIT_MS	developer	Graphics			text			both							
+DM_VK_DEPTH_BOUNDS	developer	Graphics			text			both							
 DM_VK_DEVICE_FAULT	developer	Graphics			text			both							
 DM_VK_DISPATCH_LOG	developer	Diagnostics			text			both							
 DM_VK_DISPATCH_ORDER	developer	Graphics			text			both							
@@ -588,6 +592,8 @@ DM_VK_IMG_RESERVE_MB	developer	Memory			text			both
 DM_VK_IMG_RETYPE	developer	Memory			text			both							
 DM_VK_IMG_SPV	internal	Diagnostics			text			both						test harness	
 DM_VK_IMG_UPGRADE	developer	Memory			text			both							
+DM_VK_IND_PEEK	developer	Diagnostics			text			both							
+DM_VK_IND_PEEK_LINES	developer	Diagnostics			text			both							
 DM_VK_INSTANCE	advanced	Performance	Instanced draws		toggle			game		Game settings > Instanced draws					
 DM_VK_INSTANCE_FAST	developer	Diagnostics			text			both							
 DM_VK_LAYER	advanced	Graphics	Shaders while playing		toggle			game		Game settings > Shaders while playing					
@@ -696,6 +702,7 @@ DM_VK_PSO_SLOTS	developer	Performance			text		1 with Turnip, 4 with other driver
 DM_VK_PUSH_DEDUP	developer	Graphics			text			both							
 DM_VK_PUSH_DELTA	developer	Diagnostics			text			both							
 DM_VK_QS_TRACE	developer	Diagnostics			text			both							
+DM_VK_QUAD_IND	developer	Graphics			text			both							
 DM_VK_RAM_SAVER	developer	Memory			text			both							
 DM_VK_RANGE_WATCH	developer	Diagnostics			text			both							
 DM_VK_RANGE_WATCH_FRAMES	developer	Diagnostics			text			both							
@@ -750,6 +757,7 @@ DM_VK_SUBGROUP_PIN	developer	Performance			text			both
 DM_VK_SWAP_RB	developer	Diagnostics			text			both							
 DM_VK_SYNCLOG	developer	Diagnostics			text			both							
 DM_VK_TBUF	developer	Graphics			text			both							
+DM_VK_TBUF_RECOPY	developer	Diagnostics			text			both							
 DM_VK_TEST_HANG	developer	Diagnostics			text			both							
 DM_VK_TEXU_ELEM	developer	Diagnostics			text			both							
 DM_VK_TEX_MEMO	developer	Memory			text			both							

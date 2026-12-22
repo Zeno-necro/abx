@@ -15,6 +15,9 @@
 #include "vka_extents.h"
 #include "vka_zshare.h"
 #include <stdlib.h>
+#if defined(__linux__)
+#include <sys/mman.h>
+#endif
 
 #define UNIT 256ull
 #define BLOCK (64ull << 20)
@@ -87,9 +90,9 @@ VkResult vka_imem_bind(VkImage img, uint32_t type, const VkMemoryRequirements *m
 // An image the driver requires a dedicated allocation for is refused (VK_ERROR_FEATURE_NOT_PRESENT): a dedicated allocation names one image.
 // stand: a stand-in image's (vka_tex.c "Stand-in images"): the same sharing in a table of its own (ZS, m->z 2), so the stats tell the two apart
 static vkz_tab Z, ZS;
-VkResult vka_imem_bind_zero(VkImage img, uint32_t type, const VkMemoryRequirements *mr, const void *key, uint32_t klen, vka_imem *m, int *fresh, int stand) {
+VkResult vka_imem_bind_zero(VkImage img, uint32_t type, const VkMemoryRequirements *mr, const void *key, uint32_t klen, vka_imem *m, int *fresh, int stand, int *pre) {
     vkz_tab *zt = stand ? &ZS : &Z;
-    memset(m, 0, sizeof *m); *fresh = 0;
+    memset(m, 0, sizeof *m); *fresh = 0; if (pre) *pre = 0;
     if (klen > VKZ_KEY) return VK_ERROR_FEATURE_NOT_PRESENT;
     if (vk.vkGetImageMemoryRequirements2) {
         VkMemoryDedicatedRequirements dr = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
@@ -105,11 +108,31 @@ VkResult vka_imem_bind_zero(VkImage img, uint32_t type, const VkMemoryRequiremen
     VkResult r;
     if (i < 0) {   // the key's first image: its allocation (callers hold vka_tex.c's table lock, so no other image of the key comes meanwhile)
         VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr->size, .memoryTypeIndex = type};
-        if ((r = vk.vkAllocateMemory(V.dev, &ai, NULL, &dm))) return r;
+        // A stand-in image ("Stand-in images", vka_tex.c): its ASTC 12x12 void-extent blocks are constant, (0, 0, 0, 1) without alpha or (0, 0, 0, 0) with it
+        // (vkz_fmt_alpha of its real format), and every image of the key shares them. The allocation is mapped and filled once here instead of by a fill copy on
+        // each image's first use (an ASTC image cannot be cleared, and one fill per shape is copied to every stand-in of it instead of a command buffer each: hundreds a
+        // second on Mario Kart World). Not host-visible (or the map failed): zeroed memory with the fill left to the first use (vka_tex.c stand_fill_ok 0)
+        int pre_ = 0;
+        if (stand && mr->size && (mr->size & 15) == 0 && mr->size <= V.max_alloc) {
+            VkPhysicalDeviceMemoryProperties mp; vk.vkGetPhysicalDeviceMemoryProperties(V.pd, &mp);
+            if (type < mp.memoryTypeCount && (mp.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) {
+                void *p = NULL; uint32_t alpha = 0; memcpy(&alpha, (const uint8_t *)key + klen - sizeof alpha, sizeof alpha);   // (the key's last word: vkz_fmt_alpha)
+                if (!vk.vkAllocateMemory(V.dev, &ai, NULL, &dm) && !vk.vkMapMemory(V.dev, dm, 0, VK_WHOLE_SIZE, 0, &p) && p) {
+                    uint8_t blk[16]; vkz_astc_const(blk, 0, 0, 0, alpha ? 0 : 0xFFFF);
+                    for (size_t k = 0; k < mr->size; k += 16) memcpy((uint8_t *)p + k, blk, 16);
+#if defined(__linux__)
+                    msync(p, mr->size, MS_SYNC);   // (flushed before the GPU reads it: this memory type need not be coherent)
+#endif
+                    vk.vkUnmapMemory(V.dev, dm);
+                    pre_ = 1;
+                } else if (dm) { vk.vkFreeMemory(V.dev, dm, NULL); dm = VK_NULL_HANDLE; }
+            }
+        }
+        if (!pre_ && (r = vk.vkAllocateMemory(V.dev, &ai, NULL, &dm))) return r;
         if ((r = vk.vkBindImageMemory(V.dev, img, dm, 0))) { vk.vkFreeMemory(V.dev, dm, NULL); return r; }
         pthread_mutex_lock(&g_imu); int k = vkz_add(zt, key, klen, (uint64_t)(uintptr_t)dm, mr->size); pthread_mutex_unlock(&g_imu);
         if (k < 0) { m->dm = dm; return VK_SUCCESS; }   // no room in the table: the allocation is this image's own (size 0: freed outside the stats)
-        *fresh = 1;
+        *fresh = 1; if (pre) *pre = pre_;
     } else if ((r = vk.vkBindImageMemory(V.dev, img, dm, 0))) {
         pthread_mutex_lock(&g_imu); vkz_unref(zt, (uint64_t)(uintptr_t)dm); pthread_mutex_unlock(&g_imu);   // (not the last: the entry's other images hold it)
         return r;

@@ -83,19 +83,18 @@ int main(void) {
     for (unsigned i = 0; i < sizeof in / sizeof *in; i++) CHECK(!vkz_fmt_float(in[i]), "VkFormat %u is not float-class", in[i]);
     CHECK(!vkz_fmt_alpha(9) && !vkz_fmt_alpha(77) && !vkz_fmt_alpha(70) && !vkz_fmt_alpha(76) && !vkz_fmt_alpha(122) && !vkz_fmt_alpha(100), "R8, RG16, R16, R16F, B10G11R11, R32F: no alpha");
     CHECK(vkz_fmt_alpha(37) && vkz_fmt_alpha(44) && vkz_fmt_alpha(64) && vkz_fmt_alpha(97) && vkz_fmt_alpha(109) && vkz_fmt_alpha(145) && vkz_fmt_alpha(183), "RGBA8, BGRA8, RGB10A2, RGBA16F, RGBA32F, BC7, ASTC: alpha");
-    // The terrain targets on Turnip (zero-shared, no colour limit, sparse GPU-written): R8, RG16 and R16 are; the rest are not
-    CHECK(vkz_stand_candidate(1, 0, 1, 0, 9, 0, 0, 1, 0, 0) && vkz_stand_candidate(1, 0, 1, 0, 77, 0, 0, 1, 0, 0) && vkz_stand_candidate(1, 0, 1, 0, 70, 0, 0, 1, 0, 0), "R8, RG16, R16 targets: stand-ins");
-    CHECK(!vkz_stand_candidate(0, 0, 1, 0, 9, 0, 0, 1, 0, 0), "not zero-shared: not");
-    CHECK(!vkz_stand_candidate(1, VKZ_CAP, 1, 0, 9, 0, 0, 1, 0, 0), "a driver with the colour limit (Qualcomm's): not");
-    CHECK(!vkz_stand_candidate(1, 0, 0, 0, 9, 0, 0, 1, 0, 0), "not a sparse GPU-written target: not");
-    CHECK(!vkz_stand_candidate(1, 0, 1, 1, 13, 0, 0, 1, 0, 0) && !vkz_stand_candidate(1, 0, 1, 0, 81, 0, 0, 1, 0, 0), "an integer format: not");
-    CHECK(!vkz_stand_candidate(1, 0, 1, 3, 124, 0, 0, 1, 0, 0), "depth: not");
-    CHECK(!vkz_stand_candidate(1, 0, 1, 0, 37, 0, 0, 1, 0, 0), "RGBA8 (a zero texel reads alpha 0): not");
-    CHECK(!vkz_stand_candidate(1, 0, 1, 0, 9, 1, 0, 1, 0, 0), "3D: not");
-    CHECK(!vkz_stand_candidate(1, 0, 1, 0, 9, 0, 1, 1, 0, 0), "cube-compatible: not");
-    CHECK(!vkz_stand_candidate(1, 0, 1, 0, 9, 0, 0, 4, 0, 0), "multisampled: not");
-    CHECK(!vkz_stand_candidate(1, 0, 1, 0, 9, 0, 0, 1, 1, 0), "storage intent: not");
-    CHECK(!vkz_stand_candidate(1, 0, 1, 0, 9, 0, 0, 1, 0, 2), "a view format list: not");
+    // The terrain targets on Turnip (zero-shared, no colour limit): R8, RG16, R16, RGBA8 (alpha) and other float-class targets are; the rest are not
+    CHECK(vkz_stand_candidate(1, 0, 0, 9, 0, 0, 1, 0, 0) && vkz_stand_candidate(1, 0, 0, 77, 0, 0, 1, 0, 0) && vkz_stand_candidate(1, 0, 0, 70, 0, 0, 1, 0, 0), "R8, RG16, R16 targets: stand-ins");
+    CHECK(vkz_stand_candidate(1, 0, 0, 37, 0, 0, 1, 0, 0) && vkz_stand_candidate(1, 0, 0, 97, 0, 0, 1, 0, 0), "RGBA8 and RGBA16F targets (alpha): stand-ins");
+    CHECK(!vkz_stand_candidate(0, 0, 0, 9, 0, 0, 1, 0, 0), "not zero-shared: not");
+    CHECK(!vkz_stand_candidate(1, VKZ_CAP, 0, 9, 0, 0, 1, 0, 0), "a driver with the colour limit (Qualcomm's): not");
+    CHECK(!vkz_stand_candidate(1, 0, 1, 13, 0, 0, 1, 0, 0) && !vkz_stand_candidate(1, 0, 0, 81, 0, 0, 1, 0, 0), "an integer format: not");
+    CHECK(!vkz_stand_candidate(1, 0, 3, 124, 0, 0, 1, 0, 0), "depth: not");
+    CHECK(!vkz_stand_candidate(1, 0, 0, 9, 1, 0, 1, 0, 0), "3D: not");
+    CHECK(!vkz_stand_candidate(1, 0, 0, 9, 0, 1, 1, 0, 0), "cube-compatible: not");
+    CHECK(!vkz_stand_candidate(1, 0, 0, 9, 0, 0, 4, 0, 0), "multisampled: not");
+    CHECK(!vkz_stand_candidate(1, 0, 0, 9, 0, 0, 1, 1, 0), "storage intent: not");
+    CHECK(!vkz_stand_candidate(1, 0, 0, 9, 0, 0, 1, 0, 2), "a view format list: not");
     // The fill: one block row of a 16384-wide level is 1,366 blocks (21,856 bytes)
     CHECK(vkz_stand_rows(16384, 1u << 20) == (1u << 20) / 21856 && vkz_stand_rows(16384, 21856) == 1 && vkz_stand_rows(16384, 21855) == 0, "rows a region takes at 16384");
     CHECK(vkz_stand_rows(1, 16) == 1 && vkz_stand_rows(12, 16) == 1 && vkz_stand_rows(13, 16) == 0 && vkz_stand_rows(0, 16) == 0, "rows at the smallest levels");

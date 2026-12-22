@@ -853,6 +853,7 @@
     <string name="err_android_closed_it_while_it">أغلقها Android وهي في الخلفية: نفدت ذاكرة الهاتف. يضيع التقدم غير المحفوظ.</string>
     <string name="err_android_closed_it_the_phone">أغلقها Android: نفدت ذاكرة الهاتف. قد يفيد إغلاق التطبيقات الأخرى قبل اللعب.</string>
     <string name="err_the_gpu_driver_stopped_responding">توقف تعريف GPU عن الاستجابة، فاضطُرت اللعبة إلى الإغلاق.</string>
+    <string name="err_this_phone_s_graphics_driver">لا يستطيع تعريف الرسوميات في هذا الهاتف عرض اللعبة، لذلك أُوقفت بدلًا من إظهار شاشة سوداء. على هاتف بمعالج Adreno (Snapdragon)، ثبّت تعريف Turnip حديثًا واختره ضمن تعريف GPU في إعدادات اللعبة.</string>
     <string name="err_the_game_reached_something_the">وصلت اللعبة إلى شيء لا يستطيع التطبيق التعامل معه بعد، فتوقفت.</string>
     <string name="err_the_game_ran_into_an">واجهت اللعبة خطأً وتعطلت.</string>
     <string name="err_the_app_ran_into_an">واجه التطبيق خطأً واضطر إلى إغلاق اللعبة.</string>
@@ -872,10 +873,12 @@
     <string name="ready_memory_map_2_placed_memory">خريطة الذاكرة 2: تحتاج إليها خرائط الذاكرة الموضوعة</string>
     <string name="ready_swapchain_without_it_no_picture">سلسلة التبديل: بدونها لا تصل أي صورة إلى الشاشة</string>
     <string name="ready_dynamic_rendering_every_render_pas">العرض الديناميكي: يُسجَّل به كل مسار عرض</string>
+    <string name="ready_extended_dynamic_state_2_the_repl">الحالة الديناميكية الممتدة 2: يسجّل التشغيل تجاهل المُراتِر وإزاحة العمق وإعادة تشغيل البدائيات ديناميكيًا</string>
+    <string name="ready_extended_dynamic_state_the_replay">الحالة الديناميكية الممتدة: يسجّل التشغيل حالة الاستبعاد والعمق والقالب ديناميكيًا</string>
     <string name="ready_timeline_semaphores_the_game_s">إشارات الخط الزمني: تُبنى عليها أسوار اللعبة</string>
     <string name="ready_a_graphics_and_compute_queue">طابور رسوميات وحوسبة: يُرسل كل شيء إلى طابور واحد كهذا</string>
-    <string name="ready_vulkan_1_3_gpu_driver">تعريف GPU يدعم Vulkan 1.3: إعادة تشغيل الرسوميات مكتوبة لـ Vulkan 1.3</string>
-    <string name="ready_vulkan_1_3_loader_the">محمّل Vulkan 1.3: إعادة تشغيل الرسوميات مكتوبة لـ Vulkan 1.3</string>
+    <string name="ready_vulkan_1_3_gpu_driver">تعريف GPU يدعم Vulkan 1.1 أو أحدث: إعادة تشغيل الرسوميات تستخدم Vulkan 1.1 مع الامتدادات المرقّاة أو Vulkan 1.3</string>
+    <string name="ready_vulkan_1_3_loader_the">محمّل Vulkan 1.1 أو أحدث: إعادة تشغيل الرسوميات تستخدم Vulkan 1.1 مع الامتدادات المرقّاة أو Vulkan 1.3</string>
     <string name="ready_android_12_or_newer_the">Android 12 أو أحدث (تجريبي): التطبيق مبني له</string>
     <string name="ready_android_13_or_newer_the">Android 13 أو أحدث: التطبيق مبني له</string>
     <string name="ready_start_failed">فشل البدء</string>
@@ -1309,7 +1312,7 @@
     <string name="prepare_n_nit_goes_on_from">"\n\nيتابع من حيث توقف."</string>
     <string name="prepare_translating_shaders_from_your_dump">جارٍ تحويل المُظلِّلات من تفريغك (</string>
     <string name="ready_whether_this_gpu_has_what">): لا يُعرف إن كان هذا الـ GPU يملك ما تحتاج إليه اللعبة.</string>
-    <string name="ready_the_game_needs_vulkan_1">): تحتاج اللعبة إلى Vulkan 1.3.</string>
+    <string name="ready_the_game_needs_vulkan_1">): تحتاج اللعبة إلى Vulkan 1.1 مع الامتدادات المطلوبة أو Vulkan 1.3.</string>
     <string name="ready_the_gpu_driver_could_not">تعذّر استخدام تعريف GPU (</string>
     <string name="prepare_translator_does_not_match_the">"المحوّل لا يطابق ملف القفل: "</string>
     <string name="prepare_this_app_build_s_shader_transl">"محوّل المُظلِّلات في هذا البناء من التطبيق لا يطابق أدواته، لذا لن تفيد إعادة المحاولة. ثبّت أحدث إصدار "</string>

@@ -47,7 +47,7 @@ final class Signer {
 
     /**
      * Which build this is, without the app's name: play app "0.1 · 6a6448d" (the version up to its "-", the commit); test app "int@6a6448d" (the branch without
-     * "android-", the commit). "+dirty" follows the commit when the tree had changes. No build time: the commit and the signer's fingerprint identify a build. Home
+     * "android-", the commit), or "2.6-ayn · 6a6448d" for a versioned test release. "+dirty" follows the commit when the tree had changes. No build time: the commit and the signer's fingerprint identify a build. Home
      * shows it under the title; {@link #buildTag} is it with the app's name, so the two never disagree
      */
     static String buildId(boolean play, String versionName, String commit, String dirty, String branch) {
@@ -58,6 +58,7 @@ final class Signer {
             int d = versionName.indexOf('-');
             return (d > 0 ? versionName.substring(0, d) : versionName) + " · " + c;
         }
+        if (!versionName.startsWith("0.1")) return versionName + " · " + c;   // a versioned test release (-PnxVersion): "2.6-ayn · 6a6448d"
         String b = branch.startsWith("android-") ? branch.substring(8) : branch;
         return b + "@" + c;
     }

@@ -823,6 +823,7 @@
     <string name="err_android_closed_it_while_it">백그라운드에 있는 동안 휴대폰 메모리가 부족해서 Android가 종료했어요. 저장하지 않은 진행 상황은 사라졌어요.</string>
     <string name="err_android_closed_it_the_phone">휴대폰 메모리가 부족해서 Android가 종료했어요. 플레이 전에 다른 앱을 닫으면 도움이 될 수 있어요.</string>
     <string name="err_the_gpu_driver_stopped_responding">GPU 드라이버가 응답하지 않아서 게임을 종료해야 했어요.</string>
+    <string name="err_this_phone_s_graphics_driver">이 휴대전화의 그래픽 드라이버로는 게임을 표시할 수 없어서 검은 화면 대신 게임을 종료했어요. Adreno(Snapdragon) 휴대전화라면 최신 Turnip 드라이버를 설치하고 게임 설정의 GPU 드라이버에서 선택하세요.</string>
     <string name="err_the_game_reached_something_the">게임이 앱에서 아직 처리할 수 없는 부분에 도달해서 중지됐어요.</string>
     <string name="err_the_game_ran_into_an">게임에서 오류가 발생해 충돌했어요.</string>
     <string name="err_the_app_ran_into_an">앱에서 오류가 발생해 게임을 종료해야 했어요.</string>
@@ -842,10 +843,12 @@
     <string name="ready_memory_map_2_placed_memory">Memory map 2: 배치 메모리 매핑에 필요해요</string>
     <string name="ready_swapchain_without_it_no_picture">스왑체인: 없으면 화면에 아무것도 표시되지 않아요</string>
     <string name="ready_dynamic_rendering_every_render_pas">동적 렌더링: 모든 렌더 패스가 이것으로 기록돼요</string>
+    <string name="ready_extended_dynamic_state_2_the_repl">확장 동적 상태 2: 재생은 래스터라이저 폐기, 깊이 바이어스 및 기본 요소 재시작을 동적으로 기록해요</string>
+    <string name="ready_extended_dynamic_state_the_replay">확장 동적 상태: 재생은 컬, 깊이 및 스텐실 상태를 동적으로 기록해요</string>
     <string name="ready_timeline_semaphores_the_game_s">타임라인 세마포어: 게임의 펜스가 이것을 기반으로 만들어져요</string>
     <string name="ready_a_graphics_and_compute_queue">그래픽 및 컴퓨트 큐: 모든 작업이 이런 큐 하나에 제출돼요</string>
-    <string name="ready_vulkan_1_3_gpu_driver">Vulkan 1.3 GPU 드라이버: 그래픽 재생이 Vulkan 1.3용으로 작성됐어요</string>
-    <string name="ready_vulkan_1_3_loader_the">Vulkan 1.3 로더: 그래픽 재생이 Vulkan 1.3용으로 작성됐어요</string>
+    <string name="ready_vulkan_1_3_gpu_driver">Vulkan 1.1 이상 GPU 드라이버: 그래픽 재생은 승격된 확장을 사용하는 Vulkan 1.1 또는 Vulkan 1.3을 사용해요</string>
+    <string name="ready_vulkan_1_3_loader_the">Vulkan 1.1 이상 로더: 그래픽 재생은 승격된 확장을 사용하는 Vulkan 1.1 또는 Vulkan 1.3을 사용해요</string>
     <string name="ready_android_12_or_newer_the">Android 12 이상(실험적): 앱이 이를 기준으로 빌드됐어요</string>
     <string name="ready_android_13_or_newer_the">Android 13 이상: 앱이 이를 기준으로 빌드됐어요</string>
     <string name="ready_start_failed">시작 실패</string>
@@ -1264,7 +1267,7 @@
     <string name="prepare_n_nit_goes_on_from">"\n\n멈춘 곳부터 이어서 진행해요."</string>
     <string name="prepare_translating_shaders_from_your_dump">덤프의 셰이더 변환 중(</string>
     <string name="ready_whether_this_gpu_has_what">): 이 GPU가 게임에 필요한 기능을 갖췄는지 알 수 없어요.</string>
-    <string name="ready_the_game_needs_vulkan_1">): 게임에는 Vulkan 1.3이 필요해요.</string>
+    <string name="ready_the_game_needs_vulkan_1">): 게임에는 필요한 확장이 있는 Vulkan 1.1 또는 Vulkan 1.3이 필요해요.</string>
     <string name="ready_the_gpu_driver_could_not">GPU 드라이버를 사용할 수 없음(</string>
     <string name="prepare_translator_does_not_match_the">"변환기가 잠금 파일과 일치하지 않음: "</string>
     <string name="prepare_this_app_build_s_shader_transl">"이 앱 빌드의 셰이더 변환기가 자체 도구와 일치하지 않아서 다시 시도해도 소용없어요. 최신 릴리스 "</string>

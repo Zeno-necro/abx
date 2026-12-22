@@ -7,7 +7,8 @@ import java.util.Map;
 /**
  * Why the game's process (":game") ended, in one plain sentence for the launcher's notice (ExitWatch; pure Java: dm/tools/tests/test_android_exitnotice.py runs it on
  * the JVM). Three sources are combined: the run's exit record (last-exit.txt in the app's files: GameActivity writes "state=running" at the start and "state=stopped"
- * on Stop; the uncaught-exception handler appends "state=java", nxlaunch.c's signal handler "state=native", the host's return "state=host_exit"), Android's
+ * on Stop; the uncaught-exception handler appends "state=java", nxlaunch.c's signal handler "state=native", the host's return "state=host_exit", the
+ * Vulkan replay "state=novulkan" with "why=" when the driver cannot draw the game), Android's
  * ApplicationExitInfo for that process, and the end of the run's log (the host's "CRASH sig=", "FATAL" and "GPU hang" lines). Keys are "key=value" lines, the last of a
  * key wins (the record is only appended to).
  */
@@ -27,6 +28,7 @@ final class ExitNotice {
     static String NATIVE() { return Words.s("err_the_game_ran_into_an", "The game ran into an error and crashed."); }
     static String FATAL() { return Words.s("err_the_game_reached_something_the", "The game reached something the app cannot handle yet, so it was stopped."); }
     static String GPU() { return Words.s("err_the_gpu_driver_stopped_responding", "The GPU driver stopped responding, so the game had to close."); }
+    static String NO_VULKAN() { return Words.s("err_this_phone_s_graphics_driver", "This phone's graphics driver cannot draw the game, so it was stopped instead of showing a black screen. On an Adreno (Snapdragon) phone, install a recent Turnip driver and pick it under GPU driver in the game's settings."); }
     static String MEMORY() { return Words.s("err_android_closed_it_the_phone", "Android closed it: the phone ran out of memory. Closing other apps before playing can help."); }
     static String MEMORY_BG() { return Words.s("err_android_closed_it_while_it", "Android closed it while it was in the background: the phone ran out of memory. Unsaved progress is lost."); }
     static String KILLED() { return Words.s("err_android_closed_it_without_saying", "Android closed it without saying why. This is often for memory: closing other apps before playing can help."); }
@@ -56,7 +58,7 @@ final class ExitNotice {
     /** Whether the record's own state says enough without Android's exit reason (a crash the app saw itself) */
     static boolean selfExplained(Map<String, String> rec) {
         String st = rec.get("state");
-        return "java".equals(st) || "native".equals(st) || "host_exit".equals(st);
+        return "java".equals(st) || "native".equals(st) || "host_exit".equals(st) || "novulkan".equals(st);
     }
 
     /** An end Android reports as for memory: its low-memory reason, or a kill whose description names the low-memory killer */
@@ -79,6 +81,10 @@ final class ExitNotice {
         boolean oomLine = log.toLowerCase(Locale.ROOT).contains("out of memory");
         // What the player did or an update: no notice
         if (reason == USER_REQUESTED || reason == USER_STOPPED || reason == PACKAGE_UPDATED || reason == PACKAGE_STATE_CHANGE) return null;
+        if ("novulkan".equals(st)) {   // vka_dev.c no_graphics: the driver cannot draw the game; why= says what it lacks
+            String why = rec.get("why");
+            return NO_VULKAN() + (why == null || why.isEmpty() ? "" : "\n\n(" + why + ")");
+        }
         if (gpu) return GPU();
         if ("java".equals(st) || reason == CRASH) return JAVA();
         if ("native".equals(st) || reason == CRASH_NATIVE || crashLine) {

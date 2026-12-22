@@ -60,9 +60,15 @@ int main(void) {
     CHECK(vklr_upload_batch_mb(7480 * MIB, 0) == 64 && vklr_upload_inflight_mb(7480 * MIB, 0) == 256, "DM_VK_LOW_RAM=0 on an 8 GB device keeps 64 / 256");
     CHECK(vklr_upload_batch_mb(15433 * MIB, 1) == 32 && vklr_upload_inflight_mb(0, 1) == 128, "DM_VK_LOW_RAM=1 on a 16 GB device and with MemTotal not known");
     CHECK(VKLR_UPLOAD_BATCH_MB_SMALL < VKLR_UPLOAD_INFLIGHT_MB_SMALL, "a batch is less than the staging in flight, so more than one batch stays on the queue");
+    // The sparse dense cap (vka_tex.c dense_floor): 32 MiB on the same 8 GB class, else 128, DM_VK_LOW_RAM overrides like the other two rules
+    CHECK(VKLR_SPARSE_DENSE_MB_SMALL == 32 && VKLR_SPARSE_DENSE_MB == 128, "the cap defaults");
+    CHECK(vklr_sparse_dense_mb(7480 * MIB, -1) == 32 && vklr_sparse_dense_mb(9 * GIB, -1) == 32, "an 8 GB device and exactly 9 GiB take 32");
+    CHECK(vklr_sparse_dense_mb(9 * GIB + 4096, -1) == 128 && vklr_sparse_dense_mb(11265 * MIB, -1) == 128 && vklr_sparse_dense_mb(0, -1) == 128, "over 9 GiB and MemTotal not known keep 128");
+    CHECK(vklr_sparse_dense_mb(7480 * MIB, 0) == 128 && vklr_sparse_dense_mb(15433 * MIB, 1) == 32, "DM_VK_LOW_RAM=0 / =1 override the class");
     for (uint64_t t = 0; t <= 16 * GIB; t += 512 * MIB) for (int f = -1; f <= 1; f++)
-        CHECK(vklr_small(t, f) == (vklr_part_default(0, t, f) == VKLR_PART_MB_SMALL) && vklr_small(t, f) == (vklr_upload_batch_mb(t, f) == VKLR_UPLOAD_BATCH_MB_SMALL),
-              "one class for the part size and the staging (MemTotal %llu MiB, force %d)", (unsigned long long)(t >> 20), f);
+        CHECK(vklr_small(t, f) == (vklr_part_default(0, t, f) == VKLR_PART_MB_SMALL) && vklr_small(t, f) == (vklr_upload_batch_mb(t, f) == VKLR_UPLOAD_BATCH_MB_SMALL) &&
+              vklr_small(t, f) == (vklr_sparse_dense_mb(t, f) == VKLR_SPARSE_DENSE_MB_SMALL),
+              "one class for the part size, the staging and the sparse dense cap (MemTotal %llu MiB, force %d)", (unsigned long long)(t >> 20), f);
     CHECK(VKLR_PART_MB_SMALL <= 256, "no larger than the join cap (DM_VK_PLACE_JOIN_MB, 256), so a run across every part of the smallest pool placed by parts can be joined");
     if (!fails) printf("t_android_lowram: ok\n");
     return fails != 0;

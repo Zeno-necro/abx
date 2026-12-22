@@ -149,6 +149,20 @@ class Byml:
         walk(self.root, 0)
         return out
 
+    def ints(self, parts):
+        """[(offset, dotted key, value)] of every integer (s32 0xD1, u32 0xD3) whose dotted key (the root dictionary and the dictionaries and arrays
+        inside it) contains one of parts, in the order found; a node shared by several parents counts once"""
+        seen, out = set(), []
+        def walk(off, prefix, depth):
+            if depth > 8: raise Error(f'{self.label}: dictionaries nested deeper than 8 at {off:#x}')
+            for k, t, v, at in self.children(off):
+                name = prefix + (k if k is not None else '[]')
+                if t in (0xC0, 0xC1, 0x20): walk(v, name + '.', depth + 1)
+                elif t in (0xD1, 0xD3) and any(q in name for q in parts):
+                    if at not in seen: seen.add(at); out.append((at, name, struct.unpack_from('<I', self.b, at)[0]))
+        walk(self.root, '', 0)
+        return out
+
 
 # ---- The profile ----
 
@@ -160,6 +174,21 @@ def palette_rows(g):
         try: exp = [float(x) for x in v[2].split(',')]
         except ValueError: raise Error(f'{g.id}: scene_scale_palette expected scales are not numbers: {v[2]}') from None
         out.append((v[0].lstrip('/'), v[1], exp))
+    return out
+
+
+def field_rows(g):
+    """The profile's scene_res_fields rows: [(RomFS path of the archive, part of the member's name, key name parts, expected original values)]"""
+    out = []
+    for v in g.values('scene_res_fields'):
+        if len(v) < 4 or not v[1] or not v[2] or not v[3]:
+            raise Error(f'{g.id}: scene_res_fields takes <RomFS path> <member name part> <key name parts, comma-separated> <expected original values, comma-separated>: {v}')
+        parts = [x.strip() for x in v[2].split(',') if x.strip()]
+        try: exp = [int(x) for x in v[3].split(',')]
+        except ValueError: raise Error(f'{g.id}: scene_res_fields expected values are not integers: {v[3]}') from None
+        if not parts or not exp or any(x < 1 for x in exp):
+            raise Error(f'{g.id}: scene_res_fields needs key parts and positive integer values: {v}')
+        out.append((v[0].lstrip('/'), v[1], parts, exp))
     return out
 
 
@@ -214,9 +243,12 @@ def preset_scale(height, output_h):
 
 def res_presets(g):
     """The profile's res_preset rows (the launcher's Resolution; the first is the default): [(id, window choice, mode ('default', 'floor' or 'fixed'), scene height or 0,
-    scale or None, label)]. A floor or fixed target needs a scene_scale_palette row and the window's scene_output row; its scale is the height over that output's height"""
+    scale or None, label)]. A floor or fixed target needs a scene_scale_palette row (or scene_res_fields for a fixed target) and the window's scene_output row;
+    with a palette its scale is the height over that output's height"""
     choices = {v[0] for v in g.values('graphics_scale') if v}
     outs = outputs(g) if g.values('scene_output') else {}
+    has_pal, has_fields = bool(g.values('scene_scale_palette')), bool(g.values('scene_res_fields'))
+    if has_pal and has_fields: raise Error(f'{g.id}: scene_scale_palette and scene_res_fields are two scene resolution mechanisms: keep one')
     out = []
     for v in g.values('res_preset'):
         if len(v) < 3 or target(v[2]) is None: raise Error(f'{g.id}: res_preset takes <id> <window choice> <default|floor:H|fixed:H> <label>: {v}')
@@ -224,7 +256,8 @@ def res_presets(g):
         if choices and win not in choices: raise Error(f'{g.id}: res_preset {pid}: window {win} is not a graphics_scale choice ({", ".join(sorted(choices))})')
         mode, h = target(v[2]); scale = None
         if mode != 'default':
-            if not g.values('scene_scale_palette'): raise Error(f'{g.id}: res_preset {pid}: a {mode} scene needs a scene_scale_palette row')
+            if not has_pal and not has_fields: raise Error(f'{g.id}: res_preset {pid}: a {mode} scene needs a scene_scale_palette row or a scene_res_fields row')
+            if has_fields and mode != 'fixed': raise Error(f'{g.id}: res_preset {pid}: scene_res_fields sets one scene height (fixed), not {mode}')
             if win not in outs: raise Error(f'{g.id}: res_preset {pid}: no scene_output row for window {win}')
             scale = preset_scale(h, outs[win][1])
             if not 0.05 <= scale <= 1.0: raise Error(f'{g.id}: res_preset {pid}: {h} lines at a {outs[win][1]}-line output is scale {scale:.4g}, outside 0.05..1')
@@ -311,10 +344,91 @@ class Palette:
             raise Error(f'{self.path}: the new SARC\'s members moved')
 
 
+class Fields:
+    """A RomFS archive whose member holds fixed resolution heights as BYML integers (scene_res_fields: Mario Kart World's GamePerformanceGraphicsConfig)"""
+    def __init__(self, root, row, z=None, dict_root=None):
+        self.z = z or nup.zstd()
+        self.path, self.part, self.parts, self.expected = row
+        src = os.path.join(root, self.path)
+        if not romfs.exists(src): raise Error(f'{src}: missing (the profile\'s scene_res_fields names it)')
+        self.raw = romfs.open(src, 'rb').read()
+        self.head = frame_header(self.raw)
+        did = self.head['dict_id']
+        if did:
+            dicts = dictionaries(dict_root or root, self.z)
+            if did not in dicts: raise Error(f'{self.path}: its frame needs zstd dictionary {did}, which {ZSDIC} does not have')
+            self.zdict = self.z.ZstdDict(dicts[did])
+        else: self.zdict = None
+        self.sarc = self.z.decompress(self.raw, zstd_dict=self.zdict) if self.zdict else self.z.decompress(self.raw)
+        if self.head['content_size'] is not None and self.head['content_size'] != len(self.sarc):
+            raise Error(f'{self.path}: the frame says {self.head["content_size"]} bytes, it gives {len(self.sarc)}')
+        hits = [m for m in sarc_members(self.sarc, self.path) if self.part in m[0]]
+        if len(hits) != 1: raise Error(f'{self.path}: {len(hits)} members are named *{self.part}*, the profile needs exactly one: {", ".join(h[0] for h in hits) or "none"}')
+        self.member, self.start, self.end = hits[0]
+        self.byml = Byml(self.sarc[self.start:self.end], f'{self.path}/{self.member}')
+        self.words = self.byml.ints(self.parts)   # (offset in the member, dotted key, value)
+        if not self.words: raise Error(f'{self.path}/{self.member}: no integer fields named *{",".join(self.parts)}*')
+
+    def values(self): return [v for _, _, v in self.words]
+    def names(self): return [n for _, n, _ in self.words]
+
+    def matches(self):
+        """Whether every matched field's value is one of the profile's expected original values"""
+        return all(v in self.expected for v in self.values())
+
+    def rewrite(self, lines, mode):
+        """→ (the new compressed archive, the new values). Every matched field takes <lines>; checks the new frame and the archive's members"""
+        if mode != 'fixed': raise Error(f'mode {mode}: scene_res_fields sets fixed heights only')
+        if not isinstance(lines, int) or not 1 <= lines <= 4320: raise Error(f'{lines}: resolution lines outside 1..4320')
+        new = bytearray(self.sarc); out = []
+        for at, _, _ in self.words:
+            struct.pack_into('<I', new, self.start + at, lines); out.append(lines)
+        z = self.z; P = z.CompressionParameter
+        opts = {P.compression_level: LEVEL, P.content_size_flag: int(self.head['content_size'] is not None), P.checksum_flag: self.head['checksum'],
+                P.dict_id_flag: int(bool(self.head['dict_id']))}
+        packed = z.compress(bytes(new), options=opts, zstd_dict=self.zdict) if self.zdict else z.compress(bytes(new), options=opts)
+        self.check(packed, bytes(new))
+        return packed, out
+
+    def check(self, packed, new):
+        h = frame_header(packed)
+        for k in ('dict_id', 'checksum'):
+            if h[k] != self.head[k]: raise Error(f'{self.path}: the new frame\'s {k} is {h[k]}, the original\'s {self.head[k]}')
+        if (h['content_size'] is None) != (self.head['content_size'] is None) or (h['content_size'] is not None and h['content_size'] != len(self.sarc)):
+            raise Error(f'{self.path}: the new frame records content size {h["content_size"]}, the original {self.head["content_size"]}')
+        d = self.z.decompress(packed, zstd_dict=self.zdict) if self.zdict else self.z.decompress(packed)
+        if len(d) != len(self.sarc): raise Error(f'{self.path}: the new archive decompresses to {len(d)} bytes, the original to {len(self.sarc)}')
+        if d != new: raise Error(f'{self.path}: the new archive does not decompress to the rewritten bytes')
+        back = bytearray(d)
+        for at, _, _ in self.words: back[self.start + at:self.start + at + 4] = self.sarc[self.start + at:self.start + at + 4]
+        if back != self.sarc:
+            first = next(i for i in range(len(back)) if back[i] != self.sarc[i])
+            raise Error(f'{self.path}: the new archive differs outside the resolution fields, first at {first:#x}')
+        m, o = sarc_members(d, self.path), sarc_members(self.sarc, self.path)
+        if [x[0] for x in m] != [x[0] for x in o] or any(x[1:] != y[1:] for x, y in zip(m, o)):
+            raise Error(f'{self.path}: the new SARC\'s members moved')
+
+
+def mechanism(g):
+    """Which scene resolution profile rows the game has: 'palette', 'fields' or None"""
+    pal, fld = bool(g.values('scene_scale_palette')), bool(g.values('scene_res_fields'))
+    if pal and fld: raise Error(f'{g.id}: scene_scale_palette and scene_res_fields are two scene resolution mechanisms: keep one')
+    return 'palette' if pal else 'fields' if fld else None
+
+
 def find(root, g, z=None):
-    """The palette of the profile's rows that this RomFS matches; Error naming what was found when none does (another build of the game)"""
+    """The palette (or fixed-height fields) of the profile's rows that this RomFS matches; Error naming what was found when none does (another build of the game)"""
+    m = mechanism(g)
+    if m == 'fields':
+        rows, seen = field_rows(g), []
+        for row in rows:
+            try: p = guarded(row[0], Fields, root, row, z)
+            except Error as e: seen.append(str(e)); continue
+            if p.matches(): return p
+            seen.append(f'{p.path}/{p.member}: fields {", ".join(f"{n}={v}" for n, v in zip(p.names(), p.values()))}, the profile expects values {",".join(map(str, p.expected))}')
+        raise Error('no scene_res_fields row of the profile matches this RomFS (another build?): ' + '; '.join(seen))
     rows = palette_rows(g)
-    if not rows: raise Error(f'{g.id}: the profile has no scene_scale_palette row')
+    if not rows: raise Error(f'{g.id}: the profile has no scene_scale_palette or scene_res_fields row')
     seen = []
     for row in rows:
         try: p = guarded(row[0], Palette, root, row, z)
@@ -333,19 +447,26 @@ def write_atomic(path, data):
 
 def make(root, out, g, chosen=None, z=None):
     """Overlays of the presets (default: every scene_scale row of the profile) into <out>/<name>/<pack path>, then <out>/scene_res.tsv (last: a folder without it is
-    unfinished). → [(name, scale, mode, label, scales)]. Error when the palette is not the profile's or a check fails; nothing is half written over a good overlay"""
+    unfinished). → [(name, scale, mode, label, scales)]. Error when the palette or fields are not the profile's or a check fails; nothing is half written over a good overlay"""
     p = find(root, g, z)
     ps = chosen if chosen is not None else presets(g)
     if not ps: raise Error(f'{g.id}: the profile has no scene_scale row and no res_preset row with a floor or fixed scene')
     out = Path(out); (out / MANIFEST).unlink(missing_ok=True)
+    fields = isinstance(p, Fields)
+    heights = {r[0]: r[3] for r in res_presets(g) if r[2] != 'default'} if fields else {}
     made = []
     for name, scale, mode, label in ps:
-        packed, scales = guarded(f'{p.path} ({name})', p.rewrite, scale, mode)
+        val = heights.get(name) if fields else scale
+        if fields and val is None: raise Error(f'{name}: a fixed-height field overlay comes from a res_preset row with a fixed scene')
+        packed, scales = guarded(f'{p.path} ({name})', p.rewrite, val, mode)
         write_atomic(out / name / p.path, packed)
         made.append((name, scale, mode, label, scales))
-        print(f'  {name}: {mode} {scale:g} → {",".join(f"{v:.6g}" for v in scales)} ({len(packed)} bytes, the original {len(p.raw)})', flush=True)
-    rows = [f'source\t{p.path}\t{p.member}\t{len(p.raw)}\t{hashlib.sha256(p.raw).hexdigest()}\n', f'original\t{",".join(f"{v:.6g}" for v in p.scales())}\n']
-    rows += [f'preset\t{n}\t{s:g}\t{m}\t{",".join(f"{v:.6g}" for v in sc)}\t{lb}\n' for n, s, m, lb, sc in made]
+        vals = ','.join(f'{v:g}' if isinstance(v, float) else str(v) for v in scales)
+        target = f'{val:g}' if not isinstance(val, int) else str(val)
+        print(f'  {name}: {mode} {target} → {vals} ({len(packed)} bytes, the original {len(p.raw)})', flush=True)
+    orig = p.values() if fields else p.scales()
+    rows = [f'source\t{p.path}\t{p.member}\t{len(p.raw)}\t{hashlib.sha256(p.raw).hexdigest()}\n', f'original\t{",".join(f"{v:.6g}" for v in orig)}\n']
+    rows += [f'preset\t{n}\t{s:g}\t{m}\t{",".join(str(v) if isinstance(v, int) else f"{v:.6g}" for v in sc)}\t{lb}\n' for n, s, m, lb, sc in made]
     write_atomic(out / MANIFEST, ''.join(rows).encode())
     return made
 
@@ -375,8 +496,12 @@ def main():
         if not a.romfs: raise Error('no RomFS (or --presets)')
         if a.show:
             p = find(a.romfs, g)
-            print(f'{p.path}/{p.member}: {len(p.words)} scales {",".join(f"{v:.6g}" for v in p.scales())} (the profile\'s); frame dictionary {p.head["dict_id"]}, '
-                  f'{len(p.raw)} bytes, {len(p.sarc)} decompressed')
+            if isinstance(p, Fields):
+                print(f'{p.path}/{p.member}: {len(p.words)} fixed fields {",".join(f"{n}={v}" for n, v in zip(p.names(), p.values()))} (the profile\'s); frame dictionary {p.head["dict_id"]}, '
+                      f'{len(p.raw)} bytes, {len(p.sarc)} decompressed')
+            else:
+                print(f'{p.path}/{p.member}: {len(p.words)} scales {",".join(f"{v:.6g}" for v in p.scales())} (the profile\'s); frame dictionary {p.head["dict_id"]}, '
+                      f'{len(p.raw)} bytes, {len(p.sarc)} decompressed')
             return
         if not a.out: raise Error('no output folder (or --show)')
         if a.scale is not None and not 0.05 <= a.scale <= 1.0: raise Error(f'--scale {a.scale}: outside 0.05..1')

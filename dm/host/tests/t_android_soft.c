@@ -46,6 +46,12 @@ int main(void) {
     CHECK(vksoft_saved(1u << 20, 6) == 6u << 20, "six layers");
     CHECK(vksoft_saved(1u << 20, 0) == 1u << 20, "no layer count: one");
 
+    // start level from the environment's count and the texture's levels (vksoft_base): clamped 1..3, at least two levels left
+    CHECK(vksoft_base(12, 1) == 1 && vksoft_base(12, 2) == 2 && vksoft_base(12, 3) == 3, "12 levels: 1, 2, 3 (one, two, three levels left out)");
+    CHECK(vksoft_base(12, 0) == 1 && vksoft_base(12, 9) == 3, "0 clamps to 1, 9 to 3");
+    CHECK(vksoft_base(3, 1) == 1 && vksoft_base(3, 2) == 1 && vksoft_base(3, 3) == 1, "a 3-level texture leaves out level 0 only (two levels left)");
+    CHECK(vksoft_base(4, 2) == 2 && vksoft_base(4, 3) == 2, "a 4-level texture leaves out levels 0-1 (two levels left)");
+
     // the whole-storage set: added once, found, grows past its first table
     vksoft_set s = {0};
     CHECK(!vksoft_has(&s, 0x1000), "empty");

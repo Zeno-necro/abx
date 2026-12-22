@@ -273,6 +273,84 @@ RES = [('res_preset', 'quality', '1920x1080', 'default', 'Quality'), ('res_prese
        ('res_preset', 'fast', '1280x720', 'fixed:360', 'Max', 'performance')]
 
 
+ARCH = 'System/GymlArchive/general_format.Product_180.sarc.zs'
+MEMBER2 = 'Gyml/GamePerformanceGraphicsConfigGParam/30_Extendted.game__GamePerformanceGraphicsConfigGParam.bgyml'
+FIELDS = ('scene_res_fields', ARCH, '30_Extendted', 'For3D,Screen', '900,1080,1440')
+FGS = [('graphics_scale', '848x480', '0', 'handheld')]
+FOUTS = [('scene_output', '848x480', '848x480', 'open')]
+FRES = [('res_preset', 'standard', '848x480', 'default', 'Standard'), ('res_preset', 'low', '848x480', 'fixed:480', '480p')]
+
+
+def fields_byml(values=None):
+    """A BYML like MKW 1.8.0's resolution config: Resolution{Low,Middle}{For3D,Screen,For3DForDiv,For3DForDiv4}, plus another dictionary"""
+    v = values or {'Low': (1080, 1080, 1080, 1080), 'Middle': (1440, 1440, 1440, 900)}
+    w = BymlWriter(['Resolution', 'Low', 'Middle', 'For3D', 'Screen', 'For3DForDiv', 'For3DForDiv4', 'Other', 'LODDistanceRatio'])
+    low = w.dict([('For3D', 0xD1, v['Low'][0]), ('Screen', 0xD1, v['Low'][1]), ('For3DForDiv', 0xD1, v['Low'][2]), ('For3DForDiv4', 0xD1, v['Low'][3])])
+    mid = w.dict([('For3D', 0xD1, v['Middle'][0]), ('Screen', 0xD1, v['Middle'][1]), ('For3DForDiv', 0xD1, v['Middle'][2]), ('For3DForDiv4', 0xD3, v['Middle'][3])])
+    res = w.dict([('Low', 0xC1, low), ('Middle', 0xC1, mid)])
+    other = w.dict([('LODDistanceRatio', 0xD2, fbits(2.0))])
+    return w.done(w.dict([('Resolution', 0xC1, res), ('Other', 0xC1, other)]))
+
+
+def fields_romfs(root, values=None):
+    s = sarc([('Sound/A.bgyml', b'not a resolution'), (MEMBER2, fields_byml(values)), ('Z/Last.bgyml', b'last')])
+    p = root / ARCH
+    p.parent.mkdir(parents=True); p.write_bytes(zstd.compress(s))
+    return s
+
+
+@unittest.skipUnless(zstd, 'no zstd module (Python 3.14 compression.zstd or backports.zstd)')
+class SceneResFields(unittest.TestCase):
+    """scene_res_fields: fixed resolution heights as integer fields of a BYML member in a compressed SARC"""
+    def setUp(self):
+        self.t = tempfile.TemporaryDirectory(); self.d = Path(self.t.name); self.root = self.d / 'romfs'
+        self.sarc = fields_romfs(self.root)
+        self.g = profile(self.d, [FIELDS, *FGS, *FOUTS, *FRES])
+
+    def tearDown(self): self.t.cleanup()
+
+    def p(self, rows, name):
+        d = self.d / name; d.mkdir(); return profile(d, rows)
+
+    def test_find_and_rewrite(self):
+        p = scene_res.find(str(self.root), self.g)
+        self.assertIsInstance(p, scene_res.Fields)
+        self.assertEqual(sorted(p.values()), [900, 1080, 1080, 1080, 1080, 1440, 1440, 1440])
+        self.assertTrue(p.matches())
+        out = self.d / 'out'
+        with redirect_stdout(io.StringIO()): made = scene_res.make(str(self.root), out, self.g)
+        self.assertEqual([(m[0], m[2], m[4]) for m in made], [('low', 'fixed', [480] * 8)])
+        f = out / 'low' / ARCH
+        new = zstd.decompress(f.read_bytes())
+        self.assertEqual(len(new), len(self.sarc), 'the archive keeps its size')
+        p2 = scene_res.Fields(str(out / 'low'), FIELDS[1:], dict_root=str(self.root))
+        self.assertEqual(p2.values(), [480] * 8)
+        diff = {i for i in range(len(new)) if new[i] != self.sarc[i]}
+        want = {p2.start + at + k for at, _, _ in p2.words for k in range(4)}
+        self.assertLessEqual(diff, want, 'only the resolution fields differ')
+        man = (out / scene_res.MANIFEST).read_text()
+        orig = [int(x) for x in next(l for l in man.splitlines() if l.startswith('original\t')).split('\t')[1].split(',')]
+        self.assertEqual(sorted(orig), [900, 1080, 1080, 1080, 1080, 1440, 1440, 1440])
+        self.assertIn('preset\tlow\t1\tfixed\t480,480,480,480,480,480,480,480\t480p', (out / scene_res.MANIFEST).read_text())
+
+    def test_another_build_and_member(self):
+        g = self.p([('scene_res_fields', ARCH, '30_Extendted', 'For3D,Screen', '900,1080'), *FGS, *FOUTS, *FRES], 'other')
+        with self.assertRaisesRegex(scene_res.Error, 'another build'): scene_res.make(str(self.root), self.d / 'o', g)
+        g = self.p([('scene_res_fields', ARCH, 'NoSuchMember', 'For3D,Screen', '900,1080,1440'), *FGS, *FOUTS, *FRES], 'm')
+        with self.assertRaisesRegex(scene_res.Error, '0 members'): scene_res.find(str(self.root), g)
+        root2 = self.d / 'r2'; fields_romfs(root2, {'Low': (1080, 1080, 1080, 720), 'Middle': (1440, 1440, 1440, 900)})
+        with self.assertRaisesRegex(scene_res.Error, 'another build'): scene_res.find(str(root2), self.g)
+
+    def test_floor_is_refused_and_pack_step_runs(self):
+        rows = [FIELDS, *FGS, *FOUTS, ('res_preset', 'low', '848x480', 'floor:480', '480p')]
+        with self.assertRaisesRegex(scene_res.Error, 'fixed'): scene_res.res_presets(self.p(rows, 'floor'))
+        import pack_android
+        out = self.d / 'pack'; out.mkdir()
+        with redirect_stdout(io.StringIO()): got = pack_android.scene_overlays(self.g, self.root, out)
+        self.assertIn(('low', 'scene_res/low'), got)
+        self.assertTrue((out / 'scene_res' / 'low' / ARCH).is_file())
+
+
 class Rows(unittest.TestCase):
     """The rows the launcher's Resolution presets come from (scene_output, res_preset) and the scale computation: no RomFS needed"""
     def setUp(self): self.t = tempfile.TemporaryDirectory(); self.d = Path(self.t.name)
@@ -348,6 +426,14 @@ class Profiles(unittest.TestCase):
         self.assertEqual((ps['medium'][1], ps['medium'][2], ps['medium'][5]), ('1920x1080', 'fixed', 'Balanced')); self.assertAlmostEqual(ps['medium'][4], 720 / 1080)
         self.assertEqual((ps['performance'][1], ps['performance'][2], ps['performance'][4]), ('1280x720', 'fixed', 0.75))
         self.assertEqual([p[0] for p in scene_res.presets(g)], ['720p', '720p-min', '540p', '480p', '360p', 'medium', 'performance'])
+
+    def test_mkw_480p(self):
+        g = game.load('0400C3F00006E000')
+        ps = {p[0]: p for p in scene_res.res_presets(g)}
+        self.assertEqual(list(ps), ['standard', 'quality', 'performance', 'low'])
+        self.assertEqual((ps['low'][1], ps['low'][2], ps['low'][3], ps['low'][4], ps['low'][5]), ('848x480', 'fixed', 480, 1.0, '480p'))
+        self.assertEqual([p[0] for p in scene_res.presets(g)], ['low'])
+        self.assertEqual(scene_res.field_rows(g)[0][1:], ('30_Extendted.game__GamePerformanceGraphicsConfigGParam.bgyml', ['For3D', 'Screen'], [900, 1080, 1440]))
 
 
 if __name__ == '__main__':

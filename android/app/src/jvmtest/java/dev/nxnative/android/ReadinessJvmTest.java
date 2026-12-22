@@ -51,7 +51,8 @@ public final class ReadinessJvmTest {
         check(Readiness.parseReqs(null).isEmpty() && Readiness.parseReqs("").isEmpty(), "no rows");
 
         // A phone with everything: every check passes
-        String all = "vk.instance=1.4.0\nvk.api=1.4.295\nqueue.graphicsCompute=1\nfeature.timelineSemaphore=1\nfeature.dynamicRendering=1\next.VK_KHR_swapchain=1\n"
+        String all = "vk.instance=1.4.0\nvk.api=1.4.295\nqueue.graphicsCompute=1\nfeature.timelineSemaphore=1\nfeature.dynamicRendering=1\n"
+                + "feature.extendedDynamicState=1\nfeature.extendedDynamicState2=1\next.VK_KHR_swapchain=1\n"
                 + "ext.VK_KHR_map_memory2=1\next.VK_EXT_map_memory_placed=1\nfeature.memoryMapPlaced=1\nfeature.descriptorBindingSampledImageUpdateAfterBind=1\n"
                 + "feature.descriptorBindingPartiallyBound=1\nfeature.runtimeDescriptorArray=1\nlimit.maxComputeSharedMemorySize=49152\nsparse.format.bc6h=1\n"
                 + "gpu.name=Test GPU\ndriver.name=Test driver\ndriver.info=v1 = one\ndriver.id=8\ndriver.version=0x1\ndriver.custom=\n";
@@ -88,7 +89,16 @@ public final class ReadinessJvmTest {
         // The driver answered and failed: one failure
         l = Readiness.evaluate(Readiness.merge("error=vkCreateInstance returned -9\nvk.instance=1.3.0\n", 15, 36), game);
         check(find(l, "GPU features").status == Readiness.Status.FAIL && find(l, "GPU features").message.contains("vkCreateInstance returned -9")
-                && find(l, "Vulkan 1.3 loader").status == Readiness.Status.PASS && Readiness.of(l, Readiness.Status.FAIL).size() == 1, "an error line: " + l);
+                && find(l, "Vulkan 1.1 loader or newer").status == Readiness.Status.PASS && Readiness.of(l, Readiness.Status.FAIL).size() == 1, "an error line: " + l);
+        // Android 12's Vulkan 1.1 loader (Turnip reports a 1.4 device behind it): accepted, and the promoted extension features are required
+        String a12 = all.replace("vk.instance=1.4.0", "vk.instance=1.1.0").replace("vk.api=1.4.295", "vk.api=1.4.359");
+        Readiness.minSdk = 31;
+        l = Readiness.evaluate(Readiness.merge(a12, 7.3, 31), List.of());
+        check(!Readiness.any(l, Readiness.Status.FAIL) && !Readiness.any(l, Readiness.Status.WARNING) && find(l, "Vulkan 1.1 loader or newer").status == Readiness.Status.PASS,
+                "Android 12 loader with promoted extensions: " + l);
+        l = Readiness.evaluate(Readiness.merge(a12.replace("feature.extendedDynamicState2=1\n", ""), 7.3, 31), List.of());
+        check(find(l, "Extended dynamic state 2").status == Readiness.Status.FAIL, "missing extended dynamic state 2: " + l);
+        Readiness.minSdk = 33;
 
         // Status and the driver's environment
         check(Readiness.status("playable") == null && Readiness.status("") == null && Readiness.status("bring-up").status == Readiness.Status.WARNING, "status");

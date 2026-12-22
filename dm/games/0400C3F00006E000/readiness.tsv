@@ -5,8 +5,10 @@
 # Playable on the tested 16 GB phone (the user's check, 2026-11-08); Supported on the player pages
 status	playable
 
-# Memory: plays on the 16 GB phone (14.66 GiB totalMem; earlier builds were stopped there by the low-memory killer about 20 s in, the note); nothing less has run it
-required	ram_gib	14	Memory: the game needs a 16 GB phone (14 GiB reported); 12 GB phones run out of memory
+# Memory: plays on the 16 GB phone (14.66 GiB totalMem; earlier builds were stopped there by the low-memory killer about 20 s in, the note). The Android RAM saver (on by
+# default at 9 GiB or less: file-backed pools, lower image/texture limits) targets 8 GB phones, but no 8-12 GB phone has reported a full run yet:
+# degraded, not required, so an 8 GB phone starts with a warning in its readiness report instead of a missing-requirement notice
+degraded	ram_gib	14	Memory: tested on a 16 GB phone only; the RAM saver targets 8 GB phones, but they are untested and Android may stop the game when memory runs short
 
 # The shader library: 168 compute shaders take 49,152 bytes of shared memory (shader_facts.tsv), more than Vulkan's minimum of 16 KiB. The tested phone reports 32,768
 # (Adreno 840, Qualcomm 718a07726a) and the game still reaches its first frames there, so the row is degraded, not required: what those dispatches do above the limit

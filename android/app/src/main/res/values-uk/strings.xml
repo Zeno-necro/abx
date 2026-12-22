@@ -886,6 +886,7 @@
     <string name="err_android_closed_it_while_it">Android закрив її, поки вона була у фоновому режимі: на телефоні закінчилася пам\'ять. Незбережений прогрес втрачено.</string>
     <string name="err_android_closed_it_the_phone">Android закрив її: на телефоні закінчилася пам\'ять. Закриття інших додатків перед грою може допомогти.</string>
     <string name="err_the_gpu_driver_stopped_responding">Драйвер GPU перестав відповідати, тому гру довелося закрити.</string>
+    <string name="err_this_phone_s_graphics_driver">Графічний драйвер цього телефону не може показати гру, тому її зупинено замість чорного екрана. На телефоні з Adreno (Snapdragon) встановіть свіжий драйвер Turnip і виберіть його в пункті «Драйвер GPU» в налаштуваннях гри.</string>
     <string name="err_the_game_reached_something_the">Гра дійшла до інструкції або виклику, які додаток ще не вміє обробляти, тому її було зупинено.</string>
     <string name="err_the_game_ran_into_an">У грі сталася помилка, і вона аварійно завершилася.</string>
     <string name="err_the_app_ran_into_an">У додатку сталася помилка, і йому довелося закрити гру.</string>
@@ -905,10 +906,12 @@
     <string name="ready_memory_map_2_placed_memory">Memory map 2: потрібне для фіксованих відображень пам\'яті</string>
     <string name="ready_swapchain_without_it_no_picture">Swapchain: без нього зображення не потрапляє на екран</string>
     <string name="ready_dynamic_rendering_every_render_pas">Динамічний рендеринг: кожен прохід рендерингу записується за його допомогою</string>
+    <string name="ready_extended_dynamic_state_2_the_repl">Розширений динамічний стан 2: відтворення динамічно записує відкидання растеризатора, зсув глибини та перезапуск примітивів</string>
+    <string name="ready_extended_dynamic_state_the_replay">Розширений динамічний стан: відтворення динамічно записує стан відсікання, глибини та трафарету</string>
     <string name="ready_timeline_semaphores_the_game_s">Семафори часової шкали (timeline semaphores): на них побудовано бар\'єри синхронізації гри</string>
     <string name="ready_a_graphics_and_compute_queue">Черга графіки та обчислень: усе надсилається в одну таку чергу</string>
-    <string name="ready_vulkan_1_3_gpu_driver">Драйвер GPU Vulkan 1.3: відтворення графіки написано під Vulkan 1.3</string>
-    <string name="ready_vulkan_1_3_loader_the">Завантажувач Vulkan 1.3: відтворення графіки написано під Vulkan 1.3</string>
+    <string name="ready_vulkan_1_3_gpu_driver">Драйвер GPU Vulkan 1.1 або новіший: відтворення графіки використовує Vulkan 1.1 із підвищеними розширеннями або Vulkan 1.3</string>
+    <string name="ready_vulkan_1_3_loader_the">Завантажувач Vulkan 1.1 або новіший: відтворення графіки використовує Vulkan 1.1 із підвищеними розширеннями або Vulkan 1.3</string>
     <string name="ready_android_12_or_newer_the">Android 12 або новіший (експериментально): застосунок зібрано для цієї версії</string>
     <string name="ready_android_13_or_newer_the">Android 13 або новішої версії: додаток зібрано під цю ОС</string>
     <string name="ready_start_failed">не вдалося запустити</string>
@@ -1362,7 +1365,7 @@
     <string name="prepare_n_nit_goes_on_from">\n\nПроцес продовжиться з місця зупинки.</string>
     <string name="prepare_translating_shaders_from_your_dump">Переклад шейдерів із вашого дампа (</string>
     <string name="ready_whether_this_gpu_has_what">): невідомо, чи має цей GPU все необхідне для гри.</string>
-    <string name="ready_the_game_needs_vulkan_1">): грі потрібен Vulkan 1.3.</string>
+    <string name="ready_the_game_needs_vulkan_1">): грі потрібен Vulkan 1.1 із потрібними розширеннями або Vulkan 1.3.</string>
     <string name="ready_the_gpu_driver_could_not">Не вдалося використати драйвер GPU (</string>
 
     <!-- text of the classes without Android (Words.s): Prepare progress, Readiness report, Recommend, Storage, notices -->

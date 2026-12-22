@@ -841,6 +841,7 @@
     <string name="err_android_closed_it_while_it">Android l\'a fermé alors qu\'il était en arrière-plan : le téléphone manquait de mémoire. La progression non enregistrée est perdue.</string>
     <string name="err_android_closed_it_the_phone">Android l\'a fermé : le téléphone manquait de mémoire. Fermer d\'autres apps avant de jouer peut aider.</string>
     <string name="err_the_gpu_driver_stopped_responding">Le pilote GPU a cessé de répondre, le jeu a donc dû se fermer.</string>
+    <string name="err_this_phone_s_graphics_driver">Le pilote graphique de ce téléphone ne peut pas afficher le jeu, il a donc été arrêté au lieu de laisser un écran noir. Sur un téléphone Adreno (Snapdragon), installez un pilote Turnip récent et choisissez-le sous Pilote GPU dans les réglages du jeu.</string>
     <string name="err_the_game_reached_something_the">Le jeu a atteint quelque chose que l\'app ne sait pas encore gérer, il a donc été arrêté.</string>
     <string name="err_the_game_ran_into_an">Le jeu a rencontré une erreur et a planté.</string>
     <string name="err_the_app_ran_into_an">L\'app a rencontré une erreur et a dû fermer le jeu.</string>
@@ -860,10 +861,12 @@
     <string name="ready_memory_map_2_placed_memory">Memory map 2 : les mappages de mémoire placée en ont besoin</string>
     <string name="ready_swapchain_without_it_no_picture">Swapchain : sans elle, aucune image n\'arrive à l\'écran</string>
     <string name="ready_dynamic_rendering_every_render_pas">Dynamic rendering : chaque passe de rendu est enregistrée avec lui</string>
+    <string name="ready_extended_dynamic_state_2_the_repl">État dynamique étendu 2 : le rejeu enregistre dynamiquement le rejet du rastériseur, le biais de profondeur et le redémarrage des primitives</string>
+    <string name="ready_extended_dynamic_state_the_replay">État dynamique étendu : le rejeu enregistre dynamiquement l\'état de cull, de profondeur et de stencil</string>
     <string name="ready_timeline_semaphores_the_game_s">Timeline semaphores : les fences du jeu sont construits dessus</string>
     <string name="ready_a_graphics_and_compute_queue">Une file graphique et de calcul : tout est soumis à une telle file</string>
-    <string name="ready_vulkan_1_3_gpu_driver">Pilote GPU Vulkan 1.3 : le rejeu graphique est écrit pour Vulkan 1.3</string>
-    <string name="ready_vulkan_1_3_loader_the">Loader Vulkan 1.3 : le rejeu graphique est écrit pour Vulkan 1.3</string>
+    <string name="ready_vulkan_1_3_gpu_driver">Pilote GPU Vulkan 1.1 ou plus récent : le rejeu graphique utilise Vulkan 1.1 avec des extensions promues, ou Vulkan 1.3</string>
+    <string name="ready_vulkan_1_3_loader_the">Loader Vulkan 1.1 ou plus récent : le rejeu graphique utilise Vulkan 1.1 avec des extensions promues, ou Vulkan 1.3</string>
     <string name="ready_android_12_or_newer_the">Android 12 ou plus récent (expérimental) : l\'app est conçue pour lui</string>
     <string name="ready_android_13_or_newer_the">Android 13 ou plus récent : l\'app est conçue pour lui</string>
     <string name="ready_start_failed">échec du démarrage</string>
@@ -1288,7 +1291,7 @@
     <string name="prepare_n_nit_goes_on_from">"\n\nIl reprend là où il s'est arrêté."</string>
     <string name="prepare_translating_shaders_from_your_dump">Traduction des shaders depuis votre dump (</string>
     <string name="ready_whether_this_gpu_has_what">) : on ne sait pas si ce GPU a ce dont le jeu a besoin.</string>
-    <string name="ready_the_game_needs_vulkan_1">) : le jeu a besoin de Vulkan 1.3.</string>
+    <string name="ready_the_game_needs_vulkan_1">) : le jeu a besoin de Vulkan 1.1 avec les extensions requises, ou Vulkan 1.3.</string>
     <string name="ready_the_gpu_driver_could_not">Le pilote GPU n\'a pas pu être utilisé (</string>
     <string name="prepare_translator_does_not_match_the">"le traducteur ne correspond pas au fichier de verrouillage : "</string>
     <string name="prepare_this_app_build_s_shader_transl">"Le traducteur de shaders de ce build de l'app ne correspond pas à ses propres outils, réessayer n'aidera donc pas. Installez la dernière version "</string>

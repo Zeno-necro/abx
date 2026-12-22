@@ -166,11 +166,11 @@ def sceneOf = { String game ->
     def args = tsvRows(game, 'scene_arg').findAll { it.size() >= 5 }.collect { c ->
         [c[1].trim(), label(c, c[1].trim()), c[2].trim(), 'arg', c[3].trim().split(/\s+/).collect { it.replace('{s}', c[2].trim()) }.join(' ')].collect(clean).join('|') }
     (overlays + args).join(';') }
-// The Resolution presets (game.tsv res_preset rows, the first the default; a floor:H / fixed:H scene needs a scene_scale_palette row and the window's scene_output row, else the
-// row is left out; dm/tools/scene_res.py checks the rows): "<id>|<label>|<window>|<default, floor or fixed>|<height>|<output width>|<output height>|<measured or open>", ';' between them (Profile.presets, ResPresets)
+// The Resolution presets (game.tsv res_preset rows, the first the default; a floor:H / fixed:H scene needs a scene_scale_palette row (or scene_res_fields for fixed) and the window's
+// scene_output row, else the row is left out; dm/tools/scene_res.py checks the rows): "<id>|<label>|<window>|<default, floor or fixed>|<height>|<output width>|<output height>|<measured or open>", ';' between them (Profile.presets, ResPresets)
 def presetsOf = { String game ->
     def outs = tsvRows(game, 'scene_output').findAll { it.size() >= 4 && it[2].trim() ==~ /\d+x\d+/ }.collectEntries { c -> [(c[1].trim()): [c[2].trim().split('x'), c[3].trim()]] }
-    def pal = !tsvRows(game, 'scene_scale_palette').isEmpty()
+    def pal = !tsvRows(game, 'scene_scale_palette').isEmpty() || !tsvRows(game, 'scene_res_fields').isEmpty()
     tsvRows(game, 'res_preset').findAll { it.size() >= 4 }.collect { c ->
         def id = c[1].trim(); def win = c[2].trim(); def t = c[3].trim(); def label = c.size() > 4 ? c.drop(4).join(' ').trim() : id
         def m = t == 'default' ? ['default', '0'] : (t =~ /^(floor|fixed):(\d+)$/).with { it.find() ? [it.group(1), it.group(2)] : null }

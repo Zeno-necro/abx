@@ -32,6 +32,12 @@ static inline void vksoft_view(uint32_t base, uint32_t *l0, uint32_t *nl) {
 }
 // The bytes a soft texture leaves out: its level 0 in every layer (NVN storage bytes, which the image's size is close to). level1: where level 1 starts in a layer
 static inline uint64_t vksoft_saved(uint64_t level1, uint32_t layers) { return level1 * (layers ? layers : 1); }
+// The image's start level for a texture with levels levels and DM_VK_TEX_SOFT_LEVELS n (1 by default, 2 with RAM saver Strong and on the 8 GB class via the switch default): the finest levels
+// left out, clamped to 1..3 and leaving at least two levels (a 3-level texture keeps level 1 out, a 2-level texture none: the candidate rule needs three)
+static inline uint32_t vksoft_base(uint32_t levels, uint32_t n) {
+    if (n < 1) n = 1; if (n > 3) n = 3;
+    return levels > 2 && n > levels - 2 ? levels - 2 : n;
+}
 
 // The storage addresses of textures that go whole (a set; 0 is never a key)
 typedef struct { uint64_t *k; size_t cap, n; } vksoft_set;

@@ -845,6 +845,7 @@
     <string name="err_android_closed_it_while_it">Android zamknął ją w tle: telefonowi zabrakło pamięci. Niezapisany postęp przepada.</string>
     <string name="err_android_closed_it_the_phone">Android ją zamknął: telefonowi zabrakło pamięci. Pomaga zamknięcie innych aplikacji przed grą.</string>
     <string name="err_the_gpu_driver_stopped_responding">Sterownik GPU przestał odpowiadać, więc gra musiała się zamknąć.</string>
+    <string name="err_this_phone_s_graphics_driver">Sterownik graficzny tego telefonu nie może wyświetlić gry, więc została zatrzymana zamiast pokazywać czarny ekran. Na telefonie z Adreno (Snapdragon) zainstaluj nowy sterownik Turnip i wybierz go w pozycji Sterownik GPU w ustawieniach gry.</string>
     <string name="err_the_game_reached_something_the">Gra dotarła do czegoś, czego aplikacja jeszcze nie obsługuje, więc ją zatrzymano.</string>
     <string name="err_the_game_ran_into_an">Gra napotkała błąd i uległa awarii.</string>
     <string name="err_the_app_ran_into_an">Aplikacja napotkała błąd i musiała zamknąć grę.</string>
@@ -864,10 +865,12 @@
     <string name="ready_memory_map_2_placed_memory">Mapowanie pamięci 2: mapowania pamięci umieszczonej tego potrzebują</string>
     <string name="ready_swapchain_without_it_no_picture">Swapchain: bez niego żaden obraz nie trafia na ekran</string>
     <string name="ready_dynamic_rendering_every_render_pas">Renderowanie dynamiczne: każdy przebieg renderowania jest nagrywany z jego użyciem</string>
+    <string name="ready_extended_dynamic_state_2_the_repl">Rozszerzony stan dynamiczny 2: odtwarzanie dynamicznie zapisuje odrzucanie rasteryzatora, przesunięcie głębi i ponowne uruchamianie prymitywów</string>
+    <string name="ready_extended_dynamic_state_the_replay">Rozszerzony stan dynamiczny: odtwarzanie dynamicznie zapisuje stan odrzucania, głębi i szablonu</string>
     <string name="ready_timeline_semaphores_the_game_s">Semafory osi czasu: bariery gry są na nich zbudowane</string>
     <string name="ready_a_graphics_and_compute_queue">Kolejka grafiki i obliczeń: wszystko jest wysyłane do jednej takiej kolejki</string>
-    <string name="ready_vulkan_1_3_gpu_driver">Sterownik GPU z Vulkan 1.3: odtwarzanie grafiki jest napisane pod Vulkan 1.3</string>
-    <string name="ready_vulkan_1_3_loader_the">Loader Vulkan 1.3: odtwarzanie grafiki jest napisane pod Vulkan 1.3</string>
+    <string name="ready_vulkan_1_3_gpu_driver">Sterownik GPU z Vulkan 1.1 lub nowszy: odtwarzanie grafiki używa Vulkan 1.1 z promowanymi rozszerzeniami lub Vulkan 1.3</string>
+    <string name="ready_vulkan_1_3_loader_the">Loader Vulkan 1.1 lub nowszy: odtwarzanie grafiki używa Vulkan 1.1 z promowanymi rozszerzeniami lub Vulkan 1.3</string>
     <string name="ready_android_12_or_newer_the">Android 12 lub nowszy (eksperymentalnie): aplikacja jest na niego zbudowana</string>
     <string name="ready_android_13_or_newer_the">Android 13 lub nowszy: aplikacja jest na niego zbudowana</string>
     <string name="ready_start_failed">start nie powiódł się</string>
@@ -1295,7 +1298,7 @@
     <string name="prepare_n_nit_goes_on_from">"\n\nKontynuuje od miejsca, w którym się zatrzymało."</string>
     <string name="prepare_translating_shaders_from_your_dump">Tłumaczenie shaderów z twojego zrzutu (</string>
     <string name="ready_whether_this_gpu_has_what">): nie wiadomo, czy ten GPU ma to, czego gra potrzebuje.</string>
-    <string name="ready_the_game_needs_vulkan_1">): gra wymaga Vulkan 1.3.</string>
+    <string name="ready_the_game_needs_vulkan_1">): gra wymaga Vulkan 1.1 z wymaganymi rozszerzeniami lub Vulkan 1.3.</string>
     <string name="ready_the_gpu_driver_could_not">Nie można użyć sterownika GPU (</string>
     <string name="prepare_translator_does_not_match_the">"translator nie zgadza się z plikiem blokady: "</string>
     <string name="prepare_this_app_build_s_shader_transl">"Translator shaderów tej wersji aplikacji nie zgadza się z jej własnymi narzędziami, więc ponawianie nie pomoże. Zainstaluj najnowsze wydanie "</string>

@@ -841,6 +841,7 @@
     <string name="err_android_closed_it_while_it">Android lo cerró mientras estaba en segundo plano: el móvil se quedó sin memoria. Se pierde el progreso sin guardar.</string>
     <string name="err_android_closed_it_the_phone">Android lo cerró: el móvil se quedó sin memoria. Cerrar otras apps antes de jugar puede ayudar.</string>
     <string name="err_the_gpu_driver_stopped_responding">El controlador de GPU dejó de responder, así que el juego tuvo que cerrarse.</string>
+    <string name="err_this_phone_s_graphics_driver">El controlador gráfico de este teléfono no puede mostrar el juego, así que se detuvo en lugar de dejar la pantalla en negro. En un teléfono Adreno (Snapdragon), instala un controlador Turnip reciente y elígelo en Controlador de GPU, en los ajustes del juego.</string>
     <string name="err_the_game_reached_something_the">El juego llegó a algo que la app aún no puede manejar, así que se detuvo.</string>
     <string name="err_the_game_ran_into_an">El juego encontró un error y se bloqueó.</string>
     <string name="err_the_app_ran_into_an">La app encontró un error y tuvo que cerrar el juego.</string>
@@ -860,10 +861,12 @@
     <string name="ready_memory_map_2_placed_memory">Memory map 2: los mapas de memoria colocada la necesitan</string>
     <string name="ready_swapchain_without_it_no_picture">Swapchain: sin ella no llega imagen a la pantalla</string>
     <string name="ready_dynamic_rendering_every_render_pas">Dynamic rendering: cada pasada de render se graba con él</string>
+    <string name="ready_extended_dynamic_state_2_the_repl">Estado dinámico extendido 2: la reproducción registra dinámicamente el descarte de rasterización, el sesgo de profundidad y el reinicio de primitivas</string>
+    <string name="ready_extended_dynamic_state_the_replay">Estado dinámico extendido: la reproducción registra dinámicamente el estado de descarte, profundidad y plantilla</string>
     <string name="ready_timeline_semaphores_the_game_s">Timeline semaphores: los fences del juego se construyen sobre ellos</string>
     <string name="ready_a_graphics_and_compute_queue">Una cola de gráficos y cómputo: todo se envía a una cola así</string>
-    <string name="ready_vulkan_1_3_gpu_driver">Controlador de GPU Vulkan 1.3: la reproducción gráfica está escrita para Vulkan 1.3</string>
-    <string name="ready_vulkan_1_3_loader_the">Loader de Vulkan 1.3: la reproducción gráfica está escrita para Vulkan 1.3</string>
+    <string name="ready_vulkan_1_3_gpu_driver">Controlador de GPU Vulkan 1.1 o posterior: la reproducción gráfica usa Vulkan 1.1 con extensiones promovidas, o Vulkan 1.3</string>
+    <string name="ready_vulkan_1_3_loader_the">Loader de Vulkan 1.1 o posterior: la reproducción gráfica usa Vulkan 1.1 con extensiones promovidas, o Vulkan 1.3</string>
     <string name="ready_android_12_or_newer_the">Android 12 o posterior (experimental): la app está hecha para él</string>
     <string name="ready_android_13_or_newer_the">Android 13 o posterior: la app está hecha para él</string>
     <string name="ready_start_failed">el inicio falló</string>
@@ -1288,7 +1291,7 @@
     <string name="prepare_n_nit_goes_on_from">"\n\nContinúa desde donde se detuvo."</string>
     <string name="prepare_translating_shaders_from_your_dump">Traduciendo shaders de tu volcado (</string>
     <string name="ready_whether_this_gpu_has_what">): no se sabe si esta GPU tiene lo que el juego necesita.</string>
-    <string name="ready_the_game_needs_vulkan_1">): el juego necesita Vulkan 1.3.</string>
+    <string name="ready_the_game_needs_vulkan_1">): el juego necesita Vulkan 1.1 con las extensiones requeridas, o Vulkan 1.3.</string>
     <string name="ready_the_gpu_driver_could_not">No se pudo usar el controlador de GPU (</string>
     <string name="prepare_translator_does_not_match_the">"el traductor no coincide con el archivo de bloqueo: "</string>
     <string name="prepare_this_app_build_s_shader_transl">"El traductor de shaders de esta compilación de la app no coincide con sus propias herramientas, así que reintentar no ayudará. Instala la última versión "</string>

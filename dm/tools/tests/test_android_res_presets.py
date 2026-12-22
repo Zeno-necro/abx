@@ -39,7 +39,7 @@ def rows(game_id, key):
 def presets_of(game_id):   # build.gradle presetsOf, in Python
     clean = lambda s: re.sub(r'[;|]', ',', re.sub(r'[\t\n\\"]', ' ', s)).strip()
     outs = {c[1].strip(): (c[2].strip().split('x'), c[3].strip()) for c in rows(game_id, 'scene_output') if len(c) >= 4 and re.fullmatch(r'\d+x\d+', c[2].strip())}
-    pal = bool(rows(game_id, 'scene_scale_palette'))
+    pal = bool(rows(game_id, 'scene_scale_palette')) or bool(rows(game_id, 'scene_res_fields'))
     out = []
     for c in rows(game_id, 'res_preset'):
         if len(c) < 4: continue

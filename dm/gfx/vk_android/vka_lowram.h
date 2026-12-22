@@ -45,6 +45,14 @@ static inline int vklr_part_default(int profile_mb, uint64_t mem_total, int forc
 #define VKLR_UPLOAD_INFLIGHT_MB_SMALL 128
 static inline int vklr_upload_batch_mb(uint64_t mem_total, int force) { return vklr_small(mem_total, force) ? VKLR_UPLOAD_BATCH_MB_SMALL : VKLR_UPLOAD_BATCH_MB; }
 static inline int vklr_upload_inflight_mb(uint64_t mem_total, int force) { return vklr_small(mem_total, force) ? VKLR_UPLOAD_INFLIGHT_MB_SMALL : VKLR_UPLOAD_INFLIGHT_MB; }
+// The default of DM_VK_SPARSE_DENSE_MB in MiB (vka_tex.c dense_floor), for every game: 128, or 32 on the 8 GB class (vklr_small: MemTotal 9 GiB or less, or DM_VK_LOW_RAM=1; =0 and
+// MemTotal not known keep 128). A sampled sparse texture whose format has no sparse residency (the block-compressed terrain arrays) becomes a dense image starting at the finest
+// level whose chain takes at most this much, leaving the finer levels out; on Mario Kart World 1.8.0 at its mapped 3-12 %, cap 32 starts the 8192² ASTC 8x8 and BC6H arrays
+// at levels 3 / 4 (26 MiB each instead of 94 at 128), about 305 MiB less image memory (measured by the level arithmetic, not on a phone) at the cost of blurrier terrain near
+// the camera. The switch replaces this default
+#define VKLR_SPARSE_DENSE_MB 128
+#define VKLR_SPARSE_DENSE_MB_SMALL 32
+static inline int vklr_sparse_dense_mb(uint64_t mem_total, int force) { return vklr_small(mem_total, force) ? VKLR_SPARSE_DENSE_MB_SMALL : VKLR_SPARSE_DENSE_MB; }
 
 int vka_low_ram(void);                 // the predicate, decided once (vka_tex.c)
 int vka_low_ram_place_part_mb(void);   // the profile's low_ram_place_part_mb where the keys apply, else 0

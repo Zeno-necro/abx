@@ -93,6 +93,17 @@ static int rot_quarter(VkSurfaceTransformFlagBitsKHR t) { return t == VK_SURFACE
 static int stretch_wanted(void) { return VKA_ENV("DM_VK_STRETCH", 0) != 0; }   // Game settings › Display: Stretch to screen
 static int picture_size(void) { return vka_fit_size(VKA_ENV("DM_VK_PICTURE_SIZE", 100)); }   // the in-game panel's Picture size, % of the fitted (or stretched) size
 static int rot_wanted(void) { return VKA_ENV("DM_VK_PRETRANSFORM", 1) != 0; }   // live: a change makes a new swapchain (present_one)
+// The size a picture of cw x ch is shown at on the current display (frame generation's chain size, DM_LSFG_FIT): the shape the present fits it to
+// (DM_VK_PICTURE_ASPECT when set) at DM_VK_PICTURE_SIZE % of the display, or the stretched display; the display's own size until there is one
+void vka_present_picture_size(int cw, int ch, int *pw, int *ph) {
+    int ew = (int)(rot_quarter(g_pre) ? g_ext.height : g_ext.width), eh = (int)(rot_quarter(g_pre) ? g_ext.width : g_ext.height);
+    if (!ew || !eh) { *pw = cw; *ph = ch; return; }
+    int fw = cw; { const char *pa = getenv("DM_VK_PICTURE_ASPECT"); int aw = 0, ah = 0; if (pa && sscanf(pa, "%d:%d", &aw, &ah) == 2 && aw > 0 && ah > 0) fw = (int)((long)ch * aw / ah); }
+    int dev = atomic_load(&g_dev_on), fr[4];
+    if (dev) vka_fit_rect(g_win_ew, g_win_eh, fw, ch, stretch_wanted(), picture_size(), g_place_x, g_place_y, fr);
+    else vka_fit_rect(ew, eh, fw, ch, stretch_wanted(), picture_size(), g_place_x, g_place_y, fr);
+    *pw = fr[2]; *ph = fr[3];
+}
 // rk's functions, loaded once for the rotated copy and the FSR passes: 1 = loaded
 static int rk_load(void) {
     static int ok = -1;

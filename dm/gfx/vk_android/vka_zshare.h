@@ -58,8 +58,8 @@ static inline void vkz_stats(const vkz_tab *t, uint64_t *images, uint64_t *alloc
 
 // ---------- Stand-in images (vka_tex.c "Stand-in images", DM_VK_ZSTAND) ----------
 // A never-written zero-shared colour image may instead be a VK_FORMAT_ASTC_12x12_UNORM_BLOCK image of the same extent, levels and layers whose every block is one void-extent
-// (constant colour) block: sampled, it reads what a zero texel of a float-class format without alpha reads, (0, 0, 0, 1), at every texel, level and filter, in 1/144 of the
-// texels' blocks. Vulkan format numbers are written as numbers here (this header has no Vulkan include: the Mac's unit test checks it)
+// (constant colour) block: sampled, it reads what a zero texel of a float-class format without alpha reads, (0, 0, 0, 1), or of one with alpha reads, (0, 0, 0, 0), at every
+// texel, level and filter, in 1/144 of the texels' blocks. Vulkan format numbers are written as numbers here (this header has no Vulkan include: the Mac's unit test checks it)
 // The numeric type a view of the format returns: 1 = float (UNORM, SNORM, SFLOAT, UFLOAT, SRGB: the packed, 8-, 16-, 32- and 64-bit core colour formats in their enum order,
 // then B10G11R11, E5B9G9R9 and the BC, ETC2 / EAC and ASTC blocks), 0 = UINT, SINT, USCALED, SSCALED, depth / stencil, UNDEFINED and every extension format (left out)
 static inline int vkz_fmt_float(uint32_t f) {
@@ -92,13 +92,11 @@ static inline void vkz_astc_const(uint8_t out[16], uint16_t r, uint16_t g, uint1
     for (int i = 0; i < 4; i++) { out[8 + 2 * i] = (uint8_t)c[i]; out[9 + 2 * i] = (uint8_t)(c[i] >> 8); }
 }
 // The image's side of the choice (vka_tex.c stand_ok adds the device's: ASTC 12x12 sampled, filtered and a copy destination at this shape, textureCompressionASTC_LDR, the
-// fill buffer). zshared: it would be zero-shared now; zmax: the colour limit vkz_max gave (0: none, the driver shares large colour images: Turnip); sparse_gpu: a sparse
-// pool's GPU-written target (SPARSE with COMPRESSIBLE: Mario Kart World's terrain targets; one with NVN's IMAGE flag is never zero-shared, vka_tex.c g_zwant, and storage
-// below refuses it too), the only kind it is meant for; kind: vka_fmt.kind (0 colour);
-// vkfmt: the image's VkFormat, float-class and without alpha; cube: made cube-compatible; storage: storage use or NVN's IMAGE flag; nviews: formats in its view format list
-// (any: a view in another format than its own would need the real image)
-static inline int vkz_stand_candidate(int zshared, uint64_t zmax, int sparse_gpu, int kind, uint32_t vkfmt, int is3d, int cube, uint32_t samples, int storage, int nviews) {
-    return zshared && !zmax && sparse_gpu && kind == 0 && vkz_fmt_float(vkfmt) && !vkz_fmt_alpha(vkfmt) && !is3d && !cube && samples <= 1 && !storage && !nviews;
+// fill buffer). zshared: it would be zero-shared now; zmax: the colour limit vkz_max gave (0: none, the driver shares large colour images: Turnip); kind: vka_fmt.kind
+// (0 colour); vkfmt: the image's VkFormat, float-class (with or without alpha: stand_fill uses the matching constant block); cube: made cube-compatible; storage: storage use
+// or NVN's IMAGE flag; nviews: formats in its view format list (any: a view in another format than its own would need the real image)
+static inline int vkz_stand_candidate(int zshared, uint64_t zmax, int kind, uint32_t vkfmt, int is3d, int cube, uint32_t samples, int storage, int nviews) {
+    return zshared && !zmax && kind == 0 && vkz_fmt_float(vkfmt) && !is3d && !cube && samples <= 1 && !storage && !nviews;
 }
 // Block rows of a level w texels wide that one copy region takes from a fill buffer of buf_bytes of 16-byte blocks (12x12 texels a block); 0: not one row fits
 static inline uint32_t vkz_stand_rows(uint32_t w, uint64_t buf_bytes) {

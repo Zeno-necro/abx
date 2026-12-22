@@ -13,14 +13,14 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@v4   # docs/release-notes/<tag>.md
       - run: |
           RUN=$(gh run list -w "Build APK" -s success -L 100 --json databaseId,headSha -q "[.[] | select(.headSha == \"$GITHUB_SHA\")][0].databaseId")
           if [ -z "$RUN" ] || [ "$RUN" = "null" ]; then echo "No successful Build APK run exists for tagged commit $GITHUB_SHA" >&2; exit 1; fi
           gh run download "$RUN" --name "banana-native-apk-$GITHUB_SHA-$RUN" --dir apk
-          gh release create "$GITHUB_REF_NAME" apk/*.apk apk/SHA256SUMS apk/build-info.txt --prerelease --title "Banana Native $GITHUB_REF_NAME (device testing required)" --notes "Built from tagged commit $GITHUB_SHA by GitHub Actions run $RUN. These debug-signed APKs install as the separate dev.nxnative.android.mkw8gb test app so an older Banana Native test install and its data are left intact. The API 31 APK is experimental Android 12/12L support. Mario Kart World performance, sustained 30 FPS, and Android 12 compatibility have not been verified on an AYN Thor. No game data is included.
-
-          - RAM saver on by default on phones with 9 GB or less, 8 MiB file-backing floor, 256 MiB pool parts, spread texture prunes
-          - Smaller upload staging on 8 GB phones; cheaper once-a-minute memory log line
-          - Advanced > Memory > Stand-ins for empty targets (DM_VK_ZSTAND) remains off by default; its visual compatibility needs device testing
-
-          The APK label is Banana Native MKW 8 GB. No game content is bundled; prepare your own compatible files on-device."
+          NOTES=docs/release-notes/$GITHUB_REF_NAME.md
+          if [ ! -f "$NOTES" ]; then NOTES=notes.md; echo "Test build of commit $GITHUB_SHA. No game data is included." > "$NOTES"; fi
+          gh release create "$GITHUB_REF_NAME" \
+            "apk/banana-native-api33-test.apk#Banana Native $GITHUB_REF_NAME for AYN and other Android 13+ devices" \
+            "apk/banana-native-android12-api31-test.apk#Banana Native $GITHUB_REF_NAME for Android 12" \
+            apk/SHA256SUMS apk/build-info.txt --prerelease --title "Banana Native $GITHUB_REF_NAME" --notes-file "$NOTES"
