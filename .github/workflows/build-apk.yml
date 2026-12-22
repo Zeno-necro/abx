@@ -35,7 +35,11 @@ jobs:
           ls dm/tools/tests/test_android_*.py dm/tools/tests/test_ui_strings.py dm/tools/tests/test_game_profile.py dm/tools/tests/test_scene_res.py dm/tools/tests/test_env_switches.py \
              dm/tools/tests/test_advanced_settings.py dm/tools/tests/test_player_env.py dm/tools/tests/test_pack_android.py \
             | xargs -P 4 -I{} sh -c 'n=$(basename {}); if python -m unittest {} > logs/$n.log 2>&1; then echo "ok $n"; else echo "FAILED $n"; touch logs/$n.failed; fi'
-          for f in logs/*.failed; do [ -e "$f" ] || exit 0; echo "::group::${f%.failed}.log"; tail -60 "${f%.failed}.log"; echo "::endgroup::"; done
+          for f in logs/*.failed; do [ -e "$f" ] || exit 0; l=${f%.failed}.log; echo "::group::$l"; tail -60 "$l"; echo "::endgroup::"
+            # (the annotation is readable without signing in, the log is not)
+            m=$(grep -E "^(FAIL|ERROR):|Error|error:|^Ran |^FAILED" "$l" | cut -c1-500 | tail -24 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=$(basename "$l" .log)::$m"
+          done
           exit 1
   apk:
     runs-on: ubuntu-24.04
