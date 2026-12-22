@@ -392,7 +392,7 @@ void vka_pso_waits(uint64_t *save_ns, uint64_t *pw_wait_ns) { if (save_ns) *save
 // ---------- Graphics pipelines ----------
 // The map's value: the pipeline (VK_NULL_HANDLE = failed, its draws skipped), whether it is a fast-linked one, and whether a thread is still making it (busy: the frame path
 // waits for that thread instead of making it a second time). p and linked change in place when the optimized pipeline replaces the linked one
-typedef struct gval { VkPipeline p; uint8_t linked, busy, pw; pid_t tid; } gval;   // pw: a prewarm thread is making it (busy); tid: the background thread at work on it (prewarm or asynchronous), raised by busy_wait
+typedef struct gval { VkPipeline p; uint8_t linked, busy, pw, queued; pid_t tid; } gval;   // queued (under g_mu): an asynchronous job is to make it and has not started; whoever clears it makes it; pw: a prewarm thread is making it (busy); tid: the background thread at work on it (prewarm or asynchronous), raised by busy_wait
 typedef struct { vka_shader *sh[VKA_NSTAGE]; VkPipelineLayout layout; vka_gkey k; } gkey_full;   // (sh[5], compute, stays NULL)
 static kmap g_gfx = {.klen = sizeof(gkey_full)};
 static pthread_cond_t g_busy_cv = PTHREAD_COND_INITIALIZER;
@@ -1384,11 +1384,13 @@ static void *as_main(void *a) {
         as_job *j = *pp; *pp = j->next;
         if (g_as_tail == &j->next) g_as_tail = pp;
         pthread_mutex_unlock(&g_as_mu);
-        pthread_mutex_lock(&g_mu); j->g->tid = gettid(); pthread_mutex_unlock(&g_mu);   // (a kept pass that needs it now raises this thread: busy_wait)
         const vka_shader *pre = j->cs ? j->sh[5] : j->sh[7] ? j->sh[7] : j->sh[0];
         uint64_t key = pre ? pre->key : (j->sh[1] ? j->sh[1]->key : 0);
         int tok = gate_enter(1, gate_heavy(pre, j->cs ? NULL : j->sh[1]));   // the frame's: its draws (dispatches) are skipped until it is made, so it goes before the speculative ones
         gate_hold(tok, key);
+        // Past the gate the build starts, unless a kept pass took the entry meanwhile and makes it itself (gfx_obtain). From here a waiter raises this thread (busy_wait)
+        pthread_mutex_lock(&g_mu); int mine = j->g->queued; j->g->queued = 0; if (mine) j->g->tid = gettid(); pthread_mutex_unlock(&g_mu);
+        if (!mine) { gate_leave(tok); atomic_fetch_sub(&g_as_depth, 1); free(j); continue; }
         uint64_t t0 = now_ns();
         if (j->cs) cs_build(j->g, j->sh[5], &j->lay, j->csm, j->umask, j->smask, 0, 1);
         else gfx_build(j->g, j->len, j->sh, &j->lay, &j->k, 0, 1, j->t0);
@@ -1420,6 +1422,7 @@ static void as_queue(gval *g, size_t len, vka_shader *const sh[VKA_NSTAGE], cons
     int d = atomic_fetch_add(&g_as_depth, 1) + 1, m = atomic_load(&g_as_depth_max);
     while (d > m && !atomic_compare_exchange_weak(&g_as_depth_max, &m, d)) {}
     atomic_fetch_add(&g_as_queued, 1);
+    pthread_mutex_lock(&g_mu); g->queued = 1; pthread_mutex_unlock(&g_mu);
     pthread_mutex_lock(&g_as_mu); *g_as_tail = j; g_as_tail = &j->next; pthread_cond_signal(&g_as_cv); pthread_mutex_unlock(&g_as_mu);
 }
 void vka_pso_async_line(char *out, size_t n) {
@@ -1462,10 +1465,12 @@ static gval *gfx_obtain(const gkey_full *fk, uint64_t h, size_t len, vka_shader 
         if (g->busy && (prewarm || async)) { pthread_mutex_unlock(&g_mu); return prewarm ? NULL : g; }
         if (g->busy && kept) {
             atomic_fetch_add(&g_as_kept, 1);
-            pthread_mutex_unlock(&g_mu);
-            as_job *j = as_take(g);   // still queued: made here, now, rather than after whatever the queue holds before it
-            if (j) { atomic_fetch_sub(&g_as_depth, 1); free(j); gfx_build(g, len, sh, lay, k, 0, 0, now_ns()); *made = 1; return g; }
-            pthread_mutex_lock(&g_mu);
+            if (g->queued) {   // its build has not started: made here, now, rather than after whatever the queue and the gate hold before it
+                g->queued = 0; pthread_mutex_unlock(&g_mu);
+                as_job *j = as_take(g);   // (NULL: a thread holds the job at the gate, and drops it when it finds the entry taken)
+                if (j) { atomic_fetch_sub(&g_as_depth, 1); free(j); }
+                gfx_build(g, len, sh, lay, k, 0, 0, now_ns()); *made = 1; return g;
+            }
         }
         if (g->busy) busy_wait(g);
         pthread_mutex_unlock(&g_mu);
@@ -1580,8 +1585,8 @@ static kmap g_cs = {.klen = sizeof(ckey)};
 // a pipeline an earlier run made costs no skip. Until 2026-11-15 compute pipelines were always made on the frame path: Ocarina of Time's effect shaders (3,587 compute
 // programs in cs_effect.bin, too many to prewarm them all) took 3.5-4.4 s each on Qualcomm's driver the first time an effect appeared (9e52219432f52a98, the Deku Seed
 // shot: a 3.7 s frame mid-play). A skipped dispatch leaves its outputs as they were: a particle effect is missing or frozen for those frames; work the game keeps (a
-// buffer written once, indirect arguments) stays stale until dispatched again. Pipelines with retyped images (umask / smask) go the same way (their dispatch is skipped
-// too, never run with the base pipeline, which would read the integer texels as floats)
+// buffer written once, indirect arguments) stays stale until dispatched again. Pipelines with retyped images (umask / smask) stay on the frame path: the base pipeline in
+// their place would read the integer texels as floats, and a skipped dispatch the game issues once (packed light data made as a scene loads) would be lost for good
 static int cs_async_on(void) { return VKA_ENV("DM_VK_CS_ASYNC", 1) && as_threads() > 0; }
 static void cs_queue(gval *g, vka_shader *cs, const vka_layout *lay, VkShaderModule csm, uint64_t umask, uint64_t smask) {
     as_job *j = calloc(1, sizeof *j);
@@ -1590,6 +1595,7 @@ static void cs_queue(gval *g, vka_shader *cs, const vka_layout *lay, VkShaderMod
     int d = atomic_fetch_add(&g_as_depth, 1) + 1, m = atomic_load(&g_as_depth_max);
     while (d > m && !atomic_compare_exchange_weak(&g_as_depth_max, &m, d)) {}
     atomic_fetch_add(&g_as_queued, 1);
+    pthread_mutex_lock(&g_mu); g->queued = 1; pthread_mutex_unlock(&g_mu);
     pthread_mutex_lock(&g_as_mu); *g_as_tail = j; g_as_tail = &j->next; pthread_cond_signal(&g_as_cv); pthread_mutex_unlock(&g_as_mu);
 }
 // DM_VK_CS_WAIT_MS (live; default 150; 0 = no wait: the dispatch is skipped at once, as before 2026-11-19): with DM_VK_CS_ASYNC, a dispatch whose compute
@@ -1734,5 +1740,5 @@ static void cs_build(gval *g, vka_shader *cs, const vka_layout *lay, VkShaderMod
 }
 VkPipeline vka_cs_pipeline(vka_shader *cs, const vka_layout *lay) { int made; return cs_obtain(cs, lay, 0, &made, 0, 0, 0); }
 VkPipeline vka_cs_pipeline_frame(vka_shader *cs, const vka_layout *lay) { int made; return cs_obtain(cs, lay, 0, &made, 0, 0, 1); }
-VkPipeline vka_cs_pipeline_img(vka_shader *cs, const vka_layout *lay, uint64_t umask, uint64_t smask) { int made; return cs_obtain(cs, lay, 0, &made, umask, smask, 1); }
+VkPipeline vka_cs_pipeline_img(vka_shader *cs, const vka_layout *lay, uint64_t umask, uint64_t smask) { int made; return cs_obtain(cs, lay, 0, &made, umask, smask, 0); }
 #endif
