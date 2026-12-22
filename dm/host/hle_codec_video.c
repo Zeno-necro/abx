@@ -69,7 +69,7 @@ typedef struct {
     // qgen moves on at Stop / Flush and Finalize so a packet decoded across one gives its pictures up
     pthread_t th; int th_ok, quit, busy; pthread_cond_t qcv, idle; struct cv_pkt *q, **qtail; int nq; uint32_t qgen;
     // Guest threads in cv_wait_fill: how many, the condition they wait on (a buffer was filled, or the stream ended), a count that moves on at Stop / Flush, Unregister and Finalize,
-    // and whether a wait ran out with no picture since the last one filled (later early reads are then answered at once)
+    // and whether a wait ran out with no picture since the last one filled (early reads are then answered at once until the next picture)
     pthread_cond_t fcv; int waiters, wait_off; uint32_t wgen;
 } cv_dec;
 typedef struct cv_pkt { struct cv_pkt *next; uint64_t size; int64_t ts; bool eos; uint8_t data[]; } cv_pkt;
@@ -691,7 +691,7 @@ static void cv_dec_rel(void *t, uint32_t i, cv_sync sync) {
 // 2560x1440 movie started, before the first picture was decoded; the same build played the movie in another run). A read that comes before the picture waits for it, at most
 // DM_CODEC_WAIT_MS (1000; 0: answered 3604 at once, as before): a released buffer until the decoder fills it, and a buffer acquired but never released (its first handle reads as
 // reached, with nothing in it) is given to the decoder first. It ends early at Stop / Flush, Unregister and Finalize. Once a wait ran out, reads are answered at once until a picture
-// comes, so a client that polls loses one wait a stream. Decoder lock held (the wait lets it go)
+// comes, so a client that polls loses at most one wait a picture. Decoder lock held (the wait lets it go)
 static int cv_in_ring(const uint32_t *q, uint32_t head, uint32_t count, uint32_t cap, uint32_t i) { for (uint32_t k = 0; k < count; k++) if (q[(head + k) % cap] == i) return 1; return 0; }
 static int cv_wait_ms(void) { const char *e = getenv("DM_CODEC_WAIT_MS"); int v = e && *e ? atoi(e) : 1000; return v < 0 ? 0 : v > 5000 ? 5000 : v; }
 static void cv_wait_fill(cv_dec *d, uint32_t i) {

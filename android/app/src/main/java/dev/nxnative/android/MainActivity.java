@@ -2307,7 +2307,7 @@ public final class MainActivity extends Activity {
             boolean offer = PrepareText.offerBuildAll(dump, LayerPending.built(new File(new File(g.packDir, "shaders"), LayerDir.NAME), BuildConfig.NX_DMSH_VK_CHAIN), total);
             if (offer || !Prefs.layerExplained(this, g.titleId)) {   // the first start of this game on demand: what to expect (Prefs.layerExplained)
                 Prefs.markLayerExplained(this, g.titleId);
-                AlertDialog.Builder b = new PadFocus.Builder(this).setTitle(Tx.s(R.string.home_shaders_build_as_you_play)).setMessage(PrepareText.LAYER_FIRST_RUN())
+                AlertDialog.Builder b = new PadFocus.Builder(this).setTitle(Tx.s(R.string.home_shaders_build_as_you_play)).setMessage(PrepareText.layerFirstRun(offer))
                         .setPositiveButton(Tx.s(R.string.common_play), (d, w) -> start(g)).setNegativeButton(Tx.s(R.string.common_cancel), null);
                 if (offer) b.setNeutralButton(PrepareText.buildAllLabel(ShaderLibs.minutes(total)), (d, w) -> prepareShaders(g));
                 b.show();

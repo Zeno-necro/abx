@@ -61,6 +61,11 @@ class Wiring(unittest.TestCase):
         s = (MAIN / 'PackZip.java').read_text(encoding='utf-8')
         self.assertNotIn('has no shader library', s)
 
+    def test_build_all_of_an_unlisted_version_builds_shaders(self):   # it asked to update the code, with the shaders switched off
+        s = (OD / 'Ondevice.java').read_text(encoding='utf-8')
+        self.assertIn('BuildCheck.build(p, f.r.dump).kind == BuildCheck.Kind.UNSUPPORTED', s)
+        self.assertIn('boolean code = f.build != null && !(f.unlisted && shaders && !again && !start) || again &&', s)
+
     def test_dialog_texts(self):
         s = (MAIN / 'PrepareText.java').read_text(encoding='utf-8')
         self.assertIn('Also build all shaders now', s)

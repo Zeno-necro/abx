@@ -864,6 +864,7 @@ final class Ondevice {
             Pack pack;       // that pack, when it reads as this game's pack
             String build;    // PackCheck.blocking: why its code cannot run with this dump (unfinished, another game build), null when it fits
             Boolean code;    // PackCheck.code: its code is this APK's rewriter's (null: cannot tell)
+            boolean unlisted;   // build says only that the profile does not list this version: the pack's code is of this dump, and a rewrite would not change the answer
         }
 
         /**
@@ -905,6 +906,8 @@ final class Ondevice {
                             f.pack = p;
                             f.build = PackCheck.blocking(a, p, f.r.dump);
                             if (f.build == null) f.code = PackCheck.code(a, p, f.r.dump);
+                            else f.unlisted = p.unfinishedModule() == null && PackCheck.rewriting(a, p.dir, f.r.dump, p.titleId) == null
+                                    && BuildCheck.build(p, f.r.dump).kind == BuildCheck.Kind.UNSUPPORTED;
                         }
                     } catch (IOException e) {
                         // no usable pack: the whole job
@@ -965,7 +968,10 @@ final class Ondevice {
                 File pd = f.packDir;
                 String lp = PackCheck.shaders(pd, r.titleId);
                 boolean covered = ShaderLibs.layerCovers(r.titleId, Prefs.layerEnv(a, r.titleId));   // the layer builds the shaders while the game plays: the whole set is optional
-                boolean code = f.build != null || again && !Boolean.TRUE.equals(f.code), shaders = lp != null;
+                boolean shaders = lp != null;
+                // Build all for a version the profile does not list (prepared with Try anyway): its shaders only. Its code fits the dump, and the question about a code update
+                // (askCode) came with the shaders switched off, so Build all built none (Mario Kart World 1.0.0). Prepare again (again) still redoes the code
+                boolean code = f.build != null && !(f.unlisted && shaders && !again && !start) || again && !Boolean.TRUE.equals(f.code);
                 if (!code && !shaders) { adopt(r, pd, false, false); return; }
                 String why = (f.build != null ? f.build + "\n\n" : again && code ? Tx.s(R.string.prepare_the_pack_s_game_code_2) : "") + (lp != null ? lp + "\n\n" : "");
                 if (covered && code && shaders && Pack.libraryOf(pd) == null) {

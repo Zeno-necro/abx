@@ -227,11 +227,11 @@ final class PrepareText {
                 + Words.s("prepare_the_whole_set_of_shaders", "The whole set of shaders is optional: tick \"") + ALSO_SHADERS() + Words.s("prepare_to_translate_it_in_the", "\" to translate it in the same job (") + timeText + Words.s("prepare_best_on_the_charger_or", ", best on the charger), or do it later with Build all on the game's page.");
     }
 
-    /** The explanation at the first start of a game with no shader library, and at each start while Build all is offered (MainActivity.launch, {@link #offerBuildAll}) */
-    static String LAYER_FIRST_RUN() { return Words.s("prepare_shaders_build_as_you_play_the", "Shaders build as you play. The first start can show a black or half-empty picture for several minutes, ")
+    /** The explanation at the first start of a game with no shader library, and at each start while Build all is offered (MainActivity.launch, {@link #offerBuildAll}). offer: Build all is a button of the same message, so the game's page is not named for it */
+    static String layerFirstRun(boolean offer) { return Words.s("prepare_shaders_build_as_you_play_the", "Shaders build as you play. The first start can show a black or half-empty picture for several minutes, ")
             + Words.s("prepare_longest_in_a_big_game", "longest in a big game (it starts with the title and intro, then each new place): the phone is making the first shaders and gets warm, so keep it charging. ")
             + Words.s("prepare_a_label_at_the_top", "A label at the top shows the progress, and later starts are much faster because the shaders are kept. ")
-            + Words.s("prepare_build_all_on_the_game_2", "Build all on the game's page makes the whole set now, and Import a library there takes one built on a computer."); }
+            + (offer ? "" : Words.s("prepare_build_all_on_the_game_2", "Build all on the game's page makes the whole set now, and Import a library there takes one built on a computer.")); }
 
     /** The game page's shaders row for a game that builds its shaders as it plays (GameSettings): its title, with the count built so far (LayerPending.built) */
     static String layerRowTitle(int built) { return String.format(Locale.US, "Shaders: built while playing (%,d built)", built); }

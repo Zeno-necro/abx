@@ -29,6 +29,9 @@ public final class PrepareTextJvmTest {
         check(!PrepareText.offerBuildAll(true, 580, 11604) && !PrepareText.offerBuildAll(false, 0, 11604) && !PrepareText.offerBuildAll(true, 0, 0),
                 "not once a twentieth is there, for a game the phone cannot prepare, or with no known total");
 
+        check(PrepareText.layerFirstRun(false).contains("game's page") && !PrepareText.layerFirstRun(true).contains("game's page") && PrepareText.layerFirstRun(true).contains("black"),
+                "the start message names the game's page for Build all only without the button");
+
         PrepareText.Failure f = PrepareText.toolStopped("Translating shaders", 1, "[RED] 12 of 8157 shaders did not build: no library written (DMSH_VK_REQUIRE_ALL)", log);
         plain(f.text, "shaders that did not build");
         check(f.fix.equals(PrepareText.FIX_ANYWAY) && f.detail.contains(log) && f.detail.contains("12 of 8157") && f.detail.contains("exit code 1"), "Try anyway, the tool's line in Details: " + f.detail);
