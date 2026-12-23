@@ -420,10 +420,15 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     for (size_t g = 0; g < ng; g++) gen[g] = F.out[g];
     double interval = F.pacer.smoothed_interval > 0 ? F.pacer.smoothed_interval : period;
     if (interval < period) interval = period;
-    if (ng) *hold = interval / (double)(ng + 1);
-    // A hold within 0.15 refresh of a whole number of refreshes is that number: the measured interval runs a little long (34 ms at a 30 fps frame step), and a hold of 17 ms on a
-    // 16.7 ms panel let each image's desired time (vka_present.c, the previous one's plus the hold) drift across a refresh every few dozen frames, two images in one refresh
-    if (ng && rns) { double r = *hold * 1e9 / (double)rns, w = floor(r + 0.5); if (w >= 1 && fabs(r - w) <= 0.15) *hold = w * (double)rns / 1e9; }
+    // DM_LSFG_CATCHUP=0 (live): each image held for its full share of the measured interval, however many wait for the panel. On the AYN Thor that kept Mario Kart World at
+    // 23.3 fps for 50 s after a heavy scene (43 ms measured, two images of 21.5 ms: 43 ms again) with 16 ms of GPU work a frame
+    if (ng) {
+        double share = interval / (double)(ng + 1), ahead = VKA_ENV("DM_LSFG_CATCHUP", 1) ? vka_present_ahead(share) : 0;
+        *hold = lsfg_hold(interval, (double)rns / 1e9, ng, ahead);
+        static unsigned n, cut; static double most;   // (present thread)
+        n++; cut += rns && ahead > (double)rns / 2e9; if (ahead > most) most = ahead;
+        if (n == 600) { if (cut) VLOG("frame generation: images waited for the display in %u of %u game frames (%.1f ms ahead at most): shown for a shorter time", cut, n, most * 1e3); n = cut = 0; most = 0; }
+    }
     // Some game frames get none while it generates (a target between the game's rate and twice that, a single long frame): still "generating"
     int st2 = ng || (!r && !capped && plan.warm && F.wu.streak >= 2) ? 1 : 2;
     if (st2 == 1) {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Frame generation's pacer (dm/gfx/vk_android/lsfg/lsfg_pacer.c) on a clock of the test's own: which steady game rates get generated frames, with the fixed multiplier and
 // with a target rate, the shared passes left out while the panel has no room, the GPU time's average, and the floor of a game whose speed follows its measured rate (DM_LSFG_MIN_FPS): a game held at the floor's own rate measures just under it
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "../../gfx/vk_android/lsfg/lsfg.h"
@@ -21,8 +22,49 @@ static double run(double fps, double jitter, int mult, int target, int decoupled
     return frames ? (double)gens / (double)frames : 0;
 }
 
+// A game with two window textures and frame generation x2 on a 60 Hz panel (4 swapchain images), 30 s: 43 ms of CPU and GPU work a frame from 4 to 8 s, cpu / gpu ms before and
+// after. The GPU's one queue: a copy into a swapchain image waits there until the panel lets go of it, and the game's next frame behind it. Returns the game's rate from 15 s on
+enum { SIM_MAX = 8192, SIM_IMGS = 4 };
+static double sim(double cpu, double gpu, int catchup) {
+    static double shown[SIM_MAX]; const double R = 1000 / 60.0;
+    double done = 0, last = 0, sm = 0, lt = 0, pt = 0, gt = 0, g = 0, pv = -R; size_t ns = 0, frames = 0;
+    for (int i = 0; gt < 30000 && ns + 2 < SIM_MAX; i++) {
+        int heavy = gt > 4000 && gt < 8000; double j = (i * 7 % 11 - 5) * 0.01;   // -5..5 %
+        double st = gt > done ? gt : done, c = (heavy ? 43 : cpu) * (1 + j);
+        gt = st + c; g = (g > st + c / 2 ? g : st + c / 2) + (heavy ? 43 : gpu) * (1 - j); if (g < gt) g = gt;
+        double now = pt > gt ? pt : gt;
+        if (lt > 0) { double iv = now - lt; if (sm <= 0) sm = iv; else if (iv < 100) sm += (iv - sm) * 0.25; }
+        lt = now; if (g > now) now = g;   // (the present waits for the frame)
+        pt = now;
+        double iv = sm > R ? sm : R; size_t ng = lsfg_room(iv, R, 1);
+        double hold = ng ? lsfg_hold(iv, R, ng, catchup && last > 0 ? last + iv / 2 - pt : 0) : R;
+        for (size_t k = 0; k <= ng; k++) {
+            double want = last > 0 && last + hold > pt ? last + hold : pt; last = want;
+            if (ns >= SIM_IMGS && shown[ns - SIM_IMGS] > pt) pt = shown[ns - SIM_IMGS];
+            if (ns >= SIM_IMGS - 1 && shown[ns - SIM_IMGS + 1] > g) g = shown[ns - SIM_IMGS + 1];
+            g += 0.6;
+            double v = ceil((want - R / 2 > g ? want - R / 2 : g) / R - 1e-9) * R; if (v < pv + R) v = pv + R;
+            shown[ns++] = pv = v;
+        }
+        done = pt; if (pt >= 15000 && pt < 29000) frames++;
+    }
+    return (double)frames / 14;
+}
+
 int main(void) {
     double r;
+    // an image's time on screen: the interval's share with none waiting, whole refreshes when close to them; shorter with images waiting, never under a refresh
+    const double R60 = 1 / 60.0;
+#define NEAR(a, b) (fabs((a) - (b)) < 1e-6)
+    CHECK(NEAR(lsfg_hold(0.043, R60, 1, 0), 0.0215) && NEAR(lsfg_hold(0.043, R60, 1, -1), 0.0215) && NEAR(lsfg_hold(0.043, R60, 1, 0.008), 0.0215), "a slow game keeps its spacing");
+    CHECK(NEAR(lsfg_hold(0.034, R60, 1, 0), R60) && NEAR(lsfg_hold(0.066, R60, 1, 0), 2 * R60) && NEAR(lsfg_hold(0.034, 0, 1, 1), 0.017), "whole refreshes; panel not known");
+    CHECK(NEAR(lsfg_hold(0.043, R60, 1, 0.060), R60) && lsfg_hold(0.043, R60, 1, 0.012) < 0.0215 && lsfg_hold(0.043, R60, 1, 0.012) > R60, "shorter with images waiting");
+    // a heavy scene over: the game is back at the 30 fps the panel has room for. Held for the whole measured interval it stayed slow (the AYN Thor's 23.3 fps)
+    for (int k = 0; k < 3; k++) {
+        double cpu = 8 + 3 * k, gpu = 16 + 4 * k, was = sim(cpu, gpu, 0), is = sim(cpu, gpu, 1);
+        CHECK(was < 28 && is > 29, "after a heavy scene, %g + %g ms: %.1f fps, without the catch-up %.1f", cpu, gpu, is, was);
+    }
+    r = sim(40, 20, 1); CHECK(r > 24 && r < 26, "a 25 fps game stays one: %.1f", r);
     // the fixed multiplier: every steady rate from 20 to 30 fps, with a little jitter, gets its frames within a second or two
     for (int fps = 20; fps <= 30; fps += 5)
         for (int mult = 2; mult <= 4; mult++) { r = run(fps, 0.002, mult, 0, 0, 30, 2, 10); CHECK(r > mult - 1.01, "%d fps x%d: %.2f a frame", fps, mult, r); }

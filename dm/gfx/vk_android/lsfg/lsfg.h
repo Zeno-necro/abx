@@ -39,6 +39,9 @@ lsfg_plan lsfg_pacer_plan(lsfg_pacer *p, size_t capacity, int multiplier, int ta
 void lsfg_pacer_reset(lsfg_pacer *p);
 // How many generated frames the panel has refreshes for in a game frame of period seconds (max when either time is not known, <= 0)
 size_t lsfg_room(double period, double refresh, size_t max);
+// How long each of a game frame's gens + 1 images is shown (seconds). interval: the game's frame interval; refresh: the panel's (<= 0: not known); ahead: how far after now the
+// first of them would be shown (<= 0: none waits). The interval is measured, and images waiting for the panel lengthen it: held for all of it, a slow moment kept itself up
+double lsfg_hold(double interval, double refresh, size_t gens, double ahead);
 // Whether the chain's shared passes run for this game frame, and how many frames are generated. The passes run while the pacer asks for them, except once the panel had room for
 // none for LSFG_CAPPED_FRAMES game frames in a row (a 60 fps menu on a 60 Hz panel): then only the input is copied until there is room again. streak: game frames in a row
 // with the shared passes run. A frame is generated from the second; after a stretch without room from the third, as beta reads three frames' alpha images

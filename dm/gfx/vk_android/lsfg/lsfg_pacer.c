@@ -155,6 +155,19 @@ size_t lsfg_room(double period, double refresh, size_t max) {
     return n >= (double)max + 1 ? max : zmin((size_t)(n + 0.1) - 1, max);
 }
 
+double lsfg_hold(double interval, double refresh, size_t gens, double ahead) {
+    double n = (double)(gens + 1);
+    if (!(refresh > 0)) return interval / n;
+    // Images already wait for the panel: half of what they are ahead (over half a refresh, which a frame a little early is) is taken off this frame's time, so a game that can
+    // run faster does. A game that is slow itself has none waiting and keeps its even spacing
+    double late = ahead - refresh * 0.5, hold = (late > 0 ? interval - late * 0.5 : interval) / n;
+    if (hold < refresh) hold = refresh;   // (FIFO shows no image for less)
+    // A hold within 0.15 refresh of a whole number of refreshes is that number: the measured interval runs a little long (34 ms at a 30 fps frame step), and a hold of 17 ms on a
+    // 16.7 ms panel let each image's desired time (vka_present.c, the previous one's plus the hold) drift across a refresh every few dozen frames, two images in one refresh
+    double r = hold / refresh, w = floor(r + 0.5);
+    return w >= 1 && fabs(r - w) <= 0.15 ? w * refresh : hold;
+}
+
 size_t lsfg_warmup_step(lsfg_warmup *s, lsfg_plan plan, size_t room, int *warm, int *capped) {
     if (room) s->capped_run = 0;
     else if (s->capped_run < LSFG_CAPPED_FRAMES) s->capped_run++;

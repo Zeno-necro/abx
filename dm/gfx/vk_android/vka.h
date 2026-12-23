@@ -681,4 +681,5 @@ enum { VKA_FG_MAX = 3 };
 int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence, int format, vka_img **gen, double *hold, double *out_period);
 void vka_present_picture_size(int cw, int ch, int *pw, int *ph);   // the size a picture of cw x ch is shown at (frame generation's chain size, DM_LSFG_FIT)
 struct vkpw_out vka_present_lock_ready(uint64_t *fence, uint64_t ticket);   // vka_present.c (vka_present_wait.h): V.qmu taken for a submission that waits for *fence, after the waits that must not hold it (present thread; ticket 0: frame generation)
+double vka_present_ahead(double hold);   // vka_present.c: seconds from now to the time an image shown hold seconds after the last one would get (0 or less: none waits; present thread)
 uint64_t vka_refresh_ns(void);   // vka_present.c: the panel's refresh period in ns from display timing, 0 when not known (present thread)
