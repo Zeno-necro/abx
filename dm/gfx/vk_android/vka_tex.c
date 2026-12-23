@@ -3551,6 +3551,35 @@ int vka_tex_id_pending_rec(int id, uint8_t dim) {   // 0 at once when the memo h
     g_vmc.pend++;
     return vka_tex_id_pending(id);
 }
+// DM_VK_TEX_RUN (live; default DM_PERF_EXP, 0; experimental; the recording thread): most draws bind most of the draw before's textures at the same places, and each asked the view
+// memo again whether its image is made and whether the open pass draws into it. e keeps both answers while the ID was not registered again (g_tver) and no mapping or image went
+// (g_tgen), the second also while the pass's targets stand (g_fb_serial), as DM_VK_KEEP_DESC does for the descriptors. The numbers are read before the questions: a move during
+// one ends the entry. 2: asked anyway, and a different answer is logged
+static int trun_on(void) { return VKA_ENV("DM_VK_TEX_RUN", VKA_ENV("DM_PERF_EXP", 0) != 0); }
+static int trun_open(vka_trun *e, int id, uint8_t dim) {   // e is about (id, dim) as registered now (its answers dropped when it was not)
+    if (!e || id <= 0 || id >= (1 << 20) || !g_tver || !trun_on() || !VKA_ENV("DM_VK_TEX_MEMO", 1)) { if (e) e->id = 0; return 0; }
+    uint32_t gen = atomic_load_explicit(&g_tgen, memory_order_acquire), ver = atomic_load_explicit(&g_tver[id], memory_order_acquire);
+    if (e->id != id || e->dim != dim || e->ver != ver || e->tgen != gen) *e = (vka_trun){.id = id, .ver = ver, .tgen = gen, .dim = dim};
+    return 1;
+}
+int vka_tex_run_pending(vka_trun *e, int id, uint8_t dim) {
+    if (!trun_open(e, id, dim)) return vka_tex_id_pending_rec(id, dim);
+    if (e->made && trun_on() != 2) return 0;
+    int r = vka_tex_id_pending_rec(id, dim);
+    if (e->made && r) VRED_ONCE("DM_VK_TEX_RUN=2: texture ID %d (shape %#x) was kept as made, but its image is pending", id, dim);
+    e->made = !r;
+    return r;
+}
+int vka_tex_run_in_pass(vka_trun *e, int id, uint8_t dim) {
+    if (!g_nfb || id <= 0) return 0;
+    if (!trun_open(e, id, dim) || !e->made) return vka_tex_id_in_pass_rec(id, dim);   // (kept only for an ID that has its image: a mapping made later moves nothing)
+    int kept = e->inp && e->pass == g_fb_serial;
+    if (kept && trun_on() != 2) return e->inp - 1;
+    int r = vka_tex_id_in_pass_rec(id, dim);
+    if (kept && r != e->inp - 1) VRED_ONCE("DM_VK_TEX_RUN=2: texture ID %d (shape %#x) was kept as %d in the pass, it is %d", id, dim, e->inp - 1, r);
+    e->pass = g_fb_serial; e->inp = (uint8_t)(r + 1);
+    return r;
+}
 VkSampler vka_samp_id_rec(int id) {
     if (id <= 0 || id >= 4096 * 4 || !g_sver || !VKA_ENV("DM_VK_TEX_MEMO", 1)) return vka_samp_id(id);
     uint32_t ver = atomic_load_explicit(&g_sver[id], memory_order_acquire);

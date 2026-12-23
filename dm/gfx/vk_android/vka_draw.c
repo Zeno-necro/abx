@@ -1598,11 +1598,11 @@ static int push_same(VkPipelineBindPoint bp, VkPipelineLayout layout) {
     }
     int c = bp == VK_PIPELINE_BIND_POINT_COMPUTE;
     if (VKA_ENV("DM_VK_PUSH_DEDUP", 1) && g_pd[c].n == k && !memcmp(g_pd[c].w, buf, k * sizeof *buf)) { g_pd_skip++; g_pd_skip_all++; return 1; }
-    // DM_VK_PUSH_DELTA=1 (live, default 0 until phone-checked): the same layout and the same writes in the same order as the last push, some of them with other descriptors:
+    // DM_VK_PUSH_DELTA=1 (live; default 1 on Turnip with DM_PERF_EXP, else 0; experimental): the same layout and the same writes in the same order as the last push, some of them with other descriptors:
     // only those are pushed. Vulkan lets push descriptors be updated incrementally; the others stay as the last push left them (until the set is disturbed: a new command
     // buffer or part, a set bound in its place, which forget g_pd)
     g_dwn = 0;
-    if (VKA_ENV("DM_VK_PUSH_DELTA", 0) && g_pd[c].n == k && g_pd[c].w[0] == buf[0] && g_pd[c].w[1] == buf[1]) {
+    if (VKA_ENV("DM_VK_PUSH_DELTA", V.driver_id == VK_DRIVER_ID_MESA_TURNIP && VKA_ENV("DM_PERF_EXP", 0) != 0) && g_pd[c].n == k && g_pd[c].w[0] == buf[0] && g_pd[c].w[1] == buf[1]) {
         int ok = 1;
         for (uint32_t i = 0; i < g_w.n && ok; i++) {
             const uint64_t *a = g_pd[c].w + 2 + 4 * (size_t)i, *b = buf + 2 + 4 * (size_t)i;
@@ -1687,6 +1687,8 @@ static int bind_sets(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], cons
     if (g_sets_dry) { g_dry_pool = any_pool; g_dry_bad = pool_bad; return 1; }   // DM_VK_INSTANCE: the writes only (sets_push binds them)
     return sets_push(lay, bp, any_pool, pool_bad);
 }
+static vka_trun g_tr[VKA_NSTAGE][48];   // DM_VK_TEX_RUN (vka_tex.c): what the draw before asked of the texture at the same place of its walk
+#define TRUN(st, i) ((i) < 48 ? &g_tr[st][i] : NULL)
 // Images first used by a draw (from the walk, walk_all), or remade with storage use (vka_tex.c img_storage_upgrade): dry = only whether there is one (1: 1 at the first).
 // dry 2 (DM_VK_FIRST_IN_PASS with a pass open): a mask, 1 = something pending, 2 = it needs the pass closed: anything but a sampled texture's true first use whose first
 // content goes only into the upload batch (vka_tex_id_first_in_pass_ok): storage upgrades, stand-ins' real images, buffer textures' copies, depth, sparse
@@ -1696,7 +1698,7 @@ static int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], in
         if (!sh[st]) continue;
         const vka_res *r = g_wk.r[st];
         for (int i = 0; i < g_wk.n[st]; i++) if ((r[i].what == VKA_R_TEX || r[i].what == VKA_R_IMG) && r[i].tid
-                                                 && (vka_tex_id_pending_rec(r[i].tid, r[i].dim) || (r[i].what == VKA_R_IMG && vka_tex_id_storage_pending(r[i].tid))   // (an image remade with storage use copies its content: outside the pass)
+                                                 && (vka_tex_run_pending(r[i].what == VKA_R_TEX ? TRUN(st, i) : NULL, r[i].tid, r[i].dim) || (r[i].what == VKA_R_IMG && vka_tex_id_storage_pending(r[i].tid))   // (an image remade with storage use copies its content: outside the pass)
                                                      || (r[i].what == VKA_R_TEX && vka_tex_id_stand_rec(r[i].tid, r[i].dim, r[i].sid)))) {   // (a stand-in image this binding's view or sampler needs the real image of: vka_tex.c "Stand-in images")
             if (dry == 2) { any |= 1; if (!(r[i].what == VKA_R_TEX && vka_tex_id_first_in_pass_ok(r[i].tid, r[i].dim))) return 3; continue; }
             any = 1; if (dry) return 1;
@@ -1738,7 +1740,7 @@ static int bar_hazard(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) {
         if (!sh[st] || (st == 1 && d->rast_discard)) continue;
         if (g_wk.pool[st] || g_wk.n[st] < 0) return 1;
         const vka_res *r = g_wk.r[st];
-        for (int i = 0; i < g_wk.n[st]; i++) if ((r[i].what == VKA_R_TEX || r[i].what == VKA_R_TBUF) && r[i].tid && vka_tex_id_in_pass_rec(r[i].tid, r[i].dim)) return 1;
+        for (int i = 0; i < g_wk.n[st]; i++) if ((r[i].what == VKA_R_TEX || r[i].what == VKA_R_TBUF) && r[i].tid && vka_tex_run_in_pass(r[i].what == VKA_R_TEX ? TRUN(st, i) : NULL, r[i].tid, r[i].dim)) return 1;
     }
     return 0;
 }
@@ -1746,7 +1748,7 @@ static int depth_sampled(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) 
     for (int st = 0; st < VKA_NSTAGE; st++) {
         if (!sh[st] || (st == 1 && d->rast_discard)) continue;
         const vka_res *r = g_wk.r[st];
-        for (int i = 0; i < g_wk.n[st]; i++) if ((r[i].what == VKA_R_TEX || r[i].what == VKA_R_TBUF) && r[i].tid && vka_tex_id_in_pass_rec(r[i].tid, r[i].dim) == 2) return 1;
+        for (int i = 0; i < g_wk.n[st]; i++) if ((r[i].what == VKA_R_TEX || r[i].what == VKA_R_TBUF) && r[i].tid && vka_tex_run_in_pass(r[i].what == VKA_R_TEX ? TRUN(st, i) : NULL, r[i].tid, r[i].dim) == 2) return 1;
     }
     return 0;
 }

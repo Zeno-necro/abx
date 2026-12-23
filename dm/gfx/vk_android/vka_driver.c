@@ -96,7 +96,35 @@ static void ubwc_hint(void) {
     setenv("FD_DEV_FEATURES", v >= 700 ? "enable_tp_ubwc_flag_hint=1" : "enable_tp_ubwc_flag_hint=0", 0);
     snprintf(g_ubwc_note, sizeof g_ubwc_note, "Turnip on an Adreno 740 (%s), system driver V@%04d: FD_DEV_FEATURES=%s (DM_VK_TU_UBWC_HINT)", m, v, getenv("FD_DEV_FEATURES"));
 }
-void vka_driver_notes(void) { if (g_ubwc_note[0]) { VLOG("%s", g_ubwc_note); g_ubwc_note[0] = 0; } }   // at device creation, once the log is open
+// DM_VK_TU_AUTOTUNE (restart; default 1 with DM_PERF_EXP, else 0; experimental): how Turnip picks between drawing a render pass in tiles (gmem) and straight to memory
+// (sysmem). Its own default estimates from the pixels' bandwidth alone and does not see what a pass's geometry costs twice in tiles; "profiled" times each pass both ways and
+// keeps the faster. Read by the driver once, at its first device (Mesa's TU_AUTOTUNE_ALGO); a driver without it never looks. A TU_AUTOTUNE_ALGO of the environment wins
+static char g_tune_note[240];
+static int file_has(const char *path, const char *word) {   // whether a file's bytes hold word (1 / 0, -1 unreadable)
+    int fd = open(path, O_RDONLY | O_CLOEXEC); if (fd < 0) return -1;
+    size_t wl = strlen(word), keep = 0; int r = 0; ssize_t n; enum { CAP = 1 << 18 };
+    char *b = malloc(CAP); if (!b) { close(fd); return -1; }
+    while (!r && (n = read(fd, b + keep, CAP - keep)) > 0) {
+        size_t len = keep + (size_t)n; r = memmem(b, len, word, wl) != NULL;
+        keep = len < wl - 1 ? len : wl - 1; memmove(b, b + len - keep, keep);
+    }
+    free(b); close(fd); return r;
+}
+static void autotune_pick(const char *dir, const char *name) {
+    static const char *const algo[] = {NULL, "profiled", "prefer_sysmem", "prefer_gmem"};
+    const char *have = getenv("TU_AUTOTUNE_ALGO");
+    if (have) { snprintf(g_tune_note, sizeof g_tune_note, "TU_AUTOTUNE_ALGO=%s set by the environment, kept", have); return; }
+    int m = VKA_ENV("DM_VK_TU_AUTOTUNE", VKA_ENV("DM_PERF_EXP", 0) != 0);
+    if (m < 1 || m > 3) return;
+    setenv("TU_AUTOTUNE_ALGO", algo[m], 0);
+    char p[1300]; snprintf(p, sizeof p, "%s%s", dir, name); int k = file_has(p, "TU_AUTOTUNE_ALGO");
+    snprintf(g_tune_note, sizeof g_tune_note, "TU_AUTOTUNE_ALGO=%s (DM_VK_TU_AUTOTUNE=%d): this driver %s", algo[m], m,
+             k > 0 ? "knows the setting" : k == 0 ? "does not know it, nothing changes" : "could not be read to tell whether it knows it");
+}
+void vka_driver_notes(void) {
+    if (g_ubwc_note[0]) { VLOG("%s", g_ubwc_note); g_ubwc_note[0] = 0; }
+    if (g_tune_note[0]) { VLOG("%s", g_tune_note); g_tune_note[0] = 0; }
+}   // at device creation, once the log is open
 
 static void *driver_open(void) {
     const char *drv = getenv("DM_VK_DRIVER");
@@ -122,6 +150,7 @@ static void *driver_open(void) {
         snprintf(hook, sizeof hook, "%.*s/", (int)(sl - di.dli_fname), di.dli_fname);
     }
     if (!strncmp(name, "vulkan.ad0", 10)) ubwc_hint();   // Turnip (Mesa's Adreno driver): before the driver reads FD_DEV_FEATURES at its first device
+    autotune_pick(dir, name);   // (whatever the library is called: Turnip builds come as vulkan.purple.so too)
     void *at = dlopen("libnxadreno.so", RTLD_NOW | RTLD_LOCAL);
     open_libvulkan_fn open_vk = at ? (open_libvulkan_fn)dlsym(at, "adrenotools_open_libvulkan") : NULL;
     if (!open_vk) { VRED("DM_VK_DRIVER: libnxadreno.so not loaded (%s): the system driver is used", dlerror()); return NULL; }
