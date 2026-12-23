@@ -1,8 +1,8 @@
 // The skipped-work warning (DM_VK_SKIP_WARN; android/README.md "In-game notices"): when the replay skips a large share of a game's draws and dispatches for causes the
 // player can change, the player is told once per run what to change. Pure counters and arithmetic, free of Android and Vulkan so the Mac's unit test
 // (dm/host/tests/t_android_skipwarn.c) can check them. Causes of the device count (a pipeline or module the driver refused, a feature the device lacks: another driver may
-// draw it), and so do shaders the pack's library does not have (VKS_MISSING: a pack made from an incomplete dump or by an older split, which no driver changes; the game is
-// prepared again). Skips the game or a profile asks for (render conditions, empty draws, cuts) and ones of the replay's own state never do.
+// draw it), and so do shaders the pack's library does not have (VKS_MISSING: a pack made from an incomplete dump or by an older split, which no driver changes: the run-time
+// layer is turned on, when its switch is off, or the game is prepared again). Skips the game or a profile asks for (render conditions, empty draws, cuts) and ones of the replay's own state never do.
 #ifndef VKA_SKIPWARN_H
 #define VKA_SKIPWARN_H
 #include <stdint.h>
@@ -12,6 +12,7 @@
 enum { VKS_MESH, VKS_SHADER, VKS_PIPELINE, VKS_FEATURE, VKS_MISSING, VKS_GUESTMEM, VKS_N };
 static const char *const vks_name[VKS_N] = {"mesh draws without VK_EXT_mesh_shader", "shaders refused", "pipelines not made", "features the device lacks",
                                             "shaders missing from the pack", "guest memory the GPU cannot see"};
+#define VKS_LAYER_OFF " (DM_VK_LAYER=0)"   // after the causes in nxhost_skip_status when missing shaders are the largest cause and the run-time layer is off by its switch (SkipNotice.layerOff)
 enum { VKS_WINDOW = 300, VKS_FIRST = 900, VKS_MIN_WORK = 200, VKS_DEFAULT_PCT = 5 };   // frames in a window; no verdict before this frame; fewer draws in a window say nothing
 
 typedef struct {

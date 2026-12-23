@@ -752,7 +752,7 @@
     <string name="settings_your_sound">你的声音</string>
     <string name="home_release_app_only">" · 仅限正式版应用"</string>
     <string name="home_not_in_this_build">此版本中没有</string>
-    <string name="home_lossless_dll_missing">" · 缺少 Lossless.dll"</string>
+    <string name="home_lossless_dll_missing">" · 没有可用的 Lossless.dll"</string>
     <string name="home_why">为什么？</string>
     <string name="home_shaders_need_one_update">着色器需要更新一次</string>
     <string name="home_nup">" (.nup)"</string>
@@ -1107,6 +1107,11 @@
     <string name="game_opacity_pct">不透明度 %1$d %%</string>
     <string name="game_dll_from">来自 %1$s 的 Lossless.dll</string>
     <string name="game_dll_could_not_be_copied">无法复制位于 %1$s 的 Lossless.dll：%2$s</string>
+    <string name="game_dll_not_found">未找到 Lossless.dll（已查找 Documents, Documents/Emulation/bios, Switch2, Download、存储空间的顶层文件夹、其中名称类似 Lossless Scaling 的文件夹以及应用的文件）</string>
+    <string name="game_dll_cannot_be_used">无法使用位于 %1$s 的 Lossless.dll：%2$s</string>
+    <string name="game_dll_cannot_be_read">无法读取该文件</string>
+    <string name="game_dll_lacks_shaders">缺少此应用所需的帧生成着色器（可能是其他版本的 Lossless Scaling？）</string>
+    <string name="game_dll_earlier_copy_stays">继续使用之前安装的副本。</string>
     <string name="err_dump_has_only_switch_game">此转储只有 Switch 游戏（%1$s）。此应用版本运行的是其 %2$s（%3$s），即该游戏的程序 %4$s，而此转储中没有。请连同其 Nintendo Switch 2 Edition 升级包重新转储该游戏，使转储也包含程序 %4$s，然后添加该转储。</string>
     <string name="err_app_does_not_include">此应用版本不包含 %1$s（%2$s）。请安装包含它的版本。</string>
     <string name="err_this_game">此游戏</string>

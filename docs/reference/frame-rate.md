@@ -423,6 +423,22 @@ Frame pacing: the host's frame step, engine frame limiters, present intervals an
 - **Fix:** `vka_framegen.c` makes no more generated frames than the refreshes in the game's own requested period leave room for (refreshes a frame - 1, from display timing, `vka_refresh_ns`); the pacer counts the capped number. While frame generation is on, `vka_present.c` reads the refresh again every 240 presents, since the panel may change on its own (LTPO, thermal). The frame-generation status says `not generating, the display runs at 60 Hz`. `DM_VK_FG_REFRESH_CAP=0` (live) generates the multiplier's count regardless, for a driver whose display timing reports a refresh the panel does not run at. Commits 56c96aa5, bbad2c10.
 - **Found on:** [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md) on the Honor PNM-N49, 2026-11-03: int-792f6e4d t1 (frame generation on, panel 60 Hz) 51.5 s to the level against 33.4 s with it off; with the cap (dkb-load f1, panel 60 Hz, frame generation on) 33.6 s, menus at 60 fps not generating, the level generating 31.9 -> 59.9 fps.
 
+### Frame generation with a target rate gave up on a game held at the floor
+
+- **Symptom:** (Android, by code reading and a simulation; no log shows it yet) with frame generation on and a target frame rate, a game whose speed follows its measured rate (`fps_decouple`) and that is held at 30 fps gets generated frames for about a second, then none for 5, 15, 30 and 60 seconds.
+- **Cause:** the pacer keeps a generated frame only while the game itself stays at the floor (`DM_LSFG_MIN_FPS`, default 30), compared exactly. A limiter at 30 fps gives 29.8 to 29.97 measured, always under it, so each probe was taken as a game slowed under the floor. The fixed multiplier has no floor and was not affected.
+- **Fix:** `lsfg_pacer.c` `lsfg_pacer_under_floor`: under the floor means more than 5 % under it, in the probe and in the later check. A game that really runs slower (25 fps) is refused as before, and the in-game status now names the floor.
+- **Check:** `dm/host/tests/t_lsfg_pacer.c` (steady 20 to 30 fps games with the multiplier, a target of 60, the floor). In a port of the pacer to a script, 29.8 fps at a floor of 30 went from 60 generated frames in 805 game frames to 805. Not run on a phone.
+- **Found on:** no game yet (code reading of `lsfg_pacer.c`).
+
+### Frame generation paused for a second after every long frame
+
+- **Symptom:** (Android, by code reading; no run with frame generation on has been logged) in a game at 20 to 30 fps that compiles shaders as it plays, generated frames stop for a second after each hitch.
+- **Cause:** a game frame of over 100 ms made the pacer forget the game's rate and wait a second (`stabilize`), whether the game had really become that slow or one frame took long.
+- **Fix:** `lsfg_pacer_plan` skips a single long frame (up to 500 ms, none in the 10 game frames before it) in a steady game: no generated frame across it, the measured rate kept, and the chain's shared passes still run, so the next game frame generates again. Two close together, or a longer one, start over as before, so a game under 10 fps still gets none.
+- **Check:** `dm/host/tests/t_lsfg_pacer.c`. Not run on a phone.
+- **Found on:** no game yet (code reading of `lsfg_pacer.c`; the hitches are those of games that build shaders while playing).
+
 ### The overlay as Android views over the game's SurfaceView
 
 - **Symptom:** (Android) the game holds its frame rate better with the launcher's overlay off: "almost stable 30" with it off on an AYN Thor (Snapdragon 8 Gen 2, Turnip), drops with it on (GitHub issue moceure/BananaNative #34, no log). The overlay's own CPU work is small (a few sysfs and system-service reads twice a second, the memory on a thread of its own).

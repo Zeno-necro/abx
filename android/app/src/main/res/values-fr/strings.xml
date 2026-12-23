@@ -760,7 +760,7 @@
     <string name="settings_your_sound">Votre son</string>
     <string name="home_release_app_only">" · app de version finale uniquement"</string>
     <string name="home_not_in_this_build">Absent de cette version</string>
-    <string name="home_lossless_dll_missing">" · Lossless.dll manquant"</string>
+    <string name="home_lossless_dll_missing">" · aucun Lossless.dll utilisable"</string>
     <string name="home_why">Pourquoi ?</string>
     <string name="home_shaders_need_one_update">Les shaders ont besoin d\'une mise à jour</string>
     <string name="home_nup">" (.nup)"</string>
@@ -1121,6 +1121,11 @@
     <string name="game_opacity_pct">Opacité %1$d %%</string>
     <string name="game_dll_from">Lossless.dll de %1$s</string>
     <string name="game_dll_could_not_be_copied">Impossible de copier Lossless.dll depuis %1$s : %2$s</string>
+    <string name="game_dll_not_found">Lossless.dll introuvable (recherche dans Documents, Documents/Emulation/bios, Switch2, Download, le dossier principal du stockage, les dossiers qui s\'y trouvent avec un nom comme Lossless Scaling et les fichiers de l\'application)</string>
+    <string name="game_dll_cannot_be_used">Lossless.dll dans %1$s est inutilisable : %2$s</string>
+    <string name="game_dll_cannot_be_read">le fichier ne peut pas être lu</string>
+    <string name="game_dll_lacks_shaders">il lui manque les shaders de génération d\'images dont cette application a besoin (une autre version de Lossless Scaling ?)</string>
+    <string name="game_dll_earlier_copy_stays">La copie installée plus tôt reste utilisée.</string>
     <string name="err_dump_has_only_switch_game">Ce dump ne contient que le jeu Switch (%1$s). Cette version de l\'app fait tourner son %2$s (%3$s), le programme %4$s du jeu, que ce dump ne contient pas. Refaites le dump du jeu avec sa mise à niveau Nintendo Switch 2 Edition, afin que le dump contienne aussi le programme %4$s, puis ajoutez ce dump.</string>
     <string name="err_app_does_not_include">Cette version de l\'app n\'inclut pas %1$s (%2$s). Installez une version qui l\'inclut.</string>
     <string name="err_this_game">ce jeu</string>

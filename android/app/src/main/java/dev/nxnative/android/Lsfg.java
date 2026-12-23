@@ -3,6 +3,7 @@ package dev.nxnative.android;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.SystemClock;
 import android.view.View;
 import android.widget.CheckBox;
 import android.widget.LinearLayout;
@@ -16,18 +17,21 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Lossless Scaling frame generation (LSFG): the user's own Lossless.dll and the settings. The DLL is never part of the APK: the launcher looks for it in a few known places on
- * the phone's storage (it has All files access), takes the first it finds, and keeps a copy in the app's private files; the user can also pick it by hand. The host reads
+ * the phone's storage (it has All files access) and then in a few likely folders, takes the first usable one (LsfgDll), and keeps a copy in the app's private files; the user
+ * can also pick it by hand. The host reads
  * the copy (DM_LSFG_DLL) and the settings (DM_LSFG*), and takes changes made while the game runs through Native.frameGenSet.
  */
 final class Lsfg {
     private Lsfg() {}
 
-    /** The places looked in, in order; then the app's own folders */
-    static final String[] KNOWN = {"/storage/emulated/0/Documents/Emulation/bios/Lossless.dll", "/storage/emulated/0/Switch2/Lossless.dll", "/storage/emulated/0/Download/Lossless.dll"};
+    /** The places looked in, in order; then the app's own folders, an earlier copy, and the likely folders under STORAGE (LsfgDll.FOLDERS) */
+    private static final String STORAGE = "/storage/emulated/0";
+    static final String[] KNOWN = {STORAGE + "/Documents/Emulation/bios/Lossless.dll", STORAGE + "/Switch2/Lossless.dll", STORAGE + "/Download/Lossless.dll"};
     static final int[] MULTS = {2, 3, 4}, TARGETS = {0, 60, 90, 120}, FLOWS = {25, 50, 75, 100};
 
     static File privateCopy(Context c) { return new File(c.getFilesDir(), "lsfg/Lossless.dll"); }
@@ -43,56 +47,115 @@ final class Lsfg {
     /** Where the DLL in use came from (for the main screen and the log) */
     static String note = "";
 
-    private static boolean looksLikeDll(File f) {
-        if (!f.isFile() || f.length() < 100_000) return false;
-        try (InputStream in = new FileInputStream(f)) { return in.read() == 'M' && in.read() == 'Z'; } catch (IOException | SecurityException e) { return false; }
-    }
+    /** Whether the last find had no file to use: the note then says why (the in-game panel shows it, {@link #status}) */
+    private static boolean none;
+    /** Whether the last find passed over a file it found, one that cannot be used: the note names it, and to put the DLL in a folder is no advice then */
+    static boolean passedOver;
+    /** When the search beyond the known places last found nothing (SystemClock.elapsedRealtime; 0 = not searched): the settings row does not search again within SEARCH_AGAIN_MS */
+    private static long searchedAt;
+    private static final long SEARCH_AGAIN_MS = 30_000;
+    /** A picked file larger than this is not copied to be looked at (Lossless.dll has a few MB) */
+    private static final long MAX_BYTES = 256L << 20;
 
-    private static void copy(InputStream in, File to) throws IOException {
+    /** in into a file beside to, checked there, then in to's place: an unusable or broken file never replaces a working copy. OK = to is the new file */
+    private static LsfgDll.State replace(InputStream in, File to) throws IOException {
         File dir = to.getParentFile();
         if (dir != null && !dir.isDirectory() && !dir.mkdirs()) throw new IOException("cannot create " + dir);
         File tmp = new File(to.getPath() + ".part");
-        try (OutputStream out = new FileOutputStream(tmp)) {
-            byte[] b = new byte[1 << 16]; int n;
-            while ((n = in.read(b)) > 0) out.write(b, 0, n);
+        try {
+            long all = 0;
+            try (OutputStream out = new FileOutputStream(tmp)) {
+                byte[] b = new byte[1 << 16]; int n;
+                while ((n = in.read(b)) > 0) {
+                    if ((all += n) > MAX_BYTES) return LsfgDll.State.NOT_DLL;
+                    out.write(b, 0, n);
+                }
+            }
+            LsfgDll.State s = LsfgDll.check(tmp);
+            if (s == LsfgDll.State.OK && !tmp.renameTo(to)) throw new IOException("cannot replace " + to);
+            return s;
+        } finally {
+            tmp.delete();   // (nothing left to delete after the rename)
         }
-        if (!tmp.renameTo(to)) throw new IOException("cannot replace " + to);
     }
 
-    /** The DLL to use: the first known place that has one (copied into private files when the copy differs from it), else an earlier copy. Null = none. */
-    static File find(Context c) {
-        File copy = privateCopy(c);
-        File ext = c.getExternalFilesDir(null);
-        String[] where = ext != null ? new String[KNOWN.length + 1] : KNOWN;
-        if (ext != null) { System.arraycopy(KNOWN, 0, where, 0, KNOWN.length); where[KNOWN.length] = new File(ext, "Lossless.dll").getPath(); }
-        for (String p : where) {
-            File f = new File(p);
-            if (!looksLikeDll(f)) continue;
-            try {
-                if (!copy.isFile() || copy.length() != f.length() || copy.lastModified() != f.lastModified()) {
-                    try (InputStream in = new FileInputStream(f)) { copy(in, copy); }
-                    copy.setLastModified(f.lastModified());
-                }
-                note = Tx.s(R.string.game_dll_from, p.toString());
-                return copy;
-            } catch (IOException | SecurityException e) {
-                note = Tx.s(R.string.game_dll_could_not_be_copied, p.toString(), e.getMessage());
+    /** What is wrong with a file, in words */
+    private static String why(LsfgDll.State s) {
+        return Tx.s(s == LsfgDll.State.NO_SHADERS ? R.string.game_dll_lacks_shaders : s == LsfgDll.State.NOT_DLL ? R.string.game_that_file_is_not_a : R.string.game_dll_cannot_be_read);
+    }
+
+    /** A file found at f as the private copy (copied when it differs): null = in use, "" = no file there, else why it is passed over */
+    private static String take(File f, File copy) {
+        LsfgDll.State s = LsfgDll.checked(f);
+        if (s == LsfgDll.State.MISSING) return "";
+        if (s != LsfgDll.State.OK) return Tx.s(R.string.game_dll_cannot_be_used, f.getPath(), why(s));
+        try {
+            if (LsfgDll.checked(copy) != LsfgDll.State.OK || copy.length() != f.length() || copy.lastModified() != f.lastModified()) {
+                try (InputStream in = new FileInputStream(f)) { s = replace(in, copy); }
+                if (s != LsfgDll.State.OK) return Tx.s(R.string.game_dll_cannot_be_used, f.getPath(), why(s));
+                copy.setLastModified(f.lastModified());
             }
+            return null;
+        } catch (IOException | SecurityException e) {
+            return Tx.s(R.string.game_dll_could_not_be_copied, f.getPath(), e.getMessage());
         }
-        if (looksLikeDll(copy)) { note = Tx.s(R.string.game_lossless_dll_the_copy_picked); return copy; }
-        if (note.isEmpty() || !note.contains("could not")) note = "Lossless.dll not found (looked in Documents/Emulation/bios, Switch2, Download and the app's files)";
+    }
+
+    /**
+     * The DLL to use: the first known place that has a usable one (copied into private files when the copy differs from it), else an earlier copy, else the first usable one of
+     * the search in the likely folders ({@link LsfgDll#search}). An unusable file is passed over and named in the note. Null = none, the note says why.
+     */
+    static File find(Context c) { return find(c, true); }
+
+    /** search: false for the settings row, which asks at every return to the screen: folders searched in vain a moment ago are not searched again */
+    static File find(Context c, boolean search) {
+        File copy = privateCopy(c), ext = c.getExternalFilesDir(null);
+        List<File> places = new ArrayList<>();
+        for (String p : KNOWN) places.add(new File(p));
+        if (ext != null) places.add(new File(ext, LsfgDll.NAME));
+        String bad = "";   // the first file passed over, and why
+        none = passedOver = false;
+        for (File f : places) {
+            String w = take(f, copy);
+            if (w == null) { note = Tx.s(R.string.game_dll_from, f.getPath()); return copy; }
+            if (bad.isEmpty()) bad = w;
+        }
+        LsfgDll.State had = LsfgDll.checked(copy);
+        if (had == LsfgDll.State.OK) { note = Tx.s(R.string.game_lossless_dll_the_copy_picked) + (bad.isEmpty() ? "" : ". " + bad); return copy; }
+        long now = SystemClock.elapsedRealtime();
+        passedOver = !bad.isEmpty();
+        if (!search && searchedAt != 0 && now - searchedAt < SEARCH_AGAIN_MS) { none = true; if (!bad.isEmpty()) note = bad; return null; }   // else the note stays the last search's
+        for (File f : LsfgDll.search(new File(STORAGE))) {
+            String w = take(f, copy);
+            if (w == null) { note = Tx.s(R.string.game_dll_from, f.getPath()); return copy; }
+            if (bad.isEmpty()) bad = w;
+        }
+        passedOver = !bad.isEmpty();   // (not for the app's own copy below: the player cannot reach that one)
+        if (bad.isEmpty() && had != LsfgDll.State.MISSING) bad = Tx.s(R.string.game_dll_cannot_be_used, copy.getPath(), why(had));
+        searchedAt = now;
+        none = true;
+        note = bad.isEmpty() ? Tx.s(R.string.game_dll_not_found) : bad;
         return null;
     }
 
-    /** The manual pick (the fallback when it is in none of the known places): copied into private files. Null = done, else the error. */
+    /** The manual pick (the fallback when it is in none of the places looked in): checked, then copied into private files; a copy already there stays when it is not usable. Null = done, else the error. */
     static String install(Context c, Uri uri) {
+        File copy = privateCopy(c);
         try (InputStream in = c.getContentResolver().openInputStream(uri)) {
             if (in == null) return "cannot open " + uri;
-            copy(in, privateCopy(c));
+            LsfgDll.State s = replace(in, copy);
+            if (s != LsfgDll.State.OK) return why(s) + (LsfgDll.checked(copy) == LsfgDll.State.OK ? ". " + Tx.s(R.string.game_dll_earlier_copy_stays) : "");
         } catch (IOException | SecurityException e) { return e.getMessage(); }
-        if (!looksLikeDll(privateCopy(c))) { privateCopy(c).delete(); return Tx.s(R.string.game_that_file_is_not_a); }
+        none = false;
         note = Tx.s(R.string.game_lossless_dll_picked_by_hand);
         return null;
+    }
+
+    /** The host's status (Native.frameGenStatus) for the player: its reason; when it was given no DLL, why the launcher had none (find's note) */
+    static String status(String host) {
+        int sp = host.indexOf(' ');
+        String s = sp > 0 ? host.substring(sp + 1) : host;
+        return none && !note.isEmpty() && s.startsWith("no Lossless.dll") ? note : s;
     }
 
     /** The host's switches for a run (env.txt lines come after these and win) */

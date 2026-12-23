@@ -101,7 +101,7 @@ uint64_t vka_frame_start_ns(uint64_t f) { unsigned k = f % 64; return atomic_loa
 // The skipped-work warning (vka_skipwarn.h, DM_VK_SKIP_WARN): once per run, when the replay skipped over the threshold's share of the draws and dispatches in two windows of
 // VKS_WINDOW frames in a row for causes of the device (refused pipelines and shaders, a missing feature) or shaders missing from the pack, the [RED] line below and
 // nxhost_skip_status (the launcher's notice). Its advice follows the largest cause
-static vkskip g_skipw; static _Atomic int g_skipw_pct;
+static vkskip g_skipw; static _Atomic int g_skipw_pct; static int g_skipw_layer;   // g_skipw_layer: missing shaders lead and the layer is off by its switch
 extern void vka_draw_skips(uint64_t dev[VKS_N], uint64_t *work, uint64_t *other);
 static void skipwarn_frame(uint64_t f) {
     static int th = -1; if (th < 0) th = VKA_ENV("DM_VK_SKIP_WARN", VKS_DEFAULT_PCT);
@@ -111,9 +111,11 @@ static void skipwarn_frame(uint64_t f) {
     // the largest cause, named first: this device has no mesh shading, or the pack lacks shaders (an incomplete dump, an older split), which no driver choice here changes
     int mesh = !strncmp(g_skipw.causes, vks_name[VKS_MESH], strlen(vks_name[VKS_MESH]));
     int missing = !strncmp(g_skipw.causes, vks_name[VKS_MISSING], strlen(vks_name[VKS_MISSING]));
+    int vka_layer_switched_off(void); g_skipw_layer = missing && vka_layer_switched_off();   // (written before the pct's release store)
     int unseen = !strncmp(g_skipw.causes, vks_name[VKS_GUESTMEM], strlen(vks_name[VKS_GUESTMEM]));   // (a driver whose placed maps fail: vka_mem.c "placed maps do not work")
     VRED("%d %% of draws skipped over the last %d frames (causes: %s): %s", g_skipw.pct, VKS_WINDOW, g_skipw.causes,
          mesh ? "this GPU has no mesh shading, so some models are missing"
+              : g_skipw_layer ? "the pack's shader library lacks shaders the game uses, and building them while playing is off (DM_VK_LAYER=0): turn Shaders while playing on"
               : missing ? "the pack's shader library lacks shaders the game uses: prepare the game again from a complete dump"
               : unseen ? "the GPU cannot see the game's memory (its placed memory maps failed, vka_mem.c): another GPU driver (Settings > GPU driver) may map it" : "the GPU driver may not suit this game");
     atomic_store_explicit(&g_skipw_pct, g_skipw.pct, memory_order_release);
@@ -121,7 +123,7 @@ static void skipwarn_frame(uint64_t f) {
 // The launcher's notice (Native.skipStatus): "<percent> <causes>" once the warning fired, "" before; the buffer ends with a NUL
 __attribute__((visibility("default"))) void nxhost_skip_status(char *buf, size_t n) {
     int p = atomic_load_explicit(&g_skipw_pct, memory_order_acquire);
-    if (n) { if (p > 0) snprintf(buf, n, "%d %s", p, g_skipw.causes); else buf[0] = 0; }
+    if (n) { if (p > 0) snprintf(buf, n, "%d %s%s", p, g_skipw.causes, g_skipw_layer ? VKS_LAYER_OFF : ""); else buf[0] = 0; }
 }
 void mtl_set_frame(uint64_t f) {
     g_frame = f; vka_ctl_frame(f);

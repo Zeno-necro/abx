@@ -10,6 +10,8 @@
 
 #define INTERVAL_SMOOTHING 0.25f
 #define MINIMUM_BASE_RATE 10.0f
+#define LONG_FRAME_LIMIT 0.5f   // a single frame of 100 ms up to this long (a shader compiled, a file read) in a steady game is skipped over; a longer one starts over
+#define LONG_FRAME_SPACING 10u  // game frames after it before another long one counts as single: more of them are an unsteady game
 #define BURST_CADENCE_RATIO 3.0f
 #define BURST_TARGET_RATIO 2.0f
 #define PROBE_THROUGHPUT_TOLERANCE 0.95f
@@ -17,6 +19,7 @@
 #define PROBE_MARGINAL_GAIN 1.15f
 #define TARGET_SATISFIED_RATIO 0.95f
 #define UNLOADED_BASE_RETENTION 0.75f
+#define MIN_BASE_RATIO 0.95f   // a game held at the floor's own rate measures a little under it (29.9 at a limit of 30): that is still at the floor
 #define CREDIT_EPSILON 1.0e-4f
 #define MAX_PROBE_FAILURES 4u
 #define STABILIZATION_DURATION 1.0
@@ -29,6 +32,8 @@ static size_t zmin(size_t a, size_t b) { return a < b ? a : b; }
 static float fmin_(float a, float b) { return a < b ? a : b; }
 
 void lsfg_pacer_reset(lsfg_pacer *p) { memset(p, 0, sizeof *p); }
+
+int lsfg_pacer_under_floor(const lsfg_pacer *p, float base_rate) { return base_rate < p->min_base * MIN_BASE_RATIO; }   // decoupled: the game itself runs under min_base
 
 static void stabilize(lsfg_pacer *p, double now) {
     p->stable_until = now + STABILIZATION_DURATION; p->probe_until = 0; p->deficit_since = 0;
@@ -53,7 +58,7 @@ static void update_limit(lsfg_pacer *p, double now, float base_rate, float targe
         // A base slowed by the generation's own GPU work is a loss where the game locks to 60 / 30 (or would run slower). A decoupled game keeps its speed at any
         // rate and uses the whole GPU, so any generation slows it: there the probe is kept while the game stays at min_base or more (DM_LSFG_MIN_FPS) (its controls
         // answer at the base rate) and shows more frames (the two checks above)
-        int emulation_slowed = p->decoupled ? base_rate < p->min_base
+        int emulation_slowed = p->decoupled ? lsfg_pacer_under_floor(p, base_rate)
                                             : p->unloaded_base_rate > 0 && base_rate < p->unloaded_base_rate * UNLOADED_BASE_RETENTION;
         if (throughput_regressed || collapsed_for_marginal_gain || emulation_slowed) {
             p->limit = p->probe_previous_limit;
@@ -67,7 +72,7 @@ static void update_limit(lsfg_pacer *p, double now, float base_rate, float targe
     }
     // Decoupled: a scene that grows heavier after a probe was kept (a menu at 60 fps, then the level) can push the base under the floor with the generations in place;
     // probes only ever add, so a generation is taken back once the base stayed under it for DEFICIT_DURATION, and the next probe waits as after a failed one
-    if (p->decoupled && p->limit > 0 && base_rate < p->min_base) {
+    if (p->decoupled && p->limit > 0 && lsfg_pacer_under_floor(p, base_rate)) {
         if (!p->below_since) p->below_since = now;
         else if (now - p->below_since >= DEFICIT_DURATION) {
             p->limit--; p->below_since = 0; p->deficit_since = 0; p->output_credit = 0;
@@ -104,7 +109,17 @@ lsfg_plan lsfg_pacer_plan(lsfg_pacer *p, size_t capacity, int multiplier, int ta
         if (target > 0 && target * BURST_TARGET_RATIO > burst) burst = target * BURST_TARGET_RATIO;
         if (1.0f / interval > burst) { defer_evaluations(p, interval); p->output_credit = 0; return none; }
     }
-    if (interval > 1.0f / MINIMUM_BASE_RATE) { stabilize(p, now); return none; }
+    if (interval > 1.0f / MINIMUM_BASE_RATE) {
+        if (!p->long_frame && !p->stable_until && p->smoothed_interval > 0 && interval <= LONG_FRAME_LIMIT) {
+            // No frame generated across it, the rate before it kept, and warm: the shared passes run for it, so the next game frame generates again. Eden's pacer waited a
+            // second after every such frame, and a game that compiles shaders as it plays has one every few seconds
+            p->long_frame = LONG_FRAME_SPACING; p->output_credit = 0;
+            defer_evaluations(p, interval);
+            return (lsfg_plan){0, 1};
+        }
+        p->long_frame = 0; stabilize(p, now); return none;
+    }
+    if (p->long_frame) p->long_frame--;
     p->smoothed_interval = p->smoothed_interval > 0 ? p->smoothed_interval + (interval - p->smoothed_interval) * INTERVAL_SMOOTHING : interval;
     if (!previous_generations) {
         float measured = 1.0f / p->smoothed_interval;

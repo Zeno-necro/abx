@@ -761,7 +761,7 @@
     <string name="settings_your_sound">Il tuo suono</string>
     <string name="home_release_app_only">" · solo app di rilascio"</string>
     <string name="home_not_in_this_build">Non in questa build</string>
-    <string name="home_lossless_dll_missing">" · Lossless.dll mancante"</string>
+    <string name="home_lossless_dll_missing">" · nessuna Lossless.dll utilizzabile"</string>
     <string name="home_why">Perché?</string>
     <string name="home_shaders_need_one_update">Gli shader richiedono un aggiornamento</string>
     <string name="home_nup">" (.nup)"</string>
@@ -1122,6 +1122,11 @@
     <string name="game_opacity_pct">Opacità %1$d %%</string>
     <string name="game_dll_from">Lossless.dll da %1$s</string>
     <string name="game_dll_could_not_be_copied">Impossibile copiare Lossless.dll in %1$s: %2$s</string>
+    <string name="game_dll_not_found">Lossless.dll non trovata (cercata in Documents, Documents/Emulation/bios, Switch2, Download, nella cartella principale della memoria, nelle cartelle lì con un nome come Lossless Scaling e nei file dell\'app)</string>
+    <string name="game_dll_cannot_be_used">Lossless.dll in %1$s non può essere usata: %2$s</string>
+    <string name="game_dll_cannot_be_read">il file non può essere letto</string>
+    <string name="game_dll_lacks_shaders">mancano gli shader di generazione dei fotogrammi che servono a questa app (un\'altra versione di Lossless Scaling?)</string>
+    <string name="game_dll_earlier_copy_stays">Resta in uso la copia installata prima.</string>
     <string name="err_dump_has_only_switch_game">Questo dump contiene solo il gioco Switch (%1$s). Questa versione dell\'app esegue la sua %2$s (%3$s), programma %4$s del gioco, che questo dump non contiene. Esegui di nuovo il dump del gioco con il suo aggiornamento Nintendo Switch 2 Edition, in modo che il dump contenga anche il programma %4$s, poi aggiungi quel dump.</string>
     <string name="err_app_does_not_include">Questa versione dell\'app non include %1$s (%2$s). Installa una build che lo includa.</string>
     <string name="err_this_game">questo gioco</string>

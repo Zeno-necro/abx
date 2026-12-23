@@ -764,7 +764,7 @@
     <string name="settings_your_sound">Twój dźwięk</string>
     <string name="home_release_app_only">" · tylko aplikacja wydaniowa"</string>
     <string name="home_not_in_this_build">Nie ma w tej wersji</string>
-    <string name="home_lossless_dll_missing">" · brak Lossless.dll"</string>
+    <string name="home_lossless_dll_missing">" · brak użytecznego pliku Lossless.dll"</string>
     <string name="home_why">Dlaczego?</string>
     <string name="home_shaders_need_one_update">Shadery wymagają aktualizacji</string>
     <string name="home_nup">" (.nup)"</string>
@@ -1128,6 +1128,11 @@
     <string name="game_opacity_pct">Krycie %1$d %%</string>
     <string name="game_dll_from">Lossless.dll z: %1$s</string>
     <string name="game_dll_could_not_be_copied">Nie udało się skopiować Lossless.dll z %1$s: %2$s</string>
+    <string name="game_dll_not_found">Nie znaleziono Lossless.dll (szukano w Documents, Documents/Emulation/bios, Switch2, Download, w głównym folderze pamięci, w znajdujących się tam folderach o nazwie podobnej do Lossless Scaling i w plikach aplikacji)</string>
+    <string name="game_dll_cannot_be_used">Nie można użyć Lossless.dll z %1$s: %2$s</string>
+    <string name="game_dll_cannot_be_read">nie można odczytać pliku</string>
+    <string name="game_dll_lacks_shaders">brakuje w nim shaderów generowania klatek potrzebnych tej aplikacji (inna wersja Lossless Scaling?)</string>
+    <string name="game_dll_earlier_copy_stays">Nadal używana jest kopia zainstalowana wcześniej.</string>
     <string name="err_dump_has_only_switch_game">Ten zrzut zawiera tylko grę na Switch (%1$s). Ta wersja aplikacji uruchamia jej %2$s (%3$s), program %4$s gry, którego ten zrzut nie ma. Zrób zrzut gry ponownie z jej aktualizacją Nintendo Switch 2 Edition, tak aby zrzut zawierał też program %4$s, a potem dodaj ten zrzut.</string>
     <string name="err_app_does_not_include">Ta wersja aplikacji nie zawiera: %1$s (%2$s). Zainstaluj wersję, która ją zawiera.</string>
     <string name="err_this_game">ta gra</string>

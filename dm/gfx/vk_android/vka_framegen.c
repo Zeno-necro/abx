@@ -69,6 +69,14 @@ static struct {
 } F;
 
 static double mono_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
+// On and not generating: the state and the reason the player reads (the in-game panel's "Now:" line), written when the reason changes (code: which one), not only when the
+// state does: it stays 2 from one reason to the next. 1 = changed. Present thread
+static int g_why;
+static int waiting(int code, const char *text) {
+    int same = atomic_exchange(&g_state, 2) == 2 && g_why == code;
+    if (!same) { g_why = code; reason("%s", text); }
+    return !same;
+}
 static void unavailable(const char *why, const char *a) { F.state = -1; reason(why, a); atomic_store(&g_state, -1); VRED("frame generation unavailable: %s", g_reason); }
 
 // The device must have what the shaders use (Float16, StorageImageExtendedFormats, StorageImageWriteWithoutFormat), null descriptors, and storage images of the chain's formats
@@ -90,7 +98,7 @@ static int load(void) {
     if (F.state) return F.state > 0;
     if (!device_ok()) return 0;
     const char *path = getenv("DM_LSFG_DLL");
-    if (!path || !*path) { unavailable("%s", "no Lossless.dll (the launcher looks in Documents/Emulation/bios, Switch2 and the app's files; or pick it in the launcher)"); return 0; }
+    if (!path || !*path) { unavailable("%s", "no Lossless.dll the app can use (the launcher's Settings > Frame generation says where it looked and what it found, and picks one by hand)"); return 0; }
     uint64_t t0 = now_ns();
     int r = lsfg_dll_load(path, &F.mods);
     if (r) { char b[200]; snprintf(b, sizeof b, "%s: %s", path, lsfg_status_name(r)); unavailable("%s", b); return 0; }
@@ -266,7 +274,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     VkFormatProperties fp = {0}; vk.vkGetPhysicalDeviceFormatProperties(V.pd, im->f.vk, &fp);
     if (!im->inited || im->aspect != VK_IMAGE_ASPECT_COLOR_BIT || im->f.kind || im->samples != 1 || !(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT) || cw <= 0 || ch <= 0) {
         VRED_ONCE("frame generation: window texture serial %llu (format %#x) cannot be copied into the chain: not generating", (unsigned long long)im->serial, im->d.format);
-        vka_tex_drop(im); F.warm_streak = 0; atomic_store(&g_state, 2); vka_fps_fg(2, 1); return 0;
+        vka_tex_drop(im); F.warm_streak = 0; waiting(1, "on, the game's picture has a format that cannot be copied"); vka_fps_fg(2, 1); return 0;
     }
     // A window texture over an image of another format: copied bit for bit (both 32-bit formats, one sample) into the RGBA8 input (lsfg_chain.c LSFG_FORMAT), so the chain reads it in its own format.
     // Any other format has no such copy into the input: no frame generated
@@ -274,7 +282,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     if (wv && (wv != VK_FORMAT_R8G8B8A8_UNORM || !(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_TRANSFER_SRC_BIT) || !(im->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT))) {
         VRED_ONCE("frame generation: window texture serial %llu (NVN format %#x, VkFormat %d) shares an image of VkFormat %d (owner serial %llu) and cannot be copied into the chain in its own format: not generating",
                   (unsigned long long)serial, format, wv, im->f.vk, (unsigned long long)im->serial);
-        vka_tex_drop(im); F.warm_streak = 0; atomic_store(&g_state, 2); vka_fps_fg(2, 1); return 0;
+        vka_tex_drop(im); F.warm_streak = 0; waiting(1, "on, the game's picture has a format that cannot be copied"); vka_fps_fg(2, 1); return 0;
     }
     if (wv) { static int told; if (!told++) VLOG("frame generation: window texture serial %llu (NVN format %#x, VkFormat %d) shares an image of VkFormat %d (owner serial %llu): copied in its own format",
                                                 (unsigned long long)serial, format, wv, im->f.vk, (unsigned long long)im->serial); }
@@ -293,7 +301,8 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     }
     F.pacer.decoupled = &nxhost_fps_decoupled && nxhost_fps_decoupled();   // the game's speed follows its measured rate (hle_fpslock.c sead_rate), not only held by the limiter
     F.pacer.min_base = (float)VKA_ENV("DM_LSFG_MIN_FPS", 30);   // its floor (live)
-    lsfg_plan plan = lsfg_pacer_plan(&F.pacer, LSFG_MAX_GENERATIONS, mult, target, mono_s());
+    double now = mono_s(), gap = F.pacer.last_frame > 0 ? now - F.pacer.last_frame : 0;   // since the last game frame (the pacer starts over when frames take 100 ms or more, not after a single one)
+    lsfg_plan plan = lsfg_pacer_plan(&F.pacer, LSFG_MAX_GENERATIONS, mult, target, now);
     uint64_t count = F.count++;
     int warm = plan.warm && count + 1 >= 2;
     F.warm_streak = warm ? F.warm_streak + 1 : 0;
@@ -360,15 +369,25 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     // A hold within 0.15 refresh of a whole number of refreshes is that number: the measured interval runs a little long (34 ms at a 30 fps frame step), and a hold of 17 ms on a
     // 16.7 ms panel let each image's desired time (vka_present.c, the previous one's plus the hold) drift across a refresh every few dozen frames, two images in one refresh
     if (ng && rns) { double r = *hold * 1e9 / (double)rns, w = floor(r + 0.5); if (w >= 1 && fabs(r - w) <= 0.15) *hold = w * (double)rns / 1e9; }
-    int st2 = ng ? 1 : 2;
-    static int was_capped;
-    if (atomic_exchange(&g_state, st2) != st2 || (st2 == 2 && capped != was_capped)) {
-        char why[96]; snprintf(why, sizeof why, "on, the display runs at %.0f Hz: no refresh left for a generated frame", rns ? 1e9 / (double)rns : 0.0);
-        reason("%s", st2 == 1 ? "generating" : capped ? why : "on, waiting for a steady frame rate");
-        static int ncap; if (st2 == 2 && capped && ncap++ < 4) VLOG("frame generation: not generating, %s (game frame period %.1f ms, measured %.1f ms)", why + 4, period * 1e3, F.pacer.smoothed_interval * 1e3);
-        static int logged; if (st2 == 1 && !logged) { logged = 1; VLOG("frame generation: first %zu generated frame(s), game frame interval %.1f ms", ng, interval * 1e3); }
+    // Some game frames get none while it generates (a target between the game's rate and twice that, a single long frame): still "generating"
+    int st2 = ng || (!r && !capped && plan.warm && F.warm_streak >= 2) ? 1 : 2;
+    if (st2 == 1) {
+        if (atomic_exchange(&g_state, 1) != 1) reason("%s", "generating");
+        static int logged; if (!logged && ng) { logged = 1; VLOG("frame generation: first %zu generated frame(s), game frame interval %.1f ms", ng, interval * 1e3); }
+    } else {   // why not, the plainest cause first
+        char why[128]; double base = F.pacer.smoothed_interval > 0 ? 1.0 / F.pacer.smoothed_interval : 0;
+        if (capped) {
+            int hz = (int)(1e9 / (double)rns + 0.5);
+            snprintf(why, sizeof why, "on, the display runs at %d Hz: no refresh left for a generated frame", hz);
+            static int ncap; if (waiting(1000 + hz, why) && ncap++ < 4) VLOG("frame generation: not generating, %s (game frame period %.1f ms, measured %.1f ms)", why + 4, period * 1e3, F.pacer.smoothed_interval * 1e3);
+        } else if (gap > 0.1) waiting(2, "on, waiting: the game runs under 10 frames a second");
+        else if (target > 0 && base >= target * 0.95) waiting(3, "on, the game itself already runs at the target frame rate");
+        else if (target > 0 && F.pacer.decoupled && base > 0 && lsfg_pacer_under_floor(&F.pacer, (float)base)) {
+            snprintf(why, sizeof why, "on, the game runs under %.0f fps (Advanced > Frame generation floor)", F.pacer.min_base);
+            waiting(2000 + (int)F.pacer.min_base, why);
+        } else if (target > 0 && F.pacer.next_probe > now) waiting(4, "on, generated frames slowed the game down: tried again later");
+        else waiting(5, "on, waiting for a steady frame rate");
     }
-    was_capped = st2 == 2 && capped;
     vka_fps_fg(st2, (int)ng + 1);
     return (int)ng;
 }

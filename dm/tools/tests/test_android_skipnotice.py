@@ -24,6 +24,10 @@ class Wiring(unittest.TestCase):
         h, java = (REPO / 'dm/gfx/vk_android/vka_skipwarn.h').read_text(encoding='utf-8'), SRC.read_text(encoding='utf-8')
         for name in ('mesh draws without VK_EXT_mesh_shader', 'shaders missing from the pack'):
             self.assertIn(f'"{name}"', h); self.assertIn(f'"{name}"', java)
+        self.assertIn('#define VKS_LAYER_OFF " (DM_VK_LAYER=0)"', h); self.assertIn('endsWith("(DM_VK_LAYER=0)")', java)
+        ex = (REPO / 'dm/gfx/vk_android/vka_exec.c').read_text(encoding='utf-8')
+        self.assertIn('g_skipw_layer = missing && vka_layer_switched_off()', ex)   # only when missing shaders lead and the switch, not a missing folder, turned the layer off
+        self.assertIn('g_skipw_layer ? VKS_LAYER_OFF : ""', ex)
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
@@ -61,6 +65,17 @@ class Notice(unittest.TestCase):
                             'change this. Prepare the game again from a complete dump: its page › Prepare again.')
         self.assertTrue(self.java('missing', '20 shaders refused 400, shaders missing from the pack 10', 20).startswith('false'))   # the largest cause decides
         self.assertTrue(self.java('nomesh', '99 shaders missing from the pack 488394', 99).startswith('false'))
+
+    def test_shaders_missing_while_the_layer_is_off(self):
+        # Shaders while playing off (DM_VK_LAYER=0): the advice was to prepare again, which builds nothing that switch would not
+        off = '99 shaders missing from the pack 488394, shaders refused 12 (DM_VK_LAYER=0)'
+        r = self.java('layeroff', off, 99)
+        self.assertTrue(r.startswith('true Part of the picture is not drawn'), r)
+        self.assertIn('Turn it on: the game page › Performance › Advanced › Shaders while playing', r)
+        self.assertNotIn('repare', r)
+        self.assertTrue(self.java('missing', off, 99).startswith('true'))   # still that cause
+        self.assertTrue(self.java('layeroff', '99 shaders missing from the pack 488394', 99).startswith('false'))   # the layer off for another reason: prepare again
+        self.assertTrue(self.java('layeroff', '20 shaders refused 400, shaders missing from the pack 10', 20).startswith('false'))
 
     def test_no_warning(self):
         for s in ('-', '', '0 x', 'abc', '101 x', '-3 x'):

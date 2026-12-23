@@ -808,7 +808,7 @@
     <string name="settings_your_sound">Your sound</string>
     <string name="home_release_app_only">" · release app only"</string>
     <string name="home_not_in_this_build">Not in this build</string>
-    <string name="home_lossless_dll_missing">" · Lossless.dll missing"</string>
+    <string name="home_lossless_dll_missing">" · no usable Lossless.dll"</string>
     <string name="home_why">Why?</string>
     <string name="home_shaders_need_one_update">Shaders need one update</string>
     <string name="home_nup">" (.nup)"</string>
@@ -1188,6 +1188,11 @@
     <string name="game_opacity_pct">Opacity %1$d %%</string>
     <string name="game_dll_from">Lossless.dll from %1$s</string>
     <string name="game_dll_could_not_be_copied">Lossless.dll at %1$s could not be copied: %2$s</string>
+    <string name="game_dll_not_found">Lossless.dll not found (looked in Documents, Documents/Emulation/bios, Switch2, Download, the top folder of the storage, folders there named like Lossless Scaling, and the app\'s files)</string>
+    <string name="game_dll_cannot_be_used">Lossless.dll at %1$s cannot be used: %2$s</string>
+    <string name="game_dll_cannot_be_read">the file cannot be read</string>
+    <string name="game_dll_lacks_shaders">it lacks the frame generation shaders this app needs (another version of Lossless Scaling?)</string>
+    <string name="game_dll_earlier_copy_stays">The copy installed earlier stays in use.</string>
     <string name="err_dump_has_only_switch_game">This dump has only the Switch game (%1$s). This app version runs its %2$s (%3$s), program %4$s of the game, which this dump does not hold. Dump the game again with its Nintendo Switch 2 Edition upgrade, so that the dump holds program %4$s too, then add that dump.</string>
     <string name="err_app_does_not_include">This app version does not include %1$s (%2$s). Install a build that includes it.</string>
     <string name="err_this_game">this game</string>

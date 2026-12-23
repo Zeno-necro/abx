@@ -756,7 +756,7 @@
     <string name="settings_your_sound">Sesiniz</string>
     <string name="home_release_app_only">" · yalnızca sürüm uygulaması"</string>
     <string name="home_not_in_this_build">Bu sürümde yok</string>
-    <string name="home_lossless_dll_missing">" · Lossless.dll eksik"</string>
+    <string name="home_lossless_dll_missing">" · kullanılabilir Lossless.dll yok"</string>
     <string name="home_why">Neden?</string>
     <string name="home_shaders_need_one_update">Gölgelendiricilerin bir güncellemeye ihtiyacı var</string>
     <string name="home_nup">" (.nup)"</string>
@@ -1114,6 +1114,11 @@
     <string name="game_opacity_pct">Opaklık %1$d %%</string>
     <string name="game_dll_from">Lossless.dll, şuradan: %1$s</string>
     <string name="game_dll_could_not_be_copied">%1$s konumundaki Lossless.dll kopyalanamadı: %2$s</string>
+    <string name="game_dll_not_found">Lossless.dll bulunamadı (Documents, Documents/Emulation/bios, Switch2, Download, depolamanın en üst klasörü, oradaki Lossless Scaling benzeri adlı klasörler ve uygulamanın dosyaları arandı)</string>
+    <string name="game_dll_cannot_be_used">%1$s konumundaki Lossless.dll kullanılamıyor: %2$s</string>
+    <string name="game_dll_cannot_be_read">dosya okunamıyor</string>
+    <string name="game_dll_lacks_shaders">bu uygulamanın gerektirdiği kare üretme gölgelendiricileri yok (Lossless Scaling\'in başka bir sürümü mü?)</string>
+    <string name="game_dll_earlier_copy_stays">Daha önce yüklenen kopya kullanılmaya devam ediyor.</string>
     <string name="err_dump_has_only_switch_game">Bu dökümde yalnızca Switch oyunu var (%1$s). Bu uygulama sürümü, oyunun bu dökümde bulunmayan %4$s programı olan %2$s (%3$s) sürümünü çalıştırır. Oyunu Nintendo Switch 2 Edition yükseltmesiyle yeniden dökümleyin, böylece döküm %4$s programını da içersin, sonra o dökümü ekleyin.</string>
     <string name="err_app_does_not_include">Bu uygulama sürümü %1$s (%2$s) içermiyor. Onu içeren bir sürüm kurun.</string>
     <string name="err_this_game">bu oyun</string>

@@ -757,7 +757,7 @@
     <string name="settings_your_sound">Dein Sound</string>
     <string name="home_release_app_only">" · nur Release-App"</string>
     <string name="home_not_in_this_build">Nicht in diesem Build</string>
-    <string name="home_lossless_dll_missing">" · Lossless.dll fehlt"</string>
+    <string name="home_lossless_dll_missing">" · keine verwendbare Lossless.dll"</string>
     <string name="home_why">Warum?</string>
     <string name="home_shaders_need_one_update">Shader brauchen ein Update</string>
     <string name="home_nup">" (.nup)"</string>
@@ -1115,6 +1115,11 @@
     <string name="game_opacity_pct">Deckkraft %1$d %%</string>
     <string name="game_dll_from">Lossless.dll von %1$s</string>
     <string name="game_dll_could_not_be_copied">Lossless.dll in %1$s konnte nicht kopiert werden: %2$s</string>
+    <string name="game_dll_not_found">Lossless.dll nicht gefunden (gesucht in Documents, Documents/Emulation/bios, Switch2, Download, im obersten Ordner des Speichers, in Ordnern dort mit einem Namen wie Lossless Scaling und in den Dateien der App)</string>
+    <string name="game_dll_cannot_be_used">Lossless.dll in %1$s kann nicht verwendet werden: %2$s</string>
+    <string name="game_dll_cannot_be_read">die Datei kann nicht gelesen werden</string>
+    <string name="game_dll_lacks_shaders">ihr fehlen die Shader für die Bildgenerierung, die diese App braucht (eine andere Version von Lossless Scaling?)</string>
+    <string name="game_dll_earlier_copy_stays">Die früher installierte Kopie wird weiter verwendet.</string>
     <string name="err_dump_has_only_switch_game">Dieser Dump enthält nur das Switch-Spiel (%1$s). Diese App-Version startet dessen %2$s (%3$s), Programm %4$s des Spiels, das dieser Dump nicht enthält. Dumpe das Spiel erneut mit seinem Nintendo-Switch-2-Edition-Upgrade, sodass der Dump auch Programm %4$s enthält, und füge dann diesen Dump hinzu.</string>
     <string name="err_app_does_not_include">Diese App-Version enthält %1$s (%2$s) nicht. Installiere einen Build, der es enthält.</string>
     <string name="err_this_game">dieses Spiel</string>

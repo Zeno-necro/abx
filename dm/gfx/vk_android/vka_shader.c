@@ -960,13 +960,15 @@ static const dmsh_vk_entry *main_find(uint64_t key) {
     return en && drop > 0 && (int)(key % 1000) < drop ? NULL : en;
 }
 // DM_VK_LAYER_DIR=<folder> (restart): the layer's folder instead of $DM_TEMP/shader_layer (the launcher may keep it in the pack, past the game's temp files being cleared)
+static int g_layer_switch = 1;   // DM_VK_LAYER as the run's layer was set up with
 static const char *layer_root(void) {
     static char root[1024]; static int init;
-    if (!init) { init = 1; vka_layer_root_of(root, sizeof root, getenv("DM_VK_LAYER_DIR"), getenv("DM_TEMP"), VKA_ENV("DM_VK_LAYER", 1) != 0); }
+    if (!init) { init = 1; g_layer_switch = VKA_ENV("DM_VK_LAYER", 1) != 0; vka_layer_root_of(root, sizeof root, getenv("DM_VK_LAYER_DIR"), getenv("DM_TEMP"), g_layer_switch); }
     return root[0] ? root : NULL;
 }
 unsigned vka_layer_gen(void) { return atomic_load(&g_layer_gen); }
 int vka_layer_on(void) { return layer_root() != NULL; }   // the run-time layer can supply missing shaders (the skipped-work notice counts them only when it cannot: vka_draw.c SKIP_COUNT)
+int vka_layer_switched_off(void) { return !vka_layer_on() && !g_layer_switch; }   // off by its switch (DM_VK_LAYER=0: the launcher's Shaders while playing), not for want of a folder: the notice's advice
 // The requests (vka_layerreq.h): each key once a run (g_req) and each (vertex, pixel) pair once (g_pairs), the stages' control sections and code copied here and written
 // by the writer thread, so the program's first draw (the submit thread) does no file work. A key or pair is marked when its request is queued and unmarked when the writer
 // could not write it (req_unwritten: the disk full, the folder removed by Storage while the game runs); a request the queue refuses (full: 256 requests or 64 MB waiting)

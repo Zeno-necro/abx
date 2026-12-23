@@ -49,6 +49,15 @@ final class SkipNotice {
                 + "Prepare the game again from a complete dump: its page › Prepare again.";
     }
 
+    /** Whether the shaders are missing because the run-time shader layer is off by its switch (vka_skipwarn.h VKS_LAYER_OFF after the causes): it would build them */
+    static boolean layerOff(String status) { return missingShaders(status) && causes(status).endsWith("(DM_VK_LAYER=0)"); }
+
+    /** The notice for shaders missing while Shaders while playing is off: turning it on builds them, no new Prepare is needed */
+    static String textLayerOff(int percent) {
+        return "Part of the picture is not drawn: this game's pack lacks shaders the game uses (" + percent + " % of draws skipped), and Shaders while playing is off, which "
+                + "builds them. Turn it on: the game page › Performance › Advanced › Shaders while playing (and remove a DM_VK_LAYER=0 line, if you added one). It applies at the next start.";
+    }
+
     /**
      * The notice: what is wrong, in one line, with no driver advice (the settings' pick is not what runs when a DM_VK_DRIVER line of env.txt or the game's own lines wins, so the
      * notice never names a driver; the log line does, {@link #driverName}). The host counts only skips of the device: a pipeline still being made in the background is none

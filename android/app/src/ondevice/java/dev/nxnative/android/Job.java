@@ -102,6 +102,9 @@ final class Job {
         if (!shaders && !ready && !fake) j.o.put("shader_cache", new File(packDir, "shaders").getPath());
         // the code only, and the pack has no library of this APK's version: nothing to take (the pack step packs without, --optional-shaders), the shader steps are not wanted
         if (!shaders && !ready && Pack.libraryOf(packDir) == null) j.codeOnly(true);
+        // taken as it is without this version's library (Ondevice.checked: the layer builds the shaders): a code-only job, else it never counts as ready (Panel.ready) and
+        // its card stays in the place of the game's
+        if (ready && Pack.libraryProblem(packDir, r.titleId) != null) j.codeOnly(true);
         if (ready) j.o.put("state", "done");
         j.o.put("adopted", packDir.getPath());
         return j;

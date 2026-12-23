@@ -64,7 +64,20 @@ class Wiring(unittest.TestCase):
     def test_build_all_of_an_unlisted_version_builds_shaders(self):   # it asked to update the code, with the shaders switched off
         s = (OD / 'Ondevice.java').read_text(encoding='utf-8')
         self.assertIn('BuildCheck.build(p, f.r.dump).kind == BuildCheck.Kind.UNSUPPORTED', s)
-        self.assertIn('boolean code = f.build != null && !(f.unlisted && shaders && !again && !start) || again &&', s)
+        self.assertIn('boolean code = f.build != null && !(f.unlisted && f.listed && shaders && !again && !start) || again &&', s)
+
+    def test_an_unlisted_version_added_again_gets_its_card_back(self):   # removed from the list and added again, it was only offered the whole shader build
+        s = (OD / 'Ondevice.java').read_text(encoding='utf-8')
+        self.assertIn('f.listed = listed(f.r.dump, f.packDir) || listed(dump, f.packDir);', s)
+        back = s.index('if (f.unlisted && !f.listed && !again && !start && (!shaders || Pack.shadersOnDemand(')
+        self.assertIn('adopt(r, pd, false, false); return;', s[back:s.index('\n', back)])
+        self.assertLess(back, s.index('boolean code = f.build != null &&'))
+        # with no library of this version its done job has to be a code-only one: only then is it ready, which hides the job's card and gives the game its own (settings, Remove)
+        self.assertIn('return (j.codeOnly() || Pack.libraryProblem(j.pack(), j.titleId()) == null)', s)
+        self.assertIn('if (job == null || ready && listed(job))', s)
+        j = (OD / 'Job.java').read_text(encoding='utf-8')
+        adopt = j[j.index('static Job adopt('):j.index('static Job read(')]
+        self.assertIn('if (ready && Pack.libraryProblem(packDir, r.titleId) != null) j.codeOnly(true);', adopt)
 
     def test_dialog_texts(self):
         s = (MAIN / 'PrepareText.java').read_text(encoding='utf-8')

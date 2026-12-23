@@ -772,7 +772,7 @@
     <string name="settings_your_sound">صوتك</string>
     <string name="home_release_app_only">" · تطبيق الإصدار فقط"</string>
     <string name="home_not_in_this_build">غير متوفر في هذا الإصدار</string>
-    <string name="home_lossless_dll_missing">" · Lossless.dll مفقود"</string>
+    <string name="home_lossless_dll_missing">" · لا يوجد Lossless.dll صالح للاستخدام"</string>
     <string name="home_why">لماذا؟</string>
     <string name="home_shaders_need_one_update">المُظلِّلات تحتاج إلى تحديث واحد</string>
     <string name="home_nup">" (.nup)"</string>
@@ -1142,6 +1142,11 @@
     <string name="game_opacity_pct">التعتيم %1$d %%</string>
     <string name="game_dll_from">Lossless.dll من %1$s</string>
     <string name="game_dll_could_not_be_copied">تعذّر نسخ Lossless.dll من %1$s: %2$s</string>
+    <string name="game_dll_not_found">لم يُعثر على Lossless.dll (تم البحث في Documents, Documents/Emulation/bios, Switch2, Download والمجلد الرئيسي للتخزين والمجلدات فيها التي يشبه اسمها Lossless Scaling وملفات التطبيق)</string>
+    <string name="game_dll_cannot_be_used">لا يمكن استخدام Lossless.dll من %1$s: %2$s</string>
+    <string name="game_dll_cannot_be_read">لا يمكن قراءة الملف</string>
+    <string name="game_dll_lacks_shaders">تنقصه مُظلِّلات توليد الإطارات التي يحتاجها هذا التطبيق (إصدار آخر من Lossless Scaling؟)</string>
+    <string name="game_dll_earlier_copy_stays">تبقى النسخة المثبتة سابقًا قيد الاستخدام.</string>
     <string name="err_dump_has_only_switch_game">هذا التفريغ فيه لعبة Switch فقط (%1$s). يشغّل هذا الإصدار من التطبيق %2$s الخاصة بها (%3$s)، وهي البرنامج %4$s من اللعبة، وليس في هذا التفريغ. أعد تفريغ اللعبة مع ترقية Nintendo Switch 2 Edition الخاصة بها، ليحتوي التفريغ على البرنامج %4$s أيضًا، ثم أضف ذلك التفريغ.</string>
     <string name="err_app_does_not_include">هذا الإصدار من التطبيق لا يتضمن %1$s (%2$s). ثبّت إصدارًا يتضمنها.</string>
     <string name="err_this_game">هذه اللعبة</string>

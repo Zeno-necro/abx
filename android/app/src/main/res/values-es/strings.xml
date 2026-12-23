@@ -760,7 +760,7 @@
     <string name="settings_your_sound">Tu sonido</string>
     <string name="home_release_app_only">" · solo en la app de versión final"</string>
     <string name="home_not_in_this_build">No está en esta versión</string>
-    <string name="home_lossless_dll_missing">" · falta Lossless.dll"</string>
+    <string name="home_lossless_dll_missing">" · sin Lossless.dll utilizable"</string>
     <string name="home_why">¿Por qué?</string>
     <string name="home_shaders_need_one_update">Los shaders necesitan una actualización</string>
     <string name="home_nup">" (.nup)"</string>
@@ -1121,6 +1121,11 @@
     <string name="game_opacity_pct">Opacidad %1$d %%</string>
     <string name="game_dll_from">Lossless.dll de %1$s</string>
     <string name="game_dll_could_not_be_copied">No se pudo copiar Lossless.dll de %1$s: %2$s</string>
+    <string name="game_dll_not_found">No se encontró Lossless.dll (se buscó en Documents, Documents/Emulation/bios, Switch2, Download, la carpeta principal del almacenamiento, las carpetas de allí con un nombre como Lossless Scaling y los archivos de la app)</string>
+    <string name="game_dll_cannot_be_used">No se puede usar Lossless.dll de %1$s: %2$s</string>
+    <string name="game_dll_cannot_be_read">no se puede leer el archivo</string>
+    <string name="game_dll_lacks_shaders">le faltan los shaders de generación de fotogramas que necesita esta app (¿otra versión de Lossless Scaling?)</string>
+    <string name="game_dll_earlier_copy_stays">Se sigue usando la copia instalada antes.</string>
     <string name="err_dump_has_only_switch_game">Este volcado solo tiene el juego de Switch (%1$s). Esta versión de la app ejecuta su %2$s (%3$s), el programa %4$s del juego, que este volcado no contiene. Vuelve a volcar el juego con su actualización Nintendo Switch 2 Edition, para que el volcado contenga también el programa %4$s, y añade ese volcado.</string>
     <string name="err_app_does_not_include">Esta versión de la app no incluye %1$s (%2$s). Instala una versión que lo incluya.</string>
     <string name="err_this_game">este juego</string>

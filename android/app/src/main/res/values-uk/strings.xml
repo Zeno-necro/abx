@@ -804,7 +804,7 @@
     <string name="settings_your_sound">Ваш звук</string>
     <string name="home_release_app_only">" · лише для релізної версії додатка"</string>
     <string name="home_not_in_this_build">Немає в цій збірці</string>
-    <string name="home_lossless_dll_missing">" · відсутній Lossless.dll"</string>
+    <string name="home_lossless_dll_missing">" · немає придатного Lossless.dll"</string>
     <string name="home_why">Чому?</string>
     <string name="home_shaders_need_one_update">Шейдерам потрібне разове оновлення</string>
     <string name="home_nup">" (.nup)"</string>
@@ -1189,6 +1189,11 @@
     <string name="game_opacity_pct">Непрозорість %1$d %%</string>
     <string name="game_dll_from">Lossless.dll із %1$s</string>
     <string name="game_dll_could_not_be_copied">Не вдалося скопіювати Lossless.dll із %1$s: %2$s</string>
+    <string name="game_dll_not_found">Lossless.dll не знайдено (пошук у Documents, Documents/Emulation/bios, Switch2, Download, у головній папці сховища, у папках там із назвою на зразок Lossless Scaling та у файлах застосунку)</string>
+    <string name="game_dll_cannot_be_used">Lossless.dll із %1$s не можна використати: %2$s</string>
+    <string name="game_dll_cannot_be_read">файл не вдається прочитати</string>
+    <string name="game_dll_lacks_shaders">у ньому немає шейдерів генерації кадрів, потрібних цьому застосунку (інша версія Lossless Scaling?)</string>
+    <string name="game_dll_earlier_copy_stays">Раніше встановлена копія й далі використовується.</string>
     <string name="err_dump_has_only_switch_game">Цей дамп містить лише гру для Switch (%1$s). Ця версія додатка запускає її видання %2$s (%3$s), program %4$s гри, якого немає в цьому дампі. Зробіть дамп гри повторно разом з оновленням Nintendo Switch 2 Edition, щоб він містив і program %4$s, а потім додайте новий дамп.</string>
     <string name="err_app_does_not_include">Ця версія додатка не підтримує %1$s (%2$s). Встановіть збірку, яка включає цю гру.</string>
     <string name="err_this_game">цю гру</string>

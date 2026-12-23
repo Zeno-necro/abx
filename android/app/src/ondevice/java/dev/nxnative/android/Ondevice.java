@@ -822,8 +822,10 @@ final class Ondevice {
         }
 
         /** Whether the list has this job's game with its pack */
-        boolean listed(Job j) {
-            for (Game g : Game.load(a)) if (GameList.samePath(g.gameDir, j.dump().getPath()) && GameList.samePath(g.packDir, j.pack().getPath())) return true;
+        boolean listed(Job j) { return listed(j.dump(), j.pack()); }
+
+        boolean listed(File dump, File pack) {
+            for (Game g : Game.load(a)) if (GameList.samePath(g.gameDir, dump.getPath()) && GameList.samePath(g.packDir, pack.getPath())) return true;
             return false;
         }
 
@@ -865,6 +867,7 @@ final class Ondevice {
             String build;    // PackCheck.blocking: why its code cannot run with this dump (unfinished, another game build), null when it fits
             Boolean code;    // PackCheck.code: its code is this APK's rewriter's (null: cannot tell)
             boolean unlisted;   // build says only that the profile does not list this version: the pack's code is of this dump, and a rewrite would not change the answer
+            boolean listed;     // the list has this dump with that pack (removed from it and added again: no)
         }
 
         /**
@@ -905,6 +908,7 @@ final class Ondevice {
                         if (p != null && !p.simulated && p.titleId.equals(f.r.titleId)) {
                             f.pack = p;
                             f.build = PackCheck.blocking(a, p, f.r.dump);
+                            f.listed = listed(f.r.dump, f.packDir) || listed(dump, f.packDir);
                             if (f.build == null) f.code = PackCheck.code(a, p, f.r.dump);
                             else f.unlisted = p.unfinishedModule() == null && PackCheck.rewriting(a, p.dir, f.r.dump, p.titleId) == null
                                     && BuildCheck.build(p, f.r.dump).kind == BuildCheck.Kind.UNSUPPORTED;
@@ -969,9 +973,13 @@ final class Ondevice {
                 String lp = PackCheck.shaders(pd, r.titleId);
                 boolean covered = ShaderLibs.layerCovers(r.titleId, Prefs.layerEnv(a, r.titleId));   // the layer builds the shaders while the game plays: the whole set is optional
                 boolean shaders = lp != null;
-                // Build all for a version the profile does not list (prepared with Try anyway): its shaders only. Its code fits the dump, and the question about a code update
+                // Such a game removed from the list and added again: its card comes back with the pack it has, when that plays (a library, or the layer builds the shaders);
+                // else the question below. It was only offered the whole shader build, and Cancel left no card
+                String le = Prefs.layerEnv(a, r.titleId);
+                if (f.unlisted && !f.listed && !again && !start && (!shaders || Pack.shadersOnDemand(pd, r.titleId, le) || Pack.shaderLayerFills(pd, r.titleId, le))) { adopt(r, pd, false, false); return; }
+                // Build all (from its card) for a version the profile does not list (prepared with Try anyway): its shaders only. Its code fits the dump, and the question about a code update
                 // (askCode) came with the shaders switched off, so Build all built none (Mario Kart World 1.0.0). Prepare again (again) still redoes the code
-                boolean code = f.build != null && !(f.unlisted && shaders && !again && !start) || again && !Boolean.TRUE.equals(f.code);
+                boolean code = f.build != null && !(f.unlisted && f.listed && shaders && !again && !start) || again && !Boolean.TRUE.equals(f.code);
                 if (!code && !shaders) { adopt(r, pd, false, false); return; }
                 String why = (f.build != null ? f.build + "\n\n" : again && code ? Tx.s(R.string.prepare_the_pack_s_game_code_2) : "") + (lp != null ? lp + "\n\n" : "");
                 if (covered && code && shaders && Pack.libraryOf(pd) == null) {
