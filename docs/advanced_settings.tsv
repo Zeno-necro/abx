@@ -153,6 +153,8 @@ DM_MEM_RSSLOG	developer	Memory			text			both
 DM_MEM_RSSLOG_FULL	developer	Memory			text			both							
 DM_METAL_CAPTURE	internal	Diagnostics			text			both						Mac or iOS only	
 DM_METAL_HUD	internal	Game			text			both						Mac or iOS only	
+DM_MKW_DETAIL	friendly	Graphics	Detail distance	the game drops frames in races (a shorter distance draws less)	choice	Full (100)=100;Medium (75)=75;Short (50)=50;Very short (25)=25	Full (Short with Experimental performance on)	game	Models and grass turn into simpler ones closer to you, and the change can be visible.			0400C3F00006E000	slow;fps;lag		
+DM_MKW_LINES	developer	Graphics			text			both							
 DM_MODULE_ARENA	developer	Memory			text			both							
 DM_MOTION	developer	Input			text			both							
 DM_MOTION_ACC_SIGN	developer	Input			text			both							
@@ -472,6 +474,7 @@ DM_VK_ADPF_SPAN	developer	Diagnostics			text			both
 DM_VK_ADPF_TGT_PCT	developer	Graphics			text			both							
 DM_VK_AFF_ALL	developer	Diagnostics			text			both							
 DM_VK_AFF_REPLAY	developer	Diagnostics			text			both							
+DM_VK_ANISO_MAX	developer	Performance			text			both							
 DM_VK_BANDS	developer	Graphics			text			both							
 DM_VK_BAR_KEEP	developer	Diagnostics			text			both							
 DM_VK_BAR_NARROW	developer	Graphics			text			both							
@@ -805,6 +808,7 @@ DM_VK_VEGETATION	advanced	Graphics	Full vegetation		toggle			game		Game settings
 DM_VK_VIEW_LEARN	developer	Graphics			text			both							
 DM_VK_VIN_DYN	developer	Graphics			text		On where the device has it; off with Qualcomm's driver before 512.800	both							
 DM_VK_VIN_SKIP	developer	Graphics			text			both							
+DM_VK_VRS	developer	Performance			text			both							
 DM_VK_WBF_LIST	developer	Graphics			text			both							
 DM_VK_WB_FOLLOW	developer	Graphics			text			both							
 DM_VK_WORKER	developer	Graphics			text			both							

@@ -833,7 +833,7 @@ final class GameSettings {
         if (p == null) return "";
         String l = ResPresets.label(ps, rc);
         File pd = g.packDir != null ? new File(g.packDir) : null;
-        return !p.overlay() || SceneRes.overlay(packScenes(g), pd, p.id) != null ? l : l + Tx.s(R.string.game_needs_prepare_again_tail);
+        return !p.overlay() || SceneRes.atStart(g.titleId, p) || SceneRes.overlay(packScenes(g), pd, p.id) != null ? l : l + Tx.s(R.string.game_needs_prepare_again_tail);
     }
 
     /**
@@ -857,7 +857,7 @@ final class GameSettings {
             android.widget.RadioButton rb = new android.widget.RadioButton(a);
             if (k < ps.size()) {
                 ResPresets.Preset p = ps.get(k);
-                boolean missing = p.overlay() && SceneRes.overlay(rows, pd, p.id) == null;
+                boolean missing = p.overlay() && !SceneRes.atStart(g.titleId, p) && SceneRes.overlay(rows, pd, p.id) == null;
                 rb.setText(ResPresets.itemText(p, k == 0, p.id.equals(recPreset)) + (missing ? Tx.s(R.string.game_needs_prepare_again) : ""));
             } else rb.setText(Tx.s(R.string.game_advanced_for_testers_nwindow_and));
             rb.setId(k + 1);

@@ -16,6 +16,7 @@
 #include "romfs_image.h"
 #include "nup_image.h"
 #include "save_sync.h"
+#include "mkw_detail.h"
 
 // Every take-over in this file runs on the big host stack (hle_bigstack.c): path buffers are sized by PATH_MAX and one file open takes 6-7 KB of stack, while a game's save thread can have as little as 8 KB (Super Mario 3D World + Bowser's Fury)
 #undef HLE_FORCE
@@ -479,6 +480,79 @@ static Result err_res(const char *op, const char *path) {
 
 // ---------- Mount ----------
 HLE_FORCE("_ZN2nn2fs22QueryMountRomCacheSizeEPm", "fsp-srv; rom reads the host directory directly, the cache gets only the minimum size", Result, h_fs_QueryRomCache, size_t *out) { *out = 0x1000; return RES_OK; }
+// DM_MKW_DETAIL (at start; Mario Kart World; mkw_detail.h): the game's own model and grass detail distances at a percent of theirs, for fewer triangles and draws. Unset: 100, or
+// with DM_PERF_EXP 50 (25 with the 480p preset). The file the game would read (a 480p overlay's, else the dump's) is rewritten at mount into <TMPDIR>/romfs_detail, which then comes
+// first among the overlay folders; nothing of the dump or the pack changes, and no new Prepare is needed. Any failure leaves the game its own file, with a line in the log
+#ifdef DM_NUP_ZSTD
+unsigned long long ZSTD_getFrameContentSize(const void *src, size_t n);
+#define MKW_DETAIL_FILE "System/GymlArchive/general_format.Product_180.sarc.zs"
+static uint8_t *detail_read(const mount_t *m, size_t *n) {
+    char p[1024]; uint8_t *b = NULL; int64_t k;
+    if (rom_overlay_path(m, MKW_DETAIL_FILE, p, sizeof p)) {
+        int fd = open(p, O_RDONLY | O_CLOEXEC); struct stat st;
+        if (fd >= 0 && !fstat(fd, &st) && st.st_size > 0 && st.st_size < (64 << 20) && (b = malloc((size_t)st.st_size))) {
+            *n = (size_t)st.st_size; if (!romfs_image_read(fd, b, *n, 0)) { free(b); b = NULL; }
+        }
+        if (fd >= 0) close(fd);
+    } else if (m->img && (k = img_find(m->img, MKW_DETAIL_FILE)) >= 0) {
+        const img_ent *x = &m->img->e[k];
+        if (!x->type || !x->b || x->b >= (64 << 20) || !(b = malloc((size_t)x->b))) return NULL;
+        *n = (size_t)x->b;
+        if (x->flags & IMG_ENT_ZSTD) {
+            char why[320] = ""; const uint8_t *z = nup_z_get(m->img, x->a, why, sizeof why);
+            if (z) { memcpy(b, z, *n); nup_z_put(m->img, x->a); } else { free(b); b = NULL; }
+        } else if (!romfs_image_read(m->img->fd, b, *n, (off_t)x->a)) { free(b); b = NULL; }
+    }
+    return b;
+}
+static int detail_write(char *root, size_t rn, const uint8_t *d, size_t n) {
+    const char *td = getenv("TMPDIR"); char p[1100], t[1120]; if (!td || !*td || strchr(td, ':')) return 0;
+    if ((size_t)snprintf(root, rn, "%s/romfs_detail", td) >= rn) return 0;
+    mkdir(root, 0755);
+    snprintf(p, sizeof p, "%s/System", root); mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/System/GymlArchive", root); mkdir(p, 0755);
+    if ((size_t)snprintf(p, sizeof p, "%s/" MKW_DETAIL_FILE, root) >= sizeof p) return 0;
+    snprintf(t, sizeof t, "%s.new", p);
+    int fd = open(t, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644); if (fd < 0) return 0;
+    size_t o = 0; while (o < n) { ssize_t w = write(fd, d + o, n - o); if (w < 0 && errno == EINTR) continue; if (w <= 0) break; o += (size_t)w; }
+    int ok = !close(fd) && o == n && !rename(t, p);
+    if (!ok) unlink(t);
+    return ok;
+}
+static void detail_mount(const char *name) {
+    const char *ov = getenv("DM_ROMFS_OVERLAY"), *e = getenv("DM_MKW_DETAIL"), *x = getenv("DM_PERF_EXP"); size_t on = ov ? strlen(ov) : 0;
+    // DM_MKW_LINES (the launcher, for the 480p preset when the pack has no overlay for it): the scene's height in lines, set in the same file
+    const char *le = getenv("DM_MKW_LINES"); int lines = le ? atoi(le) : 0; if (lines < 240 || lines > 1440) lines = 0;
+    int pct = mkw_detail_pick(e ? atoi(e) : 0, x && atoi(x), (lines && lines <= 480) || (on >= 4 && !strcmp(ov + on - 4, "/low")));
+    PATH_LOCK();
+    mount_t *m = NULL; for (int i = 0; i < g_nmnt; i++) if (!strcmp(g_mnt[i].name, name)) { m = &g_mnt[i]; break; }
+    if (!m || strstr(m->overlay, "/romfs_detail")) return;
+    size_t zn = 0; if (pct == 100 && !lines) return;
+    uint8_t *z = detail_read(m, &zn);
+    if (!z) { if (e || lines) LOG("[RED] detail distance / scene height (DM_MKW_DETAIL, DM_MKW_LINES) not applied: no %s in this game", MKW_DETAIL_FILE); return; }
+    unsigned long long n = ZSTD_getFrameContentSize(z, zn); uint8_t *d = NULL, *out = NULL; char say[1400], root[700], all[sizeof m->overlay]; int lod = 0, grass = 0, bad = 0, res = 0;
+    const char *why = NULL;
+    if (!n || n > (128u << 20) || !(d = malloc((size_t)n))) why = "its frame names no usable size";
+    else { size_t r = ZSTD_decompress(d, (size_t)n, z, zn); if (ZSTD_isError(r) || r != n) why = "it does not decompress"; }
+    if (!why && !mkw_detail_patch(d, (size_t)n, pct, lines, &lod, &grass, &bad, &res, say, sizeof say)) why = "it has none of the values this knows";
+    if (!why && !(out = malloc(mkw_store_size((size_t)n)))) why = "out of memory";
+    if (!why) {
+        mkw_store(d, (size_t)n, out);
+        if (!detail_write(root, sizeof root, out, mkw_store_size((size_t)n))) why = "the changed copy cannot be written to the cache folder";
+        else if ((size_t)snprintf(all, sizeof all, "%s%s%s", root, m->overlay[0] ? ":" : "", m->overlay) >= sizeof all) why = "the overlay list is too long";
+        else strlcpy(m->overlay, all, sizeof m->overlay);
+    }
+    if (why) LOG("[RED] detail distance (DM_MKW_DETAIL) %d %%, scene height (DM_MKW_LINES) %d not applied: %s: %s", pct, lines, MKW_DETAIL_FILE, why);
+    else {
+        LOG("detail distance (DM_MKW_DETAIL): models and grass at %d %% of the game's distances (%d model, %d grass values changed, %d left)", pct, lod, grass, bad);
+        if (lines) LOG("%sscene height (DM_MKW_LINES) %d lines: %s", res ? "" : "[RED] ", lines, res ? "set for this start, the pack has no overlay for it" : "not applied, the file's own heights are not the ones this knows");
+        LOG("graphics config as the game has it: %s", say);
+    }
+    free(z); free(d); free(out);
+}
+#else
+static void detail_mount(const char *name) { (void)name; }
+#endif
 HLE_FORCE("_ZN2nn2fs8MountRomEPKcPvm", "fsp-srv; rom → host RomFS directory", Result, h_fs_MountRom, const char *name, void *cache, size_t sz) { dm_thread_service_request();
     (void)cache; (void)sz; char b[1024];
     Result r = mount(name, envdir("DM_ROMFS", "romfs", b, sizeof b), 1);
@@ -488,6 +562,7 @@ HLE_FORCE("_ZN2nn2fs8MountRomEPKcPvm", "fsp-srv; rom → host RomFS directory", 
             strlcpy(g_mnt[i].overlay, getenv("DM_ROMFS_OVERLAY"), sizeof g_mnt[i].overlay); break;
         }
     }
+    if (r == RES_OK) detail_mount(name);
     return r;
 }
 // SDK 19+ overloads with a program index after the name (Metroid Prime 4: Beyond; a Switch 2 Edition's program 1, which reads program 0's RomFS too: Super Mario Bros. Wonder

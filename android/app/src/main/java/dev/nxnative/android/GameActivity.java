@@ -853,8 +853,12 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 if (ov != null) {
                     env.add(SceneRes.envLine(ov)); startOverlay = rp.id;
                     env.addAll(sceneProf.resolutionEnv(rp.window, true));   // (after settingsEnv's lines: a window only this overlay gives, Profile.overlayRow)
+                } else if (SceneRes.atStart(id, rp)) {   // no overlay in the pack: the host makes it at the start, no new Prepare
+                    env.add("DM_MKW_LINES=" + rp.height); startOverlay = rp.id;
+                    env.addAll(sceneProf.resolutionEnv(rp.window, true));
                 }
-                sceneNote = SceneRes.note(rp.id, rp.label + " \u00b7 " + rp.detail(), ov);
+                sceneNote = ov == null && SceneRes.atStart(id, rp) ? "[nxlaunch] scene resolution " + rp.id + " (" + rp.label + "): DM_MKW_LINES " + rp.height + ", the pack has no overlay for it"
+                        : SceneRes.note(rp.id, rp.label + " \u00b7 " + rp.detail(), ov);
             } else if (!scenes.isEmpty()) {   // an overlay (scene_scale), or game arguments the engine takes (scene_arg: DM_GAME_ARGS_ADD, nothing in the pack)
                 File ov = SceneRes.overlay(scenes, pack.scenes, packDir, sceneName);
                 if (ov != null) env.add(SceneRes.envLine(ov));

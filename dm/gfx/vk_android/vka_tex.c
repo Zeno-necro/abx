@@ -3195,6 +3195,8 @@ static VkSampler sampler_of(const samp_par *p) {
     if (g_nsamp >= (int)g_nsamp_slots) { VRED_ONCE("more than %u distinct samplers", g_nsamp_slots); return VK_NULL_HANDLE; }
     int mip = p->minf >= NVN_MIN_FILTER_NEAREST_MIPMAP_NEAREST;
     float aniso = p->aniso > 1 ? (p->aniso < V.props.limits.maxSamplerAnisotropy ? p->aniso : V.props.limits.maxSamplerAnisotropy) : 1;
+    // DM_VK_ANISO_MAX (live: samplers made from then on; default 0, 2 with DM_PERF_EXP): the most anisotropic samples a texture read takes; 0 the game's own number
+    int amax = VKA_ENV("DM_VK_ANISO_MAX", VKA_ENV("DM_PERF_EXP", 0) ? 2 : 0); if (amax >= 1 && aniso > amax) aniso = amax;
     float bias = p->lod_bias, bl = V.props.limits.maxSamplerLodBias; if (bias > bl) bias = bl; if (bias < -bl) bias = -bl;
     int white = p->border[0] > 0.5f && p->border[3] > 0.5f, opaque = p->border[3] > 0.5f;
     VkSamplerCreateInfo ci = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,

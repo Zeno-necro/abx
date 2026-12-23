@@ -210,6 +210,27 @@ Current (2026-11-10, code and unit tests; phone check open). The launcher's Fram
 - Input: `nn::hid::GetNpadStates` is called only from `main+0x2590aa0` (16 states of history each), which nothing calls directly (a virtual call, sead's controller update), so it is not in the step loop: one read a frame, as in the game's own two-step mode; the two or three steps of a frame see the same pad state. Audio is the system's renderer, not paced by frames; with game time = real time its sounds stay in step.
 - Risks: at 20 the four 30 fps readers above take their 60 fps values (their per-frame values move at a third of the speed they would at 60, whatever they are: not identified). A cap changed in the middle of a race reaches the state's step object only at the next state. Three steps a frame is beyond the game's own range (2); the update loops any count. 15 fps (4 steps) is not offered. The time a frame owes is not measured: a frame later than its interval slows the game, as on the Switch (the parked `mkw-fixstep` branch's gate wrote the steps the time owed instead, at the cost of a rewrite of the game's code).
 
+## Fewer triangles and draws: the detail distance (Android; 1.8.0)
+
+Current (2026-12-23, code and unit test; not run on a phone yet). `DM_MKW_DETAIL` (Game settings › Advanced › Detail distance) scales the game's own `LODDistanceRatio`, and the grass's `AreaDist` and `LodDist`, in `System/GymlArchive/general_format.Product_180.sarc.zs`. The host rewrites the file when the game mounts its RomFS (`dm/host/mkw_detail.h`, `hle_fs.c` detail_mount) into the cache folder, over the pack's 480p overlay when there is one, so nothing is prepared again. Unset it is 100 %, or with Experimental performance 50 % (25 % with the 480p preset).
+
+Why this lever, from the two 0.3.3 logs of 2026-12-23:
+
+- AYN Thor (Adreno 740, 1280x720): heavy scenes have 2,900-3,500 draws a frame; the GPU takes 22-25 ms and recording 19-28 ms, about 5-8 us a draw. Both grow with the draw count.
+- Galaxy S10 (Adreno 640): at 848x480 the GPU still takes 34-59 ms for 2,000-2,900 draws (40-90 ms at 1280x720), so pixels are not its main cost; recording takes 25-32 ms.
+
+- AYN Thor again (0.3.3, 22:22): Resolution 480p, but the pack had no overlay, so the crop was 1280x720; GPU 19-22 ms, 38-45 frames a second with the cap off. The launcher now sends `DM_MKW_LINES` in that case and the host sets the scene heights in the same rewrite. The Galaxy S10, whose pack had the overlay, ran at 848x480.
+
+What others did (read 2026-12-23):
+
+- The Switch 1 demo (a modder's clips, 31 October and 1 November 2026; no code or write-up): forced low LOD and a lower render resolution, some effects missing, much of Free Roam cut, on an overclocked console. Nothing else about it is documented. Its two named methods are this setting and the 480p preset.
+- [kart-recomp](https://github.com/MIXIDtheSilly/kart-recomp) documents the file and the fields, and that the game takes the archive back as a zstd frame of stored blocks. Its other gains (descriptor sets and texture views kept, a thread for the driver's calls) are in this replay already.
+- [kartography](https://github.com/MenAtCafe/kartography/blob/main/PERFORMANCE.md) measured 47.5 for 27-32 frames a second at a render scale of 0.75 on the earlier build.
+
+Beside it, also under Experimental performance and not measured: `DM_VK_VRS` (2x1 coarse shading of the 3D passes on Turnip, where the driver has it) and `DM_VK_ANISO_MAX` (2 samples). The log's `graphics config as the game has it` line lists the config's other keys, to find further levers (shadows, effects).
+
+To measure: the same race at Detail distance 100, 50 and 25; the `replay up to frame` lines' draws and recording time, and the GPU time.
+
 ## Input lag and long frames in races (Android; 1.8.0)
 
 The user report of 2026-11-10 ("controller lags sometimes and delays inputs rarely"; Turnip Gen8 V39, Bluetooth "Wireless Controller"), from the logs in the work folder's `phone-logs/20261110-crash/` (main run `…-193905.log`):

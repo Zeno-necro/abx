@@ -110,6 +110,7 @@ run: $(B)/t_language $(B)/t_motion $(B)/t_heap_size $(B)/t_touch $(B)/t_gesture 
 	$(B)/t_android_viewmemo
 	$(B)/t_android_keepdesc
 	$(B)/t_android_nice
+	$(B)/t_mkw_detail
 	$(B)/t_dirty_hint
 	$(B)/t_android_auto
 	$(B)/t_nvn_dpool
@@ -572,6 +573,11 @@ $(B)/t_android_keepdesc: t_android_keepdesc.c $(VKA)/vka_keepdesc.h | $(B)
 run: $(B)/t_android_nice
 $(B)/t_android_nice: t_android_nice.c $(VKA)/vka_nice.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_nice.c
+# Mario Kart World's detail distance (../mkw_detail.h): the BYML floats of a SARC scaled in place, the stored zstd frame read back by the vendored decoder
+run: $(B)/t_mkw_detail
+$(B)/t_mkw_detail: t_mkw_detail.c ../mkw_detail.h | $(B)
+	$(CLANG) -O1 -w -c -o $(B)/t_mkw_detail_zstd.o ../../third_party/zstd/zstddeclib.c
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_mkw_detail.c $(B)/t_mkw_detail_zstd.o -lm
 # The dirty-page tracker's kept range for a series of page runs (../../gfx/nvn/nvn_dirty.c nvn_dirty_since_hint). The tracker's source without its host/dm.h line (dm.h needs a game
 # profile and builds only for Apple and Android): the test stands in for what it uses of it, so it also builds on Linux
 run: $(B)/t_dirty_hint
@@ -634,7 +640,7 @@ run: $(B)/t_lsfg_order
 $(B)/t_lsfg_order: t_lsfg_order.c $(VKA)/lsfg/lsfg_order.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_lsfg_order.c
 # The host tests above that build on Linux with clang alone and need no game (.github/workflows/build-apk.yml runs them for every APK; tests.yml runs all of them on macOS)
-LINUX_APK_T = t_android_gputag t_android_presentwait t_android_viewmemo t_android_keepdesc t_android_nice t_dirty_hint t_lsfg_pacer t_lsfg_order
+LINUX_APK_T = t_android_gputag t_android_presentwait t_android_viewmemo t_android_keepdesc t_android_nice t_dirty_hint t_lsfg_pacer t_lsfg_order t_mkw_detail
 .PHONY: apk-host-tests
 apk-host-tests: $(addprefix $(B)/,$(LINUX_APK_T))
 	for t in $(LINUX_APK_T); do $(B)/$$t || exit 1; done
