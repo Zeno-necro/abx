@@ -312,6 +312,7 @@ typedef struct vka_img {
     struct vks_img *rs; uint32_t rs_tw, rs_th, bfloor; uint64_t va, bneed;
     void *views;             // the image views made of it (vka_view)
     uint64_t vstamp;         // a new number at its creation and whenever img, views or what the views show (vmin) changes (vka_tex.c vstamp_new): the recording memo asks an old entry again by it (vka_viewmemo.h)
+    uint8_t viewed;          // 1: a shader view of it was made, or it was copied from; 2: it has a slot in the texture pool (DM_VK_RATE_SKIP)
     vkfl fl;                 // its format list (vka_fmtlist.h, vka_tex.c img_create): the formats its views may take besides its own; taken whole when the image is remade in place
     uint8_t mode;            // its content at first use (vka_tex.c ST_ZERO / ST_FILL / ST_TRACK)
     uint8_t pool_fit;        // its memory requirements fit its storage in the pool (vka_tex_alias_stats): type, size and alignment
@@ -408,6 +409,7 @@ void vka_gp_note(char k, uint64_t key, uint64_t pkey, uint64_t work);   // DM_VK
 void vka_gp_part(VkCommandBuffer cb);
 void vka_gp_sub_begin(VkCommandBuffer cb, uint64_t frame);
 void vka_gp_commit(VkCommandBuffer cb, uint64_t fence);
+int vka_gp_want(uint64_t frame);   // DM_VK_PASS_CENSUS: this frame is, or is about to be, a timed one (recorded without the encoder thread). Called once at each submission's start
 void vka_gp_sub_frame(uint64_t f);
 void vka_img_barrier(VkCommandBuffer cb, VkImage img, VkImageAspectFlags aspect, VkImageLayout from, VkImageLayout to);
 // NVN2's DLSS stand-in upscalers (vka_dlss.c): mode 2 = FSR 1 with the jitter taken out, 3 = Snapdragon GSR2 3-pass; writes the output rectangle of d (level dl) from
@@ -605,6 +607,8 @@ void vka_clear_outside(const vka_pclear *c);         // the clear on the image, 
 int vka_rp_clear(const p_set_rt *rt, int has_rt, const vka_dstate *d, const vka_pclear *c);
 void vka_draw(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const p_draw *dw, const p_draw_idx *di);
 void vka_dispatch(vka_dstate *d, const p_dispatch *dp);
+int vka_rate_draw(const vka_dstate *d, const p_set_rt *rt, int has_rt); extern uint64_t vka_rate_n; void vka_rate_stats(char *b, size_t n, double frames);
+int vka_tex_serial_viewed(uint64_t serial);
 // Whether the game is a Switch 2 one (NVN2: its compute reads the group counts at c0 + DMSH_C0_DISPATCH_NVN2): dm_sdk_ounce() unless set (the replayer sets it from the capture)
 int vka_nvn2(void);
 void vka_set_nvn2(int on);

@@ -3392,6 +3392,7 @@ static void write_tex(int id, VkCommandBuffer cb, VkWriteDescriptorSet *w, VkDes
         if (view == g_null_view) g_pfb_st[id] |= PFB_NULL; else g_pfb_st[id] &= (uint8_t)~PFB_NULL;
         if (want && im) { g_pfb_made++; g_pfb_made_b += im->bytes; if (g_pfb_st[id] & PFB_MADE) g_pfb_again++; g_pfb_st[id] |= PFB_MADE; }   // (again: an ID whose image a read made before, evicted since)
     }
+    if (im && view != g_null_view) im->viewed |= 2;   // (which slots a shader reads is not known here: one in the pool counts as read, DM_VK_RATE_SKIP)
     im_unhold_locked(im);
     if (im && e->img && !stand_left) { pthread_mutex_unlock(&g_tmu); vka_img_written(im); pthread_mutex_lock(&g_tmu); }   // an image registration: shaders write it (vka_tex_id_view)
     *ii = (VkDescriptorImageInfo){VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_GENERAL};
@@ -3450,6 +3451,9 @@ int vka_tex_id_in_pass(int id) {
     if (id < g_ntreg && g_treg[id].t.serial) { smap_ent *e = map_get(g_treg[id].t.serial); if (e && e->im && in_fb(e->im)) r = e->im->f.kind >= 3 ? 2 : 1; }
     pthread_mutex_unlock(&g_tmu);
     return r;
+}
+int vka_tex_serial_viewed(uint64_t s) {
+    pthread_mutex_lock(&g_tmu); smap_ent *e = map_get(s); int r = e && e->im && e->im->viewed; pthread_mutex_unlock(&g_tmu); return r;
 }
 // The memo's table, its entries and their checks: vka_viewmemo.h
 static vmemo g_vm[VKVM_SETS][2]; static struct { int id; uint32_t ver; VkSampler s; } g_sm[512];
@@ -3655,7 +3659,7 @@ static VkImageView id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage,
     pthread_mutex_unlock(&g_tmu);
     pool_use(1); g_first_sampled = !storage; vka_img *im = treg_dead(id, &e) ? NULL : vka_tex_get(&e.t, cb); g_first_sampled = 0; pool_use(0);
     if (!im) return VK_NULL_HANDLE;
-    pthread_mutex_lock(&g_tmu); im->holds++; pthread_mutex_unlock(&g_tmu);
+    pthread_mutex_lock(&g_tmu); im->holds++; im->viewed |= 1; pthread_mutex_unlock(&g_tmu);
     int vt = dim_view_type(dim);
     if (vt < 0) { pthread_mutex_lock(&g_tmu); im_unhold_locked(im); pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE; }
     if (((dim & DMSH_VK_DIM_MS) != 0) != (im->samples > 1)) { pthread_mutex_lock(&g_tmu); im_unhold_locked(im); pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE; }

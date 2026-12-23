@@ -161,6 +161,9 @@ static VkPipelineCache g_pc; static char g_pc_path[1024], g_pw_path[1100]; stati
 static uint64_t g_ngfx, g_ncs, g_nfail, g_ncs_over, g_create_ns, g_frame_made;   // all pipelines made (frame path, background and prewarm); g_frame_made / g_create_ns: on the frame path only
 static uint64_t g_probe_hit, g_probe_miss, g_probe_miss_ns;          // GPL: the cache-only try before a link (VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT)
 static _Atomic uint64_t g_save_ns_total, g_hy_draws, g_pw_wait_ns;
+// DM_VK_PCACHE_SLOW_HOLD (live; default: on with DM_PERF_EXP): no periodic save while frames are long, whatever makes them long, at most 600 s after the last save
+static _Atomic int g_slow_hold; static _Atomic uint64_t g_save_cost_ns;
+static int pc_slow_on(void) { return VKA_ENV("DM_VK_PCACHE_SLOW_HOLD", VKA_ENV("DM_PERF_EXP", 0)) != 0; }
 static void pw_load(void); static void pw_start(void); static int pw_save(void);
 static void *saver_main(void *a);
 static int spec_held(void); static uint64_t pso_fg_made(void);   // (defined with the speculative hold and the asynchronous threads, below)
@@ -262,6 +265,7 @@ static int save_mmap(const char *tmp, size_t *pn, VkResult *pgr) {
     if (ok && gr == VK_SUCCESS && msync(m, ml, MS_SYNC)) ok = 0;
     if (m != MAP_FAILED) munmap(m, ml);
     if (ok && gr == VK_SUCCESS && (ftruncate(fd, (off_t)n) || fsync(fd))) ok = 0;
+    if (ok && gr == VK_SUCCESS && pc_slow_on()) (void)posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);   // (written: its pages leave the memory now)
     if (close(fd)) ok = 0;
     if (!ok || gr != VK_SUCCESS) { unlink(tmp); n = 0; }
     *pgr = gr; *pn = n;
@@ -310,6 +314,7 @@ static void save_now(void) {
     }
     int keys = pw_save();
     uint64_t dt = now_ns() - t; atomic_fetch_add(&g_save_ns_total, dt);
+    if (saved) atomic_store(&g_save_cost_ns, dt);
     if (saved || keys > 0) VLOG("pipeline cache: %zu bytes written to %s%s (%llu pipelines made this run), prewarm list %d keys, %.0f ms (on the saver thread)", n, g_pc_path[0] ? g_pc_path : "(none)",
                                 mapped ? " through a file mapping" : "", (unsigned long long)made, keys, dt / 1e6);
 }
@@ -348,7 +353,9 @@ void vka_pso_save(int force) {
         if (force == 0 && qmade != q_seen) { q_seen = qmade; q_seen_ns = t; if (!q_since) q_since = t; }
         if (made == g_saved_at) { atomic_store(&slow_t, 0); return; }
         if (hold) {
-            int held = spec_held();
+            if (force == 0 && !q_since) q_since = t;   // (something to save: the clock of the longest wait runs)
+            uint64_t sb = g_save_ns ? g_save_ns : q_since;
+            int held = spec_held() || (pc_slow_on() && atomic_load(&g_slow_hold) && sb && t - sb < 600000000000ull);
             if (f == 2 && held) { uint64_t z = 0; atomic_compare_exchange_strong(&slow_t, &z, t); }
             uint64_t st = atomic_load(&slow_t);
             if (st && (!held || t - st >= 60000000000ull)) { f = 2; atomic_store(&slow_t, 0); }   // the deferred slow pipeline's save: due now
@@ -356,6 +363,10 @@ void vka_pso_save(int force) {
         }
         int s = f == 2 ? VKA_ENV("DM_VK_PCACHE_SAVE_SLOW_S", 3) : VKA_ENV("DM_VK_PCACHE_SAVE_S", 20); if (s < 1) s = 1;
         if (t - g_save_ns < (uint64_t)s * 1000000000ull) return;
+        if (f == 0 && g_save_ns && pc_slow_on()) {   // about 0.5 % of the time saving at most; this rule never waits over 120 s
+            uint64_t gap = atomic_load(&g_save_cost_ns) * 200; if (gap > 120000000000ull) gap = 120000000000ull;
+            if (t - g_save_ns < gap) return;
+        }
         if (f == 0) {
             int qm = VKA_ENV("DM_VK_PCACHE_QUIET_MS", 2000), qx = VKA_ENV("DM_VK_PCACHE_QUIET_MAX_S", -12345);   // (unset: 120 s, 600 s with the load hold and the RAM saver)
             if (qx == -12345) qx = hold && VKA_ENV("DM_VK_RAM_SAVER", 0) >= 1 ? 600 : 120;
@@ -976,9 +987,24 @@ static void spec_hold_set(int on, double avg_ms, double budget_ms, uint64_t fram
     else VLOG("speculative pipeline compiles go on (%s) after %.1f s held: replay worker busy %.1f ms a frame on average; %llu optimizer jobs queued (DM_VK_SPEC_HOLD)",
               why, (t - atomic_load(&g_spec_hold_t0)) / 1e9, avg_ms, q);
 }
+static void slow_hold_tick(uint64_t busy_ns, uint64_t frame_ns) {   // replay worker only, once a present
+    static double fa, ba; static uint64_t ok_since; static int nlog;
+    if (!pc_slow_on()) { atomic_store(&g_slow_hold, 0); fa = ba = 0; ok_since = 0; return; }
+    double f = frame_ns > 200000000ull ? 200e6 : (double)frame_ns, b = busy_ns > 200000000ull ? 200e6 : (double)busy_ns;
+    fa += (f - fa) / 30; ba += (b - ba) / 30;
+    if (fa > 40e6 && ba > 10e6) {
+        ok_since = 0;
+        if (!atomic_exchange(&g_slow_hold, 1) && nlog++ < 64) VLOG("pipeline cache saves held: frames %.1f ms, replay busy %.1f ms (DM_VK_PCACHE_SLOW_HOLD)", fa / 1e6, ba / 1e6);
+    } else if (fa < 36e6 || ba < 6e6) {
+        uint64_t t = now_ns();
+        if (!ok_since) ok_since = t;
+        else if (t - ok_since > 5000000000ull && atomic_exchange(&g_slow_hold, 0) && nlog++ < 64) VLOG("pipeline cache saves go on: frames %.1f ms, replay busy %.1f ms", fa / 1e6, ba / 1e6);
+    } else ok_since = 0;
+}
 // Once per present, from the replay worker (vka_worker.c): the time it was busy since the last present, and the time between the two presents
 void vka_pso_frame_load(uint64_t busy_ns, uint64_t frame_ns) {
     static double avg; static int n; static uint64_t low_since;
+    slow_hold_tick(busy_ns, frame_ns);
     if (!spec_hold_mode()) { if (atomic_load(&g_spec_hold)) spec_hold_set(0, avg / 1e6, 0, frame_ns, "DM_VK_SPEC_HOLD=0"); avg = 0; n = 0; low_since = 0; return; }
     double b = (double)busy_ns;
     if (n < 30) { avg = (avg * n + b) / (n + 1); n++; } else avg += (b - avg) / 30.0;

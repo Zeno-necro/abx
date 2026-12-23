@@ -530,11 +530,11 @@ static void detail_mount(const char *name) {
     size_t zn = 0; if (pct == 100 && !lines) return;
     uint8_t *z = detail_read(m, &zn);
     if (!z) { if (e || lines) LOG("[RED] detail distance / scene height (DM_MKW_DETAIL, DM_MKW_LINES) not applied: no %s in this game", MKW_DETAIL_FILE); return; }
-    unsigned long long n = ZSTD_getFrameContentSize(z, zn); uint8_t *d = NULL, *out = NULL; char say[1400], root[700], all[sizeof m->overlay]; int lod = 0, grass = 0, bad = 0, res = 0;
-    const char *why = NULL;
+    unsigned long long n = ZSTD_getFrameContentSize(z, zn); uint8_t *d = NULL, *out = NULL; size_t sayn = 24 << 10; char *say = malloc(sayn), root[700], all[sizeof m->overlay]; int lod = 0, grass = 0, bad = 0, res = 0;
+    const char *why = NULL; if (say) say[0] = 0;
     if (!n || n > (128u << 20) || !(d = malloc((size_t)n))) why = "its frame names no usable size";
     else { size_t r = ZSTD_decompress(d, (size_t)n, z, zn); if (ZSTD_isError(r) || r != n) why = "it does not decompress"; }
-    if (!why && !mkw_detail_patch(d, (size_t)n, pct, lines, &lod, &grass, &bad, &res, say, sizeof say)) why = "it has none of the values this knows";
+    if (!why && !mkw_detail_patch(d, (size_t)n, pct, lines, &lod, &grass, &bad, &res, say, say ? sayn : 0)) why = "it has none of the values this knows";
     if (!why && !(out = malloc(mkw_store_size((size_t)n)))) why = "out of memory";
     if (!why) {
         mkw_store(d, (size_t)n, out);
@@ -546,9 +546,14 @@ static void detail_mount(const char *name) {
     else {
         LOG("detail distance (DM_MKW_DETAIL): models and grass at %d %% of the game's distances (%d model, %d grass values changed, %d left)", pct, lod, grass, bad);
         if (lines) LOG("%sscene height (DM_MKW_LINES) %d lines: %s", res ? "" : "[RED] ", lines, res ? "set for this start, the pack has no overlay for it" : "not applied, the file's own heights are not the ones this knows");
-        LOG("graphics config as the game has it: %s", say);
+        for (const char *s = say ? say : ""; *s;) {   // in pieces a log line holds, cut after a comma or a semicolon
+            size_t k = strlen(s);
+            if (k > 900) { k = 900; while (k > 1 && s[k - 1] != ',' && s[k - 1] != ';') k--; if (k <= 1) k = 900; }
+            LOG("graphics config as the game has it: %.*s", (int)k, s);
+            s += k; while (*s == ' ') s++;
+        }
     }
-    free(z); free(d); free(out);
+    free(z); free(d); free(out); free(say);
 }
 #else
 static void detail_mount(const char *name) { (void)name; }

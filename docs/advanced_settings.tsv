@@ -659,6 +659,8 @@ DM_VK_OVERLAY	developer	Graphics			text			both
 DM_VK_PACE_LOG	developer	Diagnostics			text			both							
 DM_VK_PACE_PROF	developer	Diagnostics			text			both							
 DM_VK_PARTLOG	developer	Diagnostics			text			both							
+DM_VK_PASS_CENSUS	developer	Diagnostics			text			both							
+DM_VK_PASS_CENSUS_MIN	developer	Diagnostics			text			both							
 DM_VK_PASS_CLEARS	developer	Graphics			text			both							
 DM_VK_PASS_KEEP	developer	Graphics			text			both							
 DM_VK_PCACHE	developer	Diagnostics			text			both							
@@ -669,6 +671,7 @@ DM_VK_PCACHE_QUIET_MAX_S	developer	Memory			text			both
 DM_VK_PCACHE_QUIET_MS	developer	Memory			text			both							
 DM_VK_PCACHE_SAVE_S	developer	Memory			text			both							
 DM_VK_PCACHE_SAVE_SLOW_S	developer	Memory			text			both							
+DM_VK_PCACHE_SLOW_HOLD	developer	Performance			text			both							
 DM_VK_PFB_SPV_DIR	internal	Diagnostics			text			both						test harness	
 DM_VK_PICTURE_ASPECT	developer	Graphics			text			both							
 DM_VK_PICTURE_SIZE	developer	Graphics			text			both							
@@ -717,6 +720,7 @@ DM_VK_RANGE_WATCH	developer	Diagnostics			text			both
 DM_VK_RANGE_WATCH_FRAMES	developer	Diagnostics			text			both							
 DM_VK_RANGE_WATCH_FROM	developer	Diagnostics			text			both							
 DM_VK_RANGE_WATCH_LINES	developer	Diagnostics			text			both							
+DM_VK_RATE_SKIP	developer	Performance			text			both							
 DM_VK_RC_LOG	developer	Diagnostics			text			both							
 DM_VK_RC_LOG_FROM	developer	Diagnostics			text			both							
 DM_VK_RC_QUERY_MEM	developer	Diagnostics			text			both							

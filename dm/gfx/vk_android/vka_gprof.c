@@ -19,7 +19,7 @@
 enum { NQ = 8192, DESC = 96 };   // NQ: room for DM_VK_GPUPROF_SPLIT=1 over a frame of ~4,000 draws
 enum { NK = 4 };
 typedef struct { char k; uint64_t key, pkey; uint32_t n; uint64_t work; } gp_key;   // k: 'v' vertex draw, 'm' mesh draw, 'c' dispatch
-typedef struct { uint32_t nv, nm, nc, nk; gp_key key[NK]; } gp_what;
+typedef struct { uint32_t nv, nm, nc, nk, tiny; gp_key key[NK]; } gp_what;   // tiny: direct vertex draws of at most 192 vertices or indices, instances counted
 typedef struct { const char *file; int line; int kind; uint64_t draws, passes, ops; char desc[DESC]; gp_what w; } gp_mark;   // kind: 0 barrier, 1 submission start, 2 part start, 3 commit
 static gp_mark g_m[NQ]; static int g_n;
 static VkQueryPool g_qp; static int g_ok = -1; static double g_tick_ns;
@@ -28,6 +28,7 @@ static int g_state;                     // 0 idle, 1 recording the profiled fram
 static uint64_t g_frame, g_last_frame, g_fence; static VkCommandBuffer g_cb;
 static char g_pass[DESC]; static int g_pass_new;   // the last pass opened (vka_gp_pass), taken by the next mark
 static uint64_t g_sub_frame; static int g_sub_frame_set;
+static int g_cen_n; static uint64_t g_cen_f, g_cen_d, g_cen_arm = UINT64_MAX, g_cen_last;
 int vka_gp_active;                      // marks are taken (read by vka_barrier)
 static int g_split;                     // DM_VK_GPUPROF_SPLIT of the profiled frame
 int vka_gp_split(void) { return vka_gp_active ? g_split : 0; }
@@ -35,6 +36,7 @@ static gp_what g_w;                     // what the open step recorded so far
 void vka_gp_note(char k, uint64_t key, uint64_t pkey, uint64_t work) {
     if (!vka_gp_active) return;
     if (k == 'm') g_w.nm++; else if (k == 'c') g_w.nc++; else g_w.nv++;
+    if (k == 'v' && work && work <= 192) g_w.tiny++;
     uint32_t i = 0; while (i < g_w.nk && !(g_w.key[i].k == k && g_w.key[i].key == key && g_w.key[i].pkey == pkey)) i++;
     if (i == g_w.nk) { if (g_w.nk == NK) return; g_w.key[g_w.nk++] = (gp_key){k, key, pkey, 0, 0}; }
     g_w.key[i].n++; g_w.key[i].work += work;
@@ -104,6 +106,23 @@ static void report(void) {
             VLOG("gpu prof: step #%d %.3f ms: %s:%d, %llu draws, %llu ops%s%s%s", s[k].i, s[k].ms, b->file, b->line, (unsigned long long)(b->draws - a->draws),
                  (unsigned long long)(b->ops - a->ops), b->desc[0] ? "; pass " : "", b->desc, ws); }
     if (g_split) split_report(s, ns);   // the steps still in GPU order
+    {   // by pass shape (size, formats, C = cleared at its begin): passes, draws, small draws, time
+        static struct { const char *d; int n; uint32_t dr, tiny; double ms; } p[64]; int np = 0;
+        for (int k = 0; k < ns; k++) {
+            const gp_mark *m = &g_m[s[k].i]; if (!m->desc[0]) continue;
+            int j = 0; while (j < np && strcmp(p[j].d, m->desc)) j++;
+            if (j == np) { if (np == 64) continue; p[np].d = m->desc; p[np].n = 0; p[np].dr = p[np].tiny = 0; p[np].ms = 0; np++; }
+            p[j].n++; p[j].dr += m->w.nv + m->w.nm; p[j].tiny += m->w.tiny; p[j].ms += s[k].ms;
+        }
+        for (int a = 0; a < np; a++) {
+            int top = a; for (int c = a + 1; c < np; c++) if (p[c].ms > p[top].ms) top = c;
+            typeof(p[0]) x = p[a]; p[a] = p[top]; p[top] = x;
+            VLOG("pass census: %s: %d passes, %u draws (%u of at most 192 vertices or indices), %.2f ms", p[a].d, p[a].n, p[a].dr, p[a].tiny, p[a].ms);
+        }
+        if (g_cen_n == 1 && g_frame == g_cen_arm)   // once: the passes and dispatches in order
+            for (int k = 0; k < ns; k++) { const gp_mark *m = &g_m[s[k].i]; if (m->desc[0] || m->w.nc)
+                VLOG("pass order: #%d %s, %u draws, %u dispatches, %.3f ms", s[k].i, m->desc[0] ? m->desc : "(no pass)", m->w.nv + m->w.nm, m->w.nc, s[k].ms); }
+    }
     qsort(s, (size_t)ns, sizeof *s, by_ms);
     for (int k = 0; k < ns && k < 16; k++) {
         const gp_mark *a = &g_m[s[k].i - 1], *b = &g_m[s[k].i];
@@ -133,6 +152,19 @@ static void report(void) {
     for (int j = 0; j < nsite && ln < sizeof line; j++) ln += (size_t)snprintf(line + ln, sizeof line - ln, " %s:%d %dx %.2fms;", site[j].f, site[j].l, site[j].n, site[j].ms);
     VLOG("gpu prof: by site:%s", line);
 }
+// DM_VK_PASS_CENSUS=n (live; default 3 with DM_PERF_EXP, else 0): n frames a run timed as DM_VK_GPUPROF does, at least 1800 frames apart, each after a frame of
+// DM_VK_PASS_CENSUS_MIN (1500) draws or more (a race, not a menu)
+int vka_gp_want(uint64_t f) {
+    if (g_sub_frame_set) f = g_sub_frame;
+    if (g_state == 1) return f == g_frame;            // the timed frame's later submissions
+    if (f == g_cen_arm) return 1;
+    int n = VKA_ENV("DM_VK_PASS_CENSUS", VKA_ENV("DM_PERF_EXP", 0) ? 3 : 0);
+    if (n <= 0 || f == g_cen_f) return 0;
+    uint64_t d, sk, di, pi; vka_draw_stats(&d, &sk, &di, &pi);
+    uint64_t last = d - g_cen_d; int next = f == g_cen_f + 1; g_cen_d = d; g_cen_f = f;
+    if (g_state || g_cen_n >= n || !next || last < (uint64_t)VKA_ENV("DM_VK_PASS_CENSUS_MIN", 1500) || (g_cen_last && f < g_cen_last + 1800)) return 0;
+    g_cen_arm = g_cen_last = f; g_cen_n++; return 1;
+}
 // mtl_sub_begin, after the command buffer begins: arms the profile at a new frame, reports a finished one
 void vka_gp_sub_begin(VkCommandBuffer cb, uint64_t frame) {
     if (g_sub_frame_set) frame = g_sub_frame;
@@ -140,8 +172,8 @@ void vka_gp_sub_begin(VkCommandBuffer cb, uint64_t frame) {
     if (g_state == 1 && frame != g_frame) { g_state = 2; vka_gp_active = 0; g_cb = VK_NULL_HANDLE; }
     if (g_state == 2 && vka_done() >= g_fence) { report(); g_state = 0; }
     if (g_state == 0) {
-        int every = VKA_ENV("DM_VK_GPUPROF", 0);
-        if (every <= 0 || frame == g_frame || (g_last_frame && frame < g_last_frame + (uint64_t)every) || !init()) return;
+        int every = VKA_ENV("DM_VK_GPUPROF", 0), cen = frame == g_cen_arm;
+        if (frame == g_frame || (!cen && (every <= 0 || (g_last_frame && frame < g_last_frame + (uint64_t)every))) || !init()) return;
         g_state = 1; g_frame = g_last_frame = frame; g_n = 0; vka_gp_active = 1; g_pass_new = 0; memset(&g_w, 0, sizeof g_w);
         g_split = VKA_ENV("DM_VK_GPUPROF_SPLIT", 0); if (g_split < 0) g_split = 0;
         g_reset(cb, g_qp, 0, NQ);

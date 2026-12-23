@@ -20,8 +20,13 @@ static inline int mkw_detail_pick(int env, int exp, int low) {
     return !exp ? 100 : low ? 25 : 50;
 }
 
-typedef struct { uint8_t *d; size_t base, size; const char *member; uint32_t keys, nkeys; int kind; size_t *at; size_t n, cap; int lod, grass, bad; char *say; size_t sayn; int budget; int res, under; size_t rat[32]; int nres, resbad; } mkw_dt;
-enum { MKW_DT_GFX = 1, MKW_DT_GRASS = 2 };
+typedef struct { uint8_t *d; size_t base, size; const char *member; uint32_t keys, nkeys; int kind; size_t *at; size_t n, cap; int lod, grass, bad; char *say; size_t sayn; int budget; int res, under; size_t rat[32]; int nres, resbad, cut; } mkw_dt;
+enum { MKW_DT_GFX = 1, MKW_DT_GRASS = 2, MKW_DT_LOOK = 3 };   // LOOK: named in the log only, nothing in it is changed (lod, grass and res each test their own kind)
+static int mkw_look(const char *s) {   // a member whose name says it sets shadows or a screen effect
+    static const char *const w[] = {"Shadow", "Bloom", "AmbientOcclusion", "SSAO", "DepthOfField", "MotionBlur", "Reflect", "CubeMap", "Cubemap", "LightShaft", "PostEffect"};
+    for (size_t i = 0; i < sizeof w / sizeof *w; i++) if (strstr(s, w[i])) return 1;
+    return 0;
+}
 
 static inline uint32_t mkw_u32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 static inline uint32_t mkw_u24(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16; }
@@ -35,12 +40,14 @@ static const char *mkw_key(const mkw_dt *t, uint32_t k) {
     return s < t->size && memchr(b + s, 0, t->size - s) ? (const char *)b + s : "";
 }
 static void mkw_say(mkw_dt *t, const char *key, uint8_t type, uint32_t w) {
-    if (!t->say || t->kind != MKW_DT_GFX || !*key) return;
-    size_t l = strlen(t->say); if (l + 96 > t->sayn) return;
+    if (!t->say || t->kind == MKW_DT_GRASS || !*key) return;
+    size_t l = strlen(t->say); if (l + 96 > t->sayn) { t->cut++; return; }
+    const char *sep = !l ? "" : t->say[l - 1] == ']' ? " " : ", ";
     float f; memcpy(&f, &w, 4);
-    if (type == 0xD2) snprintf(t->say + l, t->sayn - l, "%s%.60s=%g", l ? ", " : "", key, f);
-    else if (type == 0xD0) snprintf(t->say + l, t->sayn - l, "%s%.60s=%s", l ? ", " : "", key, w ? "true" : "false");
-    else if (type == 0xD1 || type == 0xD3) snprintf(t->say + l, t->sayn - l, "%s%.60s=%d", l ? ", " : "", key, (int32_t)w);
+    if (type == 0xD2) snprintf(t->say + l, t->sayn - l, "%s%.60s=%g", sep, key, f);
+    else if (type == 0xD0) snprintf(t->say + l, t->sayn - l, "%s%.60s=%s", sep, key, w ? "true" : "false");
+    else if (type == 0xD1 || type == 0xD3) snprintf(t->say + l, t->sayn - l, "%s%.60s=%d", sep, key, (int32_t)w);
+    else snprintf(t->say + l, t->sayn - l, "%s%.60s=(type %02x)", sep, key, type);   // a string or a 64-bit value: named only
 }
 // One value: key is its own dictionary key, or (listed) that of the list it is in
 static void mkw_value(mkw_dt *t, const char *key, int listed, uint8_t type, size_t at, float mul, int depth);
@@ -96,16 +103,21 @@ static int mkw_detail_patch(uint8_t *d, size_t size, int pct, int lines, int *lo
         const uint8_t *e = d + hl + 12 + 16 * i; uint32_t attr = mkw_u32(e + 4); size_t s = mkw_u32(e + 8), z = mkw_u32(e + 12), nm = names + 4 * (size_t)(attr & 0xFFFFFF);
         if (!(attr >> 24) || nm >= data || !memchr(d + nm, 0, data - nm) || s > z || z > size - data || z - s < 16) continue;
         const char *name = (const char *)d + nm;
-        t.kind = strstr(name, "GamePerformanceGraphicsConfigGParam/") ? MKW_DT_GFX : strstr(name, "ProceduralGrassLodDistanceParam/") ? MKW_DT_GRASS : 0;
+        t.kind = strstr(name, "GamePerformanceGraphicsConfigGParam/") ? MKW_DT_GFX : strstr(name, "ProceduralGrassLodDistanceParam/") ? MKW_DT_GRASS : mkw_look(name) ? MKW_DT_LOOK : 0;
         const uint8_t *b = d + data + s;
         if (!t.kind || b[0] != 'Y' || b[1] != 'B') continue;
         t.res = lines > 0 && t.kind == MKW_DT_GFX && strstr(name, "30_Extendted.") != NULL;   // the config the 480p preset's overlay changes too (the game's spelling)
         t.base = data + s; t.size = z - s; t.keys = mkw_u32(b + 4); t.nkeys = 0; t.budget = 4096;
         if (!mkw_in(t.keys, 4, t.size) || b[t.keys] != 0xC2) continue;
         t.nkeys = mkw_u24(b + t.keys + 1);
+        if (t.say && t.kind != MKW_DT_GRASS) {
+            const char *sl = strrchr(name, '/'); size_t l = strlen(t.say);
+            if (l + 96 > t.sayn) t.cut++; else snprintf(t.say + l, t.sayn - l, "%s[%.60s]", l ? "; " : "", sl ? sl + 1 : name);
+        }
         mkw_node(&t, mkw_u32(b + 12), "", pct / 100.0f, 0);
     }
     if (!t.resbad) for (int i = 0; i < t.nres; i++) { uint8_t *p = d + t.rat[i]; p[0] = (uint8_t)lines; p[1] = (uint8_t)(lines >> 8); p[2] = p[3] = 0; }
+    if (t.say && t.cut) { size_t l = strlen(t.say); snprintf(t.say + l, t.sayn - l, "; +%d more", t.cut); }
     free(t.at); *lod = t.lod; *grass = t.grass; *bad = t.bad; *res = t.resbad ? 0 : t.nres;
     return t.lod + t.grass + *res;
 }

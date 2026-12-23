@@ -1478,12 +1478,25 @@ static const tex_t *tex_snap(void *rec_, size_t off, int k, const NVNtexture *t,
     }
     return s;
 }
+// The shading-rate image the game binds: the replay shades without it, so on Android the draws that make it are left out (vka_draw.c DM_VK_RATE_SKIP)
+static _Atomic uintptr_t g_rate_p[4]; static _Atomic unsigned g_rate_n;
+// The argument is only compared as a number (its signature is not verified), never read
+NVN_NOPROTO(nvnCommandBufferBindShadingRateImage, void, NVNcommandBuffer *c, const void *t) {
+    (void)c; uintptr_t p = (uintptr_t)t; if (!p) return;
+    for (int i = 0; i < 4; i++) if (atomic_load_explicit(&g_rate_p[i], memory_order_relaxed) == p) return;
+    atomic_store(&g_rate_p[atomic_fetch_add(&g_rate_n, 1) & 3], p);
+}
 NVN(nvnCommandBufferSetRenderTargets, void, NVNcommandBuffer *c, int n, const NVNtexture *const *ct, const NVNtextureView *const *cv,
     const NVNtexture *dt, const NVNtextureView *dv) {
     if (n < 0 || n > 8) { LOG("[RED] SetRenderTargets count %d", n); n = n < 0 ? 0 : 8; }
     p_set_rt *r = REC_SNAP(c, OP_SET_RT, p_set_rt, n + 1); r->n = n;
     for (int i = 0; i < n; i++) { r->color[i] = ct ? tex_snap(r, SNAP_OFF(p_set_rt), i, ct[i], (uint64_t)__builtin_return_address(0)) : NULL; copy_view(&r->cview[i], &r->has_cview[i], cv ? cv[i] : NULL); }
     r->depth = tex_snap(r, SNAP_OFF(p_set_rt), n, dt, (uint64_t)__builtin_return_address(0)); copy_view(&r->dview, &r->has_dview, dv);
+#if defined(__ANDROID__)
+    if (n == 1 && !dt && ct && ct[0] && r->color[0] && r->color[0]->magic == MAGIC('T', 'E', 'X', 0))
+        for (int i = 0; i < 4; i++) if (atomic_load_explicit(&g_rate_p[i], memory_order_relaxed) == (uintptr_t)ct[0]) {
+            void vka_rate_note(uint64_t serial); vka_rate_note(r->color[0]->serial); break; }
+#endif
 }
 NVN(nvnCommandBufferClearColor, void, NVNcommandBuffer *c, int index, const float *rgba, int mask) {
     p_clear_color *r = REC(c, OP_CLEAR_COLOR, p_clear_color); r->index = index; r->mask = mask; memcpy(r->rgba, rgba, 16);
@@ -1842,7 +1855,6 @@ static const char *const g_nops[] = {
     "nvnCommandBufferInsertDebugMarkerStatic",
     "nvnCommandBufferSetComputeWorkloadPriority",
     "nvnCommandBufferSetGraphicsWorkloadPriority",
-    "nvnCommandBufferBindShadingRateImage",
     "nvnCommandBufferSetShadingRatePaletteMode",
     "nvnCommandBufferShadingRateImagePalette",
     "nvnWindowFinalize",

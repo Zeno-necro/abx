@@ -147,6 +147,7 @@ void mtl_set_frame(uint64_t f) {
           oq_stats(pb, sizeof pb, n); if (pb[0]) VLOG("%s", pb);
           { void vka_drv_memo_stats(char *b, size_t n); vka_drv_memo_stats(pb, sizeof pb); if (pb[0]) VLOG("%s", pb); }
           vka_memu_stats(pb, sizeof pb); if (pb[0]) VLOG("%s", pb);
+          vka_rate_stats(pb, sizeof pb, n); if (pb[0]) VLOG("%s", pb);
           { void vka_memu_stop_stats(char *b, size_t n, double frames); vka_memu_stop_stats(pb, sizeof pb, n); if (pb[0]) VLOG("%s", pb); } }
         { static uint64_t ca_c0, ca_s0, ca_b0, ca_e0, ca_i0;   // DM_VK_CHUNK_ADAPT: only while it ran
           if (g_ca_ends > ca_e0 || g_ca_split > ca_s0 || g_ca_busy > ca_b0) {
@@ -752,7 +753,8 @@ void vka_rp_sub_begin(void) {
     g_cb = g_slot[k].cb;
     // DM_VK_ENC_COMMIT: the reset, begin and query resets below are queued on the encoder thread (begin_head), which may still be making the last commit's calls into
     // another command buffer of the pool; DM_VK_GPUPROF records into the command buffer directly from here on, so it keeps the way below
-    int ac = ac_want() && !VKA_ENV("DM_VK_GPUPROF", 0) && !vks_ever() && vka_enc_start_async(g_cb);   // (not once a sparse image exists: sub_commit)
+    int gw = vka_gp_want(sub_frame());   // DM_VK_PASS_CENSUS: asked at every submission, ENC_COMMIT on or off (it also counts the frame's draws)
+    int ac = !gw && ac_want() && !VKA_ENV("DM_VK_GPUPROF", 0) && !vks_ever() && vka_enc_start_async(g_cb);   // (not once a sparse image exists: sub_commit)
     g_ac_cur = ac;
     head_arg ha = {g_cb, VK_NULL_HANDLE, UINT32_MAX, 0};
     if (!ac) {
@@ -1309,6 +1311,7 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
     if (!c->tex) return;
     vka_img *im = vka_tex_get(c->tex, g_cb);
     if (!im) return;
+    if (!to_tex) im->viewed |= 1;
     if (to_tex) { if (!vka_tex_own(im, g_cb)) return; }   // (a stand-in image without its real one: the copy is left out, vka_tex.c "Stand-in images")
     else if (!vka_tex_real(im, g_cb)) return;   // (a stand-in image copied from: its real image first, vka_tex.c "Stand-in images")
     VkImageAspectFlags asp = copy_aspect(im, to_tex ? "buffer → texture copy" : "texture → buffer copy"); if (!asp) return;
@@ -1442,6 +1445,7 @@ static void copy_t2t(const p_copy_t2t *c) {
     if (!c->src || !c->dst) return;
     vka_img *s = vka_tex_get(c->src, g_cb), *d = vka_tex_get(c->dst, g_cb);
     if (!s || !d) return;
+    s->viewed |= 1;
     if (!vka_tex_own(d, g_cb)) return;
     if (!vka_tex_real(s, g_cb)) return;   // (a stand-in source: its real image first, vka_tex.c "Stand-in images"; copy, blit and resolve read it in its own format)
     unsigned sl = c->has_sv && c->sv.set_levels ? c->sv.base_level : 0, dl = c->has_dv && c->dv.set_levels ? c->dv.base_level : 0;
@@ -1936,6 +1940,7 @@ static int memu_walk(const uint8_t *p, int phase) {
         if (h.op == OP_SET_RT) { p += h.size; continue; }   // (only with DM_VK_MEMU_RT, to the same targets: memu_pass; not draw state)
         if (h.op == OP_DRAW) { p_draw t; const p_draw *d = draw_rec(a, h.size, &t);
             if (d->prim == NVN_PRIM_MESH && !d->mdi_cnt) {
+                if (phase >= 0 && vka_rate_draw(&g_memu_st, &S.rt, S.has_rt)) { p += h.size; continue; }   // (left out below too: DM_VK_RATE_SKIP)
                 if (n == 128) { stop = MEMU_STOP_LIMIT; break; }
                 if (phase < 0) return 1;
                 if (phase == MEMU_ADD && (nub || ub_over) && memu_ub_read(&g_memu_st, d, ub_lo, ub_hi, nub, ub_over)) { stop = MEMU_STOP_UB_READ; break; }
@@ -2054,7 +2059,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         case OP_DLSS: if (!S.rc_skip && g_cb) dlss_eval(a); break;
         case OP_BARRIER: if (g_cb && !bar_kept) { int32_t bits; memcpy(&bits, a, 4); if (!vka_gbar_game(g_cb, (uint32_t)bits)) vka_barrier(g_cb); } break;   // (vka_gbar.c: between dispatches, a compute-to-compute barrier at the next one)
         case OP_DRAW: if (S.rc_skip) vka_rtlog_skip(&S.rt, S.has_rt, &S.d, "skipped by a render condition");
-                      if (!S.rc_skip && g_cb) { p_draw t; const p_draw *d = draw_rec(a, h.size, &t); g_stat_draws++; mdx_before_draw(p, d); qdx_before_draw(p, d); memu_before_draw(p, d); uint64_t sk = 0; if (g_oq_count) vka_draw_stats(NULL, &sk, NULL, NULL);
+                      if (!S.rc_skip && g_cb) { p_draw t; const p_draw *d = draw_rec(a, h.size, &t); g_stat_draws++; if (d->prim == NVN_PRIM_MESH && vka_rate_draw(&S.d, &S.rt, S.has_rt)) { vka_rate_n++; if (g_oq_count) g_oq_lost++; break; } mdx_before_draw(p, d); qdx_before_draw(p, d); memu_before_draw(p, d); uint64_t sk = 0; if (g_oq_count) vka_draw_stats(NULL, &sk, NULL, NULL);
                           vka_draw(&S.d, &S.rt, S.has_rt, &S.sc, S.has_sc, d, NULL); oq_lost(sk); } else if (!S.rc_skip && g_oq_count) g_oq_lost++; break;
         case OP_DRAW_IDX: if (S.rc_skip) vka_rtlog_skip(&S.rt, S.has_rt, &S.d, "skipped by a render condition");
                           if (!S.rc_skip && g_cb) { p_draw_idx t; g_stat_draws++; mdx_before_draw(p, NULL); qdx_before_draw(p, NULL); memu_before_draw(p, NULL); uint64_t sk = 0; if (g_oq_count) vka_draw_stats(NULL, &sk, NULL, NULL);

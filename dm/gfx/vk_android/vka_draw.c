@@ -162,11 +162,62 @@ static VkDescriptorPool g_dp[NSLOT][MAXPOOLS]; static int g_ndp[NSLOT], g_cur_dp
 void vka_dyn_invalidate(void);
 static void drv_memo_reset(void);
 static void rp_miss_reset(void);   // g_miss_n, below: a submission's draws start the render-area miss count again
+// DM_VK_RATE_SKIP (live; default DM_PERF_EXP): mesh draws into the game's shading-rate image, which the replay never reads
+uint64_t vka_frame(void);
+static _Atomic uint64_t g_rs[8], g_rsf[8]; static _Atomic unsigned g_rsn; static _Atomic int g_rate_bad;   // bad: 1 read by a shader or a copy, 2 its draws write memory
+static uint64_t g_rl[8]; static int g_rl_on;   // the replay's copy, fixed for a submission
+static uint64_t g_rprog[16][2]; static int g_nrprog, g_rprog_l;   // the (mesh, pixel) programs, by serial, whose draws into it were seen to write no memory; how many of them count in this submission
+uint64_t vka_rate_n;
+void vka_rate_note(uint64_t s) {   // the game's recording threads
+    if (!s) return;
+    for (int i = 0; i < 8; i++) if (atomic_load_explicit(&g_rs[i], memory_order_relaxed) == s) return;
+    unsigned k = atomic_fetch_add(&g_rsn, 1) & 7;
+    atomic_store(&g_rs[k], 0); atomic_store(&g_rsf[k], vka_frame() + 1); atomic_store(&g_rs[k], s);
+}
+static void rate_sub_begin(void) {
+    g_rl_on = 0; g_rprog_l = g_nrprog;
+    if (!atomic_load(&g_rsn)) return;
+    uint64_t now = vka_frame();
+    for (int i = 0; i < 8; i++) {
+        uint64_t s = atomic_load(&g_rs[i]), f = atomic_load(&g_rsf[i]); g_rl[i] = 0;
+        if (!s) continue;
+        int v = vka_tex_serial_viewed(s);
+        if (v && !atomic_exchange(&g_rate_bad, 1)) VLOG("shading-rate image %llu %s: its draws are kept", (unsigned long long)s, v & 1 ? "is read by a shader or a copy" : "has a slot in the texture pool, where a shader may read it");
+        if (now > f + 120) { g_rl[i] = s; g_rl_on = 1; }
+    }
+    if (atomic_load(&g_rate_bad) || !VKA_ENV("DM_VK_RATE_SKIP", VKA_ENV("DM_PERF_EXP", 0))) g_rl_on = 0;
+}
+static int rate_target(const p_set_rt *rt, int has_rt) {   // the noted image alone, in an integer format
+    if (!has_rt || rt->n != 1 || rt->depth || !rt->color[0] || rt->color[0]->magic != MAGIC('T', 'E', 'X', 0)) return 0;
+    uint64_t s = rt->color[0]->serial; int hit = 0; vka_fmt f;
+    for (int i = 0; i < 8 && s; i++) hit |= atomic_load_explicit(&g_rs[i], memory_order_relaxed) == s;
+    return hit && vka_fmt_of(rt->has_cview[0] && rt->cview[0].set_format ? rt->cview[0].format : rt->color[0]->d.format, &f) && f.kind == 1;
+}
+static int rate_prog(const vka_dstate *d, int n) {   // the draw's programs are among the first n seen
+    if (!d->bst[7]) return 0;
+    uint64_t m = d->bst[7]->serial, f = d->bst[1] ? d->bst[1]->serial : 0;
+    for (int i = 0; i < n; i++) if (g_rprog[i][0] == m && g_rprog[i][1] == f) return 1;
+    return 0;
+}
+int vka_rate_draw(const vka_dstate *d, const p_set_rt *rt, int has_rt) {
+    if (!g_rl_on || !rate_target(rt, has_rt) || !rate_prog(d, g_rprog_l)) return 0;
+    for (int i = 0; i < 8; i++) if (g_rl[i] == rt->color[0]->serial) return 1;
+    return 0;
+}
+static uint64_t g_rate_seen;   // mesh draws into the image that were drawn
+void vka_rate_stats(char *b, size_t n, double frames) {
+    static uint64_t n0, s0; uint64_t dn = vka_rate_n - n0, ds = g_rate_seen - s0; n0 = vka_rate_n; s0 = g_rate_seen; b[0] = 0;
+    if (!atomic_load(&g_rsn) || frames <= 0) return;
+    int bad = atomic_load(&g_rate_bad);
+    snprintf(b, n, "shading-rate image: %u targets matched, per frame %.1f mesh draws dropped, %.1f drawn%s", atomic_load(&g_rsn), dn / frames, ds / frames,
+             bad == 1 ? " (kept: it is read)" : bad == 2 ? " (kept: they write memory)" : "");
+}
 void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     g_cb = cb; g_slot = slot % NSLOT; vka_dyn_invalidate();
     rp_miss_reset();
     { void vka_mem_rec_thread(void); vka_mem_rec_thread(); }   // the address lookups' cache outside TLS for the recording thread (vka_mem.c)
     drv_memo_reset();   // the last submission's scratch spans go with its fence
+    rate_sub_begin();
     g_prof_all = VKA_ENV("DM_VK_PROF", 0) != 0; g_prof = g_prof_all; g_prof_every = VKA_ENV("DM_VK_PACE_LOG", 5000) > 0 ? VKA_ENV("DM_VK_PACE_PROF", 16) : 0; g_dyn_filter = VKA_ENV("DM_VK_DYN_FILTER", 1); g_pass_keep = VKA_ENV("DM_VK_PASS_KEEP", 1); g_vb_filter = VKA_ENV("DM_VK_VB_FILTER", 1); g_inst_on = VKA_ENV("DM_VK_INSTANCE", 0) && inst_device_ok();   // live: from this submission
     g_vin_skip = VKA_ENV("DM_VK_VIN_SKIP", 1);
     g_vattr_clear = VKA_ENV("DM_VK_VATTR_CLEAR", 1);
@@ -2534,6 +2585,11 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         if (!resolve(mp, 6, &sh[6], &bad) || !resolve(mp, 7, &sh[7], &bad) || !resolve(d->bst[1], 1, &sh[1], &bad)) SKIP("mesh draw skipped: no shader library");
         if (bad) { g_skipped++; SKIP_COUNT(bad); return; }   // a refused or missing shader (logged when it was made; a missing one is not the device's: vka_skipwarn.h)
         if (!sh[7]) SKIP("mesh draw with no mesh shader bound: skipped");
+        if (atomic_load_explicit(&g_rsn, memory_order_relaxed) && rate_target(rt, has_rt)) {
+            g_rate_seen++;
+            if (mesh_writes(sh) || (sh[1] && vkpp_binds_write(sh[1]->b, sh[1]->e->bind_count))) atomic_store(&g_rate_bad, 2);
+            else if (d->bst[7] && g_nrprog < 16 && !rate_prog(d, g_nrprog)) { g_rprog[g_nrprog][0] = d->bst[7]->serial; g_rprog[g_nrprog++][1] = d->bst[1] ? d->bst[1]->serial : 0; }
+        }
         if (vegetation_cut(d, sh)) return;
         // Diagnostics: DM_VK_MESH_LOG=1 logs each (task, mesh, pixel) shader triple once with its first draw's workgroups; DM_VK_MESH_SKIP=<mesh key>,... skips the mesh
         // draws of those mesh shaders (a wrong mesh draw found by taking draws away in a replay)
@@ -2916,7 +2972,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     if (g_fs_sub) g_sub_drawn = 1;   // (prepass_draw: its depth reached the draw)
     // The draw
     uint32_t inst = (uint32_t)((dw ? dw->instances : di->instances) > 0 ? (dw ? dw->instances : di->instances) : 1), binst = d->b.base_instance;
-    if (vka_gp_active) vka_gp_note(mesh ? 'm' : 'v', mesh ? sh[7]->key : sh[0] ? sh[0]->key : 0, sh[1] ? sh[1]->key : 0, mesh ? (ind ? 0 : (uint64_t)dw->count) : (uint64_t)(dw ? dw->count : di->count) * inst);
+    if (vka_gp_active) vka_gp_note(mesh ? 'm' : 'v', mesh ? sh[7]->key : sh[0] ? sh[0]->key : 0, sh[1] ? sh[1]->key : 0, memu_e ? 0 : mesh ? (ind ? 0 : (uint64_t)dw->count) : (uint64_t)(dw ? dw->count : di->count) * inst);
     if (memu_e) {   // through compute: the record's arguments, which the batch's passes wrote (vka_memu_draw.inc)
         VkDeviceSize ro = MB.rec.off + ((VkDeviceSize)memu_e->rec * VKA_MEMU_REC_WORDS + VKA_MEMU_R_DRAW) * 4;
         if (memu_e->indexed) { ib_bind(MB.arena, 0, VK_INDEX_TYPE_UINT32); vk.vkCmdDrawIndexedIndirect(g_cb, MB.rec.buf, ro, 1, 20); }

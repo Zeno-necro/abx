@@ -54,14 +54,14 @@ int main(void) {
     CHECK(mkw_detail_pick(100, 1, 1) == 100 && mkw_detail_pick(75, 0, 0) == 75, "a set value wins");
     CHECK(mkw_detail_pick(9, 0, 0) == 100 && mkw_detail_pick(401, 1, 0) == 50, "out of range");
 
-    const char *const names[3] = {"Gyml/GamePerformanceGraphicsConfigGParam/30_Extendted.x.bgyml", "Gyml/Other/x.bgyml", "Gyml/ProceduralGrassLodDistanceParam/Grass_Near.bgyml"};
+    const char *const names[3] = {"Gyml/GamePerformanceGraphicsConfigGParam/30_Extendted.x.bgyml", "Gyml/ShadowParam/x.bgyml", "Gyml/ProceduralGrassLodDistanceParam/Grass_Near.bgyml"};
     buf f[3] = {gfx(2), gfx(2), grass()}; size_t size, at[3]; int lod, gr, bad, res; char say[400];
     uint8_t *d = sarc(names, f, 3, &size, at), *orig = malloc(size); memcpy(orig, d, size);
     CHECK(mkw_detail_patch(d, size, 50, 480, &lod, &gr, &bad, &res, say, sizeof say) == 6 && lod == 1 && gr == 4 && res == 1 && !bad, "changed: %d model, %d grass, %d bad", lod, gr, bad);
     CHECK(getf(d, at[0] + g_lod) == 1 && getf(d, at[1] + g_lod) == 2, "the ratio of the graphics config only");
     CHECK(getf(d, at[2] + g_area) == 20 && getf(d, at[2] + g_other) == 7, "the grass area, not another value");
     for (int i = 0; i < 3; i++) CHECK(getf(d, at[2] + g_list + 4 * (size_t)i) == 5.0f * (float)(i + 1), "a list two parents share is scaled once");
-    CHECK(!strcmp(say, "LODDistanceRatio=2, ResolutionLowFor3D=900, UseShadow=true"), "the log text: %s", say);
+    CHECK(!strcmp(say, "[30_Extendted.x.bgyml] LODDistanceRatio=2, ResolutionLowFor3D=900, UseShadow=true; [x.bgyml] LODDistanceRatio=2, ResolutionLowFor3D=900, UseShadow=true"), "the log text: %s", say);
     uint8_t *back = malloc(size); memcpy(back, d, size);
     CHECK(mkw_u32(d + at[0] + g_h) == 480 && mkw_u32(d + at[1] + g_h) == 900, "the scene height of the 30 fps config only");
     size_t w[6] = {at[0] + g_h, at[0] + g_lod, at[2] + g_area, at[2] + g_list, at[2] + g_list + 4, at[2] + g_list + 8};
