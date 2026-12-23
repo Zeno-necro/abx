@@ -430,6 +430,8 @@ VkImageView vka_tex_id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage
 void vka_tex_id_desc(int id, char *b, size_t n);   // texture ID id described for a [RED] line
 void vka_tex_id_peek(int id, char *b, size_t n);   // the same with its storage address and its image's (DM_VK_TEX_PEEK)
 void vka_tex_feedback(vka_img *const *ims, const uint32_t *levels, int n);   // the open pass's attachments and their levels (n 0: none), for vka_tex_id_view
+int vka_tex_keep_now(int tid, int sid, uint32_t *tver, uint32_t *sver, uint32_t *tgen, uint32_t *pass);   // DM_VK_KEEP_DESC (vka_keepdesc.h): what a sampled binding's view and sampler stand on; 0 = not kept
+int vka_tex_keep_holds(int id, uint8_t dim, VkImageView v, uint32_t tver, uint32_t tgen);   // the recording memo answers v for (id, dim), made at that version and generation
 int vka_tex_id_in_pass(int id);   // texture ID id's image is an attachment of the open pass (1 = colour, 2 = depth / stencil, 0 = neither)
 int vka_tex_id_in_pass_rec(int id, uint8_t dim);
 int vka_tex_id_target(int id);                      // the NVN target texture ID id stands for (its view's), -1 = not registered

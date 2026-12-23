@@ -108,6 +108,8 @@ run: $(B)/t_language $(B)/t_motion $(B)/t_heap_size $(B)/t_touch $(B)/t_gesture 
 	$(B)/t_android_gputag
 	$(B)/t_android_presentwait
 	$(B)/t_android_viewmemo
+	$(B)/t_android_keepdesc
+	$(B)/t_android_nice
 	$(B)/t_dirty_hint
 	$(B)/t_android_auto
 	$(B)/t_nvn_dpool
@@ -562,6 +564,14 @@ $(B)/t_android_presentwait: t_android_presentwait.c $(VKA)/vka_present_wait.h | 
 run: $(B)/t_android_viewmemo
 $(B)/t_android_viewmemo: t_android_viewmemo.c $(VKA)/vka_viewmemo.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_viewmemo.c
+# Descriptors kept from an earlier draw (vka_keepdesc.h; vka_draw.c stage_writes, DM_VK_KEEP_DESC) against building every one, and each condition left out in turn
+run: $(B)/t_android_keepdesc
+$(B)/t_android_keepdesc: t_android_keepdesc.c $(VKA)/vka_keepdesc.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_keepdesc.c
+# The replay and encoder threads' priority (vka_nice.h; DM_VK_REPLAY_NICE, DM_VK_ENC_NICE)
+run: $(B)/t_android_nice
+$(B)/t_android_nice: t_android_nice.c $(VKA)/vka_nice.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_nice.c
 # The dirty-page tracker's kept range for a series of page runs (../../gfx/nvn/nvn_dirty.c nvn_dirty_since_hint). The tracker's source without its host/dm.h line (dm.h needs a game
 # profile and builds only for Apple and Android): the test stands in for what it uses of it, so it also builds on Linux
 run: $(B)/t_dirty_hint
@@ -624,7 +634,7 @@ run: $(B)/t_lsfg_order
 $(B)/t_lsfg_order: t_lsfg_order.c $(VKA)/lsfg/lsfg_order.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_lsfg_order.c
 # The host tests above that build on Linux with clang alone and need no game (.github/workflows/build-apk.yml runs them for every APK; tests.yml runs all of them on macOS)
-LINUX_APK_T = t_android_gputag t_android_presentwait t_android_viewmemo t_dirty_hint t_lsfg_pacer t_lsfg_order
+LINUX_APK_T = t_android_gputag t_android_presentwait t_android_viewmemo t_android_keepdesc t_android_nice t_dirty_hint t_lsfg_pacer t_lsfg_order
 .PHONY: apk-host-tests
 apk-host-tests: $(addprefix $(B)/,$(LINUX_APK_T))
 	for t in $(LINUX_APK_T); do $(B)/$$t || exit 1; done

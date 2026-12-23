@@ -19,6 +19,8 @@
 #include <string.h>
 #include <time.h>
 #include <errno.h>
+#include <sys/resource.h>
+#include "vka_nice.h"
 
 #define ENC_FNS(X) \
     X(vkCmdPipelineBarrier) X(vkCmdCopyBuffer) X(vkCmdUpdateBuffer) X(vkCmdFillBuffer) X(vkCmdCopyBufferToImage) X(vkCmdCopyImageToBuffer) \
@@ -441,6 +443,17 @@ static _Atomic int g_enc_tid;
 int vka_enc_tid(void) { return atomic_load_explicit(&g_enc_tid, memory_order_relaxed); }
 static inline uint64_t enc_cnt(void) { uint64_t v; __asm__ volatile("mrs %0, cntvct_el0" : "=r"(v)); return v; }
 #define KADD(a, i, v) __atomic_store_n(&(a)[i], (a)[i] + (v), __ATOMIC_RELAXED)
+// The encoder's priority (DM_VK_ENC_NICE, live from the next batch; default -8, vka_perf_thread's below, or -12 with DM_PERF_EXP: vka_nice.h). On this thread (who 0 is the
+// caller). A refused priority is logged and not asked for again until another is wanted: the thread stays where it was
+static void enc_nice(void) {
+    static int cur = VKA_NICE_DEF;
+    int want = vka_nice_pick(VKA_ENV("DM_VK_ENC_NICE", VKA_NICE_UNSET), VKA_ENV("DM_PERF_EXP", 0) != 0);
+    if (want == cur) return;
+    static int nr, nl;
+    if (setpriority(PRIO_PROCESS, 0, want)) { int e = errno; if (nr++ < 2) VRED("encoder thread priority %d (DM_VK_ENC_NICE): errno %d", want, e); }
+    else if (nl++ < 4) VLOG("encoder thread %d: priority %d (DM_VK_ENC_NICE)", vka_enc_tid(), want);
+    cur = want;
+}
 static void *enc_main(void *arg) {
     (void)arg; pthread_setname_np(pthread_self(), "vk-enc"); vka_fp_host("vk-enc");
     vka_perf_thread(-8);   // the ADPF session and the replay thread's priority
@@ -465,6 +478,7 @@ static void *enc_main(void *arg) {
                 continue;
             }
         }
+        enc_nice();
         uint64_t b0 = mono_ns(); uint32_t every = atomic_load_explicit(&g_tail_every, memory_order_relaxed);
         while (t != h) {
             const hdr *r = (const hdr *)(g_ring + t % RING);

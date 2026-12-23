@@ -3226,8 +3226,8 @@ static VkComponentSwizzle swz1(int n) { return n >= 0 && n <= 5 ? (VkComponentSw
 // levels below (nvn_mtl.m fb_prepare, "Mip-chain pass sampling the level it renders" in docs/reference/rendering.md). DKB fills its environment cube's mip chain level by level,
 // each drawn from the one above through a view of the whole chain; sampling the attached level is a feedback loop Vulkan leaves undefined (on Adreno: NaN texels, which bloom
 // spread into white blotches and black speckles over the whole level)
-static vka_img *g_fb_im[9]; static uint32_t g_fb_lv[9]; static int g_nfb;
-void vka_tex_feedback(vka_img *const *ims, const uint32_t *levels, int n) { g_nfb = n > 9 ? 9 : n; for (int i = 0; i < g_nfb; i++) { g_fb_im[i] = ims[i]; g_fb_lv[i] = levels[i]; } }
+static vka_img *g_fb_im[9]; static uint32_t g_fb_lv[9]; static int g_nfb; static uint32_t g_fb_serial;   // g_fb_serial: a number for each set of them (vka_tex_keep_now)
+void vka_tex_feedback(vka_img *const *ims, const uint32_t *levels, int n) { g_fb_serial++; g_nfb = n > 9 ? 9 : n; for (int i = 0; i < g_nfb; i++) { g_fb_im[i] = ims[i]; g_fb_lv[i] = levels[i]; } }
 static VkImageView view_of(const treg_ent *e, vka_img *im, int vt_want, int storage, VkFormat ovr) {
     vka_fmt f; const view_t *v = e->has_v ? &e->v : NULL;
     if (!vka_fmt_of(v && v->set_format ? v->format : e->t.d.format, &f)) f = im->f;
@@ -3525,6 +3525,24 @@ VkImageView vka_tex_id_view_rec(int id, VkCommandBuffer cb, uint8_t dim, int sto
     if (im) { im->last_frame = vka_frame(); im->last_fence = vka_fence_last(); }
     if (v && im && g_tver && !in_fb(im)) *vkvm_victim(g_vm, id, dim, atomic_load_explicit(&g_tgen, memory_order_acquire)) = (vmemo){id, dim, VKVM_FRESH, ver, gen, im, im->vstamp, v};
     return v;
+}
+// DM_VK_KEEP_DESC (vka_draw.c stage_writes, vka_keepdesc.h; the recording thread): what the view of texture ID tid and the sampler of ID sid stand on now, read before they are
+// looked up as the memo reads it. 0: such a binding is not kept (the memo is off, the ID is a buffer texture or out of range)
+int vka_tex_keep_now(int tid, int sid, uint32_t *tver, uint32_t *sver, uint32_t *tgen, uint32_t *pass) {
+    if (tid <= 0 || tid >= (1 << 20) || sid < 0 || sid >= 4096 * 4 || !g_tver || !VKA_ENV("DM_VK_TEX_MEMO", 1)) return 0;
+    *tgen = atomic_load_explicit(&g_tgen, memory_order_acquire); *tver = atomic_load_explicit(&g_tver[tid], memory_order_acquire);
+    *sver = sid && g_sver ? atomic_load_explicit(&g_sver[sid], memory_order_acquire) : 0; *pass = g_fb_serial;
+    return !vka_tex_id_is_buffer(tid);
+}
+// Whether v, just looked up, is a view the memo would answer again while that version, generation and pass stand (never one of the pass's own target)
+int vka_tex_keep_holds(int id, uint8_t dim, VkImageView v, uint32_t tver, uint32_t tgen) {
+    const vmemo *w = vkvm_set(g_vm, id, dim);
+    for (int k = 0; k < 2; k++) {
+        const vmemo *m = &w[k];
+        if (vkvm_state(m, id, dim, tver, tgen) != 1 || m->v != v || !m->im) continue;
+        return !in_fb(m->im) && !(m->st == VKVM_AGAIN && memo_reval() == 2);   // (DM_VK_MEMO_REVAL=2: its comparison comes first)
+    }
+    return 0;
 }
 int vka_tex_id_pending_rec(int id, uint8_t dim) {   // 0 at once when the memo holds the ID (its image was made)
     if (id > 0 && id < (1 << 20) && VKA_ENV("DM_VK_TEX_MEMO", 1) && vm_find(id, dim)) return 0;

@@ -87,6 +87,8 @@ target_compile_definitions(nxhost PRIVATE _GNU_SOURCE __ANDROID__=1 __ANDROID_AP
 target_compile_options(nxhost PRIVATE -O1 -g -Wall -Wno-unused-function -Wno-format -Wno-builtin-macro-redefined -fvisibility=hidden -include ${SHIM}/include/nx_linux_compat.h)
 file(GLOB VKA_C ${GFX}/vk_android/*.c)
 set_source_files_properties(${VKA_C} PROPERTIES COMPILE_OPTIONS -O2)
+# and the texture layout and the CPU texture conversion the replay calls (pure functions). nvn_dirty.c stays at -O1: its lock-free scans read plain fields of range slots that are reused
+set_source_files_properties(${GFX}/nvn/nvn_tex.c ${GFX}/tex/nvn_deswizzle.c PROPERTIES COMPILE_OPTIONS -O2)
 # -rdynamic: the host looks some of its own symbols up by name (dlsym); the tables it collects are read through __start_ / __stop_
 target_link_options(nxhost PRIVATE -rdynamic -Wl,--allow-shlib-undefined)
 target_link_libraries(nxhost PRIVATE vpx dav1d zstddec SDL3 xcb m dl z pthread)   # libvulkan is opened at run time (vka_dev.c)

@@ -603,17 +603,18 @@ void vka_exec_begin_parts(uint64_t *slot, uint64_t *join) { *slot = g_t_slot; *j
 static uint64_t g_t_cm_enc, g_t_cm_up, g_t_cm_sub;
 void vka_exec_commit_parts(uint64_t *enc, uint64_t *up, uint64_t *sub) { *enc = g_t_cm_enc; *up = g_t_cm_up; *sub = g_t_cm_sub; }
 int vka_rec_tid(void) { return atomic_load_explicit(&g_rec_tid, memory_order_relaxed); }
-// The recording thread's priority (DM_VK_REPLAY_NICE, live from the next submission; default -8, the encoder's and the completion thread's; 0 = as the thread was made, as
+// The recording thread's priority (DM_VK_REPLAY_NICE, live from the next submission; default -8, the encoder's and the completion thread's, or -12 with DM_PERF_EXP (vka_nice.h); 0 = as the thread was made, as
 // before: the priority of the game thread that started it, -4 for a guest thread on Android; the log line says which it was). The replay worker records the frame the game waits for, beside the game's own busy threads at the same priority: a core
 // they share went to them about as often as to the replay (Donkey Kong Bananza's level: the replay's recording took 40-45 ms of wall time a frame for 29-35 ms of CPU)
 #include <sys/resource.h>
 #include <errno.h>
 #include <unistd.h>
 #include <time.h>
+#include "vka_nice.h"
 static void replay_nice(void) {
     static int tid, orig, cur = 1000;
     int t = gettid(); if (t != tid) { tid = t; errno = 0; int p = getpriority(PRIO_PROCESS, 0); orig = errno ? 0 : p; cur = 1000; }   // (a new recording thread: its own priority first)
-    int want = VKA_ENV("DM_VK_REPLAY_NICE", -8); if (want < -20 || want > 19) want = -8;
+    int want = vka_nice_pick(VKA_ENV("DM_VK_REPLAY_NICE", VKA_NICE_UNSET), VKA_ENV("DM_PERF_EXP", 0) != 0);
     if (want == cur) return;
     int nice = want ? want : orig;
     if (setpriority(PRIO_PROCESS, 0, nice)) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 2) VRED("replay thread priority %d (DM_VK_REPLAY_NICE): errno %d", nice, errno); }

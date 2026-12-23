@@ -16,6 +16,7 @@
 #include "vka_memu_abi.h"
 #include "vka_prepass.h"
 #include "vka_wbfollow.h"
+#include "vka_keepdesc.h"
 #include <math.h>
 #include <stdio.h>
 #include <stddef.h>
@@ -973,7 +974,9 @@ static int texstats_table(const vka_bstate *s, uint64_t fs, const vka_res *r, in
 }
 int vka_mesh_on(void) { return V.mesh && !V.memu; }
 // A uniform buffer: bound in place when Vulkan's offset alignment allows (and no inline update is deferred over it in the open pass), else a scratch copy
+static int g_ubo_inplace;   // the last ubo_desc bound guest memory in place, not a copy (DM_VK_KEEP_DESC)
 static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
+    g_ubo_inplace = 0;
     if (!size || size > V.ub_range) size = size ? V.ub_range : 65536 < V.ub_range ? 65536 : V.ub_range;
     VkBuffer b; VkDeviceSize o;
     uint64_t run = vka_addr_run(addr, size, &b, &o);
@@ -985,7 +988,7 @@ static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
         UB.m_valid = 1; UB.m_seq = UB.seq; UB.m_addr = addr; UB.m_size = sz; UB.m_span = s;
         *bi = (VkDescriptorBufferInfo){s.buf, s.off, sz}; return 1;
     }
-    if (run && !(o % V.ub_align) && !(addr % V.ub_align)) { *bi = (VkDescriptorBufferInfo){b, o, run}; return 1; }
+    if (run && !(o % V.ub_align) && !(addr % V.ub_align)) { *bi = (VkDescriptorBufferInfo){b, o, run}; g_ubo_inplace = 1; return 1; }
     vka_span s; if (!vka_scratch(size, V.ub_align, &s)) return 0;
     if (!cpu_read(addr, s.ptr, size)) { memset(s.ptr, 0, size); VRED_ONCE("uniform buffer at %#llx is not readable: it reads zeros", (unsigned long long)addr); }
     else if (run) VRED_ONCE("uniform buffer at %#llx is not %llu-byte aligned: bound as a copy of the CPU's bytes", (unsigned long long)addr, (unsigned long long)V.ub_align);
@@ -1380,12 +1383,64 @@ static void class_note(const vka_shader *sh, int st, const vka_res *r, int tid, 
     VLOG("class: shader %016llx stage %d binding %u declares a %s %s, texture ID %d is %s (%s)", (unsigned long long)sh->key, st, r->binding, cn[want], storage ? "image" : "texture", tid, cn[have], why);
 }
 static vka_res g_res[512];   // the NaN scan's own walk (DM_VK_NANSCAN_FS)
+// DM_VK_KEEP_DESC (live; default DM_PERF_EXP, 0; experimental): a descriptor whose record is the one its position in g_w was built from, with nothing else its build read
+// changed since, is left there instead of being built again (vka_keepdesc.h: uniform buffers bound in place and sampled textures the view memo answers; all else is built at
+// every draw). 2: built again all the same and compared, the first difference reported. Off while a diagnostic wants to see every binding. Every other writer of g_w's
+// positions ends its entry: the claim words, the instanced start's windows, memu_write, a set that is not pushed
+static vkkd_ent g_kd[512]; static vkkd_rec g_kr; static vkkd_now g_kn;   // the entry of each position; the record being built and what it stands on
+static uint64_t g_kd_i, g_kd_ik, g_kd_b, g_kd_bk;   // sampled textures and uniform buffers asked, and kept
+static int keep_mode(void) {
+    static int diag = -1;
+    if (diag < 0) { const char *a = getenv("DM_VK_SB_PEEK"), *b = getenv("DM_VK_UB_PEEK"), *c = getenv("DM_VK_TEX_PEEK"); diag = (a && *a) || (b && *b) || (c && *c); }
+    int m = VKA_ENV("DM_VK_KEEP_DESC", VKA_ENV("DM_PERF_EXP", 0) != 0);
+    return m && !diag && !vka_nan_on() ? m : 0;
+}
+static int keep_now(int kind, const vka_res *r, vkkd_now *w) {
+    uint64_t vka_frame(void);
+    if (kind == VKKD_UBUF) { w->mgen = vka_mem_gen(); return 1; }
+    w->frame = vka_frame(); w->fence = vka_fence_last();
+    return vka_tex_keep_now(r->tid, r->sid, &w->tver, &w->sver, &w->tgen, &w->pass);
+}
+static int keep_kind(const vka_res *r) {   // what the record may be kept as: g_kr and g_kn filled
+    int kind = r->desc == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && r->what == VKA_R_BUF ? VKKD_UBUF
+             : (r->desc == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER || r->desc == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE) && (r->what == VKA_R_TEX || r->what == VKA_R_IMG) && r->tid > 0 ? VKKD_IMG : VKKD_NONE;
+    if (!kind || !keep_now(kind, r, &g_kn)) return VKKD_NONE;
+    g_kr = (vkkd_rec){r->what, r->desc, r->flags, r->dim, r->binding, r->elem, r->tid, r->sid, r->addr, r->size};
+    return kind;
+}
+// Position k was just built from g_kr (g_kn read before): whether it may stay for a later draw
+static int keep_ok(int kind, uint32_t k) {
+    if (kind == VKKD_UBUF) return g_ubo_inplace;
+    const VkDescriptorImageInfo *ii = &g_w.ii[k];
+    if (g_kr.desc == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER && (!ii->sampler || (g_kr.sid && ii->sampler == vka_samp_default()))) return 0;   // (a registered sampler that could not be made: asked again)
+    return ii->imageView && vka_tex_keep_holds(g_kr.tid, g_kr.dim, ii->imageView, g_kn.tver, g_kn.tgen);
+}
+static void keep_compare(int kind, uint32_t k, const vka_res *r, const VkWriteDescriptorSet *w, const VkDescriptorBufferInfo *bi, const VkDescriptorImageInfo *ii) {   // DM_VK_KEEP_DESC=2
+    vkkd_now t = {0}; const VkWriteDescriptorSet *n = &g_w.w[k]; const VkDescriptorBufferInfo *nb = &g_w.bi[k]; const VkDescriptorImageInfo *ni = &g_w.ii[k];
+    int same = n->dstBinding == w->dstBinding && n->dstArrayElement == w->dstArrayElement && n->descriptorType == w->descriptorType && n->descriptorCount == w->descriptorCount
+               && !n->pBufferInfo == !w->pBufferInfo && !n->pImageInfo == !w->pImageInfo && !n->pTexelBufferView == !w->pTexelBufferView
+               && (kind == VKKD_UBUF ? nb->buffer == bi->buffer && nb->offset == bi->offset && nb->range == bi->range
+                                     : ni->sampler == ii->sampler && ni->imageView == ii->imageView && ni->imageLayout == ii->imageLayout);
+    if (same || !keep_now(kind, r, &t) || !vkkd_fresh(kind, &g_kn, &t)) return;   // (another thread registered it again, or an image went, meanwhile: no error)
+    VRED_ONCE("DM_VK_KEEP_DESC=2: the %s kept at binding %u (texture ID %d sampler ID %d, address %#llx) is not what building it again gives", kind == VKKD_UBUF ? "uniform buffer" : "texture",
+              r->binding, r->tid, r->sid, (unsigned long long)r->addr);
+}
 // One stage's results as descriptor writes. 0 = the draw cannot run (logged)
 static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const vka_res *r, int n, int pool, c0_at *c0) {
+    int keep = keep_mode();
     for (int i = 0; i < n; i++) {
         if (g_w.n == 512) { VRED_ONCE("more than 512 descriptors in one draw"); return 0; }
         uint32_t k = g_w.n;
         VkWriteDescriptorSet *w = &g_w.w[k]; VkDescriptorBufferInfo *bi = &g_w.bi[k]; VkDescriptorImageInfo *ii = &g_w.ii[k];
+        static VkWriteDescriptorSet kw; static VkDescriptorBufferInfo kbi; static VkDescriptorImageInfo kii;   // DM_VK_KEEP_DESC=2: the position before it is built again
+        int kind = keep ? keep_kind(&r[i]) : VKKD_NONE, kcmp = 0;
+        if (kind) {
+            int kept = vkkd_same(&g_kd[k], kind, &g_kr, sh->key) && vkkd_fresh(kind, &g_kd[k].at, &g_kn) && !(kind == VKKD_UBUF && ub_overlaps(r[i].addr, bi->range));
+            if (kind == VKKD_IMG) { g_kd_i++; g_kd_ik += (uint64_t)kept; } else { g_kd_b++; g_kd_bk += (uint64_t)kept; }
+            if (kept && keep != 2) { if (kind == VKKD_IMG && g_prof) g_ps[5]++; g_w.n++; continue; }
+            if (kept) { kcmp = 1; kw = *w; kbi = *bi; kii = *ii; }
+        }
+        g_kd[k].kind = VKKD_NONE;   // (whatever is built below, also with the switch off or a return)
         g_w.ad[k] = r[i].what == VKA_R_BUF ? r[i].addr : 0; g_w.dim[k] = r[i].dim;
         *w = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = r[i].binding, .dstArrayElement = r[i].elem, .descriptorCount = 1, .descriptorType = (VkDescriptorType)r[i].desc};
         int ok = 1;
@@ -1462,6 +1517,8 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
             break; }
         default: VRED_ONCE("descriptor type %u in a binding record", r[i].desc); return 0;
         }
+        if (kcmp) keep_compare(kind, k, &r[i], &kw, &kbi, &kii);
+        if (kind && ok && keep_ok(kind, k)) { vkkd_ent *e = &g_kd[k]; e->r = g_kr; e->at = g_kn; e->key = sh->key; e->kind = (uint8_t)kind; }
         g_w.n++;
     }
     return 1;
@@ -1589,7 +1646,7 @@ static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool
     else {
         g_pd[bp == VK_PIPELINE_BIND_POINT_COMPUTE].n = 0;   // set 0 bound as a set: the last push is no longer what the draws see
         VkDescriptorSet set = set_alloc(lay->set0); if (!set) return 0;
-        for (uint32_t i = 0; i < g_w.n; i++) g_w.w[i].dstSet = set;
+        for (uint32_t i = 0; i < g_w.n; i++) { g_w.w[i].dstSet = set; g_kd[i].kind = VKKD_NONE; }
         set_no_nulls();
         if (g_w.n) vk.vkUpdateDescriptorSets(V.dev, g_w.n, g_w.w, 0, NULL);
         vk.vkCmdBindDescriptorSets(g_cb, bp, lay->layout, 0, 1, &set, 0, NULL);
@@ -1621,7 +1678,7 @@ static int bind_sets(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], cons
         VkDeviceSize n = 4 * (VkDeviceSize)(g_claim_words ? g_claim_words : 1); vka_span cs;
         if (!vka_scratch(n, V.sb_align, &cs)) return 0;
         memset(cs.ptr, 0, (size_t)n);
-        uint32_t k = g_w.n++;
+        uint32_t k = g_w.n++; g_kd[k].kind = VKKD_NONE;
         g_w.bi[k] = (VkDescriptorBufferInfo){cs.buf, cs.off, n};
         g_w.w[k] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = VKA_GS_CLAIM_BINDING, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &g_w.bi[k]};
     }
@@ -2024,6 +2081,10 @@ void vka_draw_pace(char *b, size_t n, double *draw_us) {
     }
     if (o < n) o += (size_t)snprintf(b + o, n - o, "%svertex input kept %.0f %% (DM_VK_VIN_SKIP), vertex buffers kept %.0f %%, driver segments %.0f %% by their inputs (DM_VK_DRV_STAMP) of %.0f %% bound again",
                                       o ? "; " : "", vk + vb ? 100.0 * vk / (double)(vk + vb) : 0.0, bk + bb ? 100.0 * bk / (double)(bk + bb) : 0.0, dh ? 100.0 * ds / (double)dh : 0.0, dh + dm ? 100.0 * dh / (double)(dh + dm) : 0.0);
+    static uint64_t ki0, kik0, kb0, kbk0;
+    uint64_t ki = g_kd_i - ki0, kik = g_kd_ik - kik0, kb = g_kd_b - kb0, kbk = g_kd_bk - kbk0; ki0 = g_kd_i; kik0 = g_kd_ik; kb0 = g_kd_b; kbk0 = g_kd_bk;
+    if (ki + kb && o < n) snprintf(b + o, n - o, ", descriptors kept %.0f %% (DM_VK_KEEP_DESC: images %.0f %%, uniform buffers %.0f %%)", 100.0 * (kik + kbk) / (double)(ki + kb),
+                                   ki ? 100.0 * kik / (double)ki : 0.0, kb ? 100.0 * kbk / (double)kb : 0.0);
 }
 #include "vka_memu_draw.inc"
 static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const p_draw *dw, const p_draw_idx *di);
@@ -2698,7 +2759,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
                      && vka_scratch(4 * INST_CAP, 16, &i_ta) && vka_scratch(20, 4, &i_aa);
             if (istart) {
                 vk.vkCmdBindPipeline(g_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, ip); DY.pipe = ip; VB.valid = 0;
-                g_w.bi[i_wv].range = wv; g_w.bi[i_wp].range = wp;
+                g_w.bi[i_wv].range = wv; g_w.bi[i_wp].range = wp; g_kd[i_wv].kind = g_kd[i_wp].kind = VKKD_NONE;   // (no longer what their records give)
                 vk.vkCmdPushDescriptorSetKHR(g_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, lay.layout, 0, g_w.n, g_w.w); g_pd[0].n = 0;
                 RUN.open = 1; RUN.ipipe = ip; RUN.wv = i_wv; RUN.wp = i_wp; RUN.win_v = wv; RUN.win_p = wp; RUN.n = 1;
                 RUN.table = (uint32_t *)i_ta.ptr; RUN.args = (uint32_t *)i_aa.ptr; RUN.table[0] = 0;
