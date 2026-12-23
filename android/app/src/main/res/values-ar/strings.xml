@@ -117,6 +117,7 @@
     <string name="home_pick_a_pack_folder">اختر مجلد حزمة</string>
     <string name="home_pick_it_again">اختره مرة أخرى</string>
     <string name="home_pick_lossless_dll">اختر Lossless.dll</string>
+    <string name="home_search_lossless_dll_again">ابحث عن Lossless.dll من جديد</string>
     <string name="home_pick_pack_folder">اختر مجلد الحزمة</string>
     <string name="home_pick_the_pack_folder_android">اختر مجلد الحزمة (android-pack، ويحتوي على pack.tsv)</string>
     <string name="home_pick_your_dump_folder_with">اختر مجلد التفريغ لديك (ويحتوي على base/، وعلى updates/ إن وُجد)</string>
@@ -1146,6 +1147,7 @@
     <string name="game_dll_cannot_be_used">لا يمكن استخدام Lossless.dll من %1$s: %2$s</string>
     <string name="game_dll_cannot_be_read">لا يمكن قراءة الملف</string>
     <string name="game_dll_lacks_shaders">تنقصه مُظلِّلات توليد الإطارات التي يحتاجها هذا التطبيق (إصدار آخر من Lossless Scaling؟)</string>
+    <string name="game_dll_not_for_vulkan">مُظلِّلات توليد الإطارات فيه بصيغة لنظام Windows فقط، وهذا التطبيق يحتاج ملفًا يحتويها بصيغة Vulkan</string>
     <string name="game_dll_earlier_copy_stays">تبقى النسخة المثبتة سابقًا قيد الاستخدام.</string>
     <string name="err_dump_has_only_switch_game">هذا التفريغ فيه لعبة Switch فقط (%1$s). يشغّل هذا الإصدار من التطبيق %2$s الخاصة بها (%3$s)، وهي البرنامج %4$s من اللعبة، وليس في هذا التفريغ. أعد تفريغ اللعبة مع ترقية Nintendo Switch 2 Edition الخاصة بها، ليحتوي التفريغ على البرنامج %4$s أيضًا، ثم أضف ذلك التفريغ.</string>
     <string name="err_app_does_not_include">هذا الإصدار من التطبيق لا يتضمن %1$s (%2$s). ثبّت إصدارًا يتضمنها.</string>

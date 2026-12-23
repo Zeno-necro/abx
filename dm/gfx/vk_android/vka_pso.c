@@ -239,6 +239,7 @@ static void pc_open_once(void) {
     pw_start();
 }
 static void pc_open(void) { static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, pc_open_once); }   // (the prewarm threads it starts call it too: they wait for it)
+VkPipelineCache vka_pso_cache(void) { pc_open(); return g_pc; }   // (made without EXTERNALLY_SYNCHRONIZED: any thread may create pipelines with it)
 // The cache and the prewarm list to their files. vkGetPipelineCacheData runs without g_mu (the cache is internally synchronized): holding it there kept the replay thread's
 // pipeline lookups waiting for a 17 MB copy once a minute
 // DM_VK_PCACHE_MMAP: the cache copied by the driver into tmp's pages (MAP_SHARED), the file's blocks reserved first (posix_fallocate: a full disk is an error here, not a

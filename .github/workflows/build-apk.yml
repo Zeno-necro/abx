@@ -16,7 +16,7 @@ on:
     branches: [mkw-8gb, thor-perf, codex/android12-mkw-ci, perf-30fps, release-2.6, fix/s10-movie-wait]
 env:
   # The two editions are the same app (dev.nxnative.android.mkw8gb: an update keeps the saves). versionCode stays 1, so an older test APK can still be installed over a newer one
-  NX_VERSION: '0.3.1'
+  NX_VERSION: '0.3.2'
 jobs:
   # The launcher's and the tools' tests that need no Mac (tests.yml runs everything, on macOS): the pure Java classes on the JVM, the game profiles, the switch tables
   android-tests:
@@ -29,6 +29,9 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: '3.14' }
       - run: python -m pip install -q lz4 "capstone>=5,<6" fonttools
+      # The replay's and the frame generation's pure parts, and the dirty-page tracker, compiled with clang and its sanitizers (dm/host/tests/Makefile LINUX_APK_T): seconds
+      - name: Host tests of frame generation, GPU times, the view memo and the dirty-page tracker
+        run: make -C dm/host/tests apk-host-tests
       - name: Tool and launcher tests
         run: |
           mkdir -p logs

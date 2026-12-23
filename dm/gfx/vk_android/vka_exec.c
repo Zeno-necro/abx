@@ -7,6 +7,7 @@
 #include "vka.h"
 #include "vka_hangparts.h"
 #include "vka_chunkadapt.h"
+#include "vka_gputag.h"
 #include "../nvn/nvn_mtl.h"
 #include "../nvn/nvn_timestamp.h"
 #include "vka_present_rot.h"
@@ -97,6 +98,7 @@ extern uint64_t vka_n_rp, vka_n_bar; static uint64_t g_n_ub, g_n_sub, g_rec_ns, 
 static _Atomic uint64_t g_fstart[64], g_fstart_f[64];   // when the replay began recording each frame's first submission (its number mod 64): the adaptive floor's spans
 static uint64_t g_job_frame; static int g_job_frame_set;   // the frame of the submission the worker replays (vka_exec_sub_frame)
 void vka_exec_sub_frame(uint64_t f) { g_job_frame = f; g_job_frame_set = 1; }
+static uint64_t sub_frame(void) { return g_job_frame_set ? g_job_frame : g_frame; }   // the frame the submission being recorded belongs to; g_frame may be one or more ahead of the worker
 uint64_t vka_frame_start_ns(uint64_t f) { unsigned k = f % 64; return atomic_load(&g_fstart_f[k]) == f ? atomic_load(&g_fstart[k]) : 0; }   // now_ns; 0 = not known (vka_perf.c)
 // The skipped-work warning (vka_skipwarn.h, DM_VK_SKIP_WARN): once per run, when the replay skipped over the threshold's share of the draws and dispatches in two windows of
 // VKS_WINDOW frames in a row for causes of the device (refused pipelines and shaders, a missing feature) or shaders missing from the pack, the [RED] line below and
@@ -402,7 +404,7 @@ static void post_run(void *ops_, int n) {   // the completion thread, in submiss
 
 // ---------- GPU time ----------
 // A timestamp at the top and the bottom of each part of a submission (chunk: a submission goes to the queue in up to NCHUNK + 1 parts, two queries per part in the slot's
-// range); once the slot's fence is done the parts' busy times go to the frame the submission was recorded in, which hle_nvn.c reads 8 frames later (mtl_gpu_ms: the
+// range); once the slot's fence is done the parts' busy times go to the frame the submission was made in (sub_frame; the sums: vka_gputag.h), which hle_nvn.c reads 8 frames later (mtl_gpu_ms: the
 // [longframe] lines, the frame statistics). The queue runs one part after another, so the sum is the frame's GPU busy time. Busy is counted per part: with one pair for the
 // whole submission (before 2026-11-03) the GPU's idle time between parts, while the replay thread was still recording the next one (a pipeline compiled, a texture
 // deswizzled, the encoder held up), counted as GPU time, and frames stalled on the CPU looked GPU-bound in the [longframe] lines (200-980 ms "GPU" spikes with no new
@@ -410,8 +412,7 @@ static void post_run(void *ops_, int n) {   // the completion thread, in submiss
 // Without timestamps on the queue the frame reads -1 (no GPU time) instead of 0
 static struct { PFN_vkCreateQueryPool create; PFN_vkCmdResetQueryPool reset; PFN_vkCmdWriteTimestamp write; PFN_vkGetQueryPoolResults get; } qf;
 static VkQueryPool g_qp; static int g_ts_ok = -1; static double g_ts_ns;   // nanoseconds per tick
-enum { GRING = 64 };
-static struct { _Atomic uint64_t frame, ns, t0, t1, span; _Atomic int pending; } g_gpu[GRING];
+static vkgt g_gpu;
 static uint64_t g_slot_frame[8]; static uint8_t g_slot_ts[8]; static uint32_t g_slot_parts[8]; static uint32_t g_part_seen; static uint32_t g_part_draws[8][33];   // g_part_draws: draws recorded in each part of a slot's submission (vka_hangparts.h)
 enum { QPS = 2 * (NCHUNK + 1) };   // queries a slot: a top and a bottom per part
 static int ts_init(void) {
@@ -514,18 +515,12 @@ static void tick_sample(unsigned slot, uint64_t last_tick) {
          on ? "GPU times use the measured tick from here on (DM_VK_TS_TICK=0 keeps the driver's)" : "the driver's is kept (DM_VK_TS_TICK=0)");
     if (on) { g_ts_ns = m; if (g_sqp) g_sq_ns = m; }
 }
-static void gpu_tag_begin(uint64_t f) {
-    unsigned k = f % GRING;
-    if (atomic_load(&g_gpu[k].frame) != f) { atomic_store(&g_gpu[k].frame, f); atomic_store(&g_gpu[k].ns, 0); atomic_store(&g_gpu[k].pending, 0); atomic_store(&g_gpu[k].t0, UINT64_MAX); atomic_store(&g_gpu[k].t1, 0); atomic_store(&g_gpu[k].span, 0); }
-    atomic_fetch_add(&g_gpu[k].pending, 1);
-}
 static void gpu_slot_done(unsigned slot) {   // the slot's fence is done: its two timestamps are there
     if (!g_slot_ts[slot]) return;
     g_slot_ts[slot] = 0;
     uint32_t np = g_slot_parts[slot] ? g_slot_parts[slot] : 1; if (np > NCHUNK + 1) np = NCHUNK + 1;
-    uint64_t f = g_slot_frame[slot], t[QPS]; unsigned k = f % GRING;
+    uint64_t f = g_slot_frame[slot], t[QPS], bns = 0, sns = 0;   // bns, sns: its busy time and span, ns
     int ok = !qf.get(V.dev, g_qp, slot * QPS, 2 * np, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT);
-    if (atomic_load(&g_gpu[k].frame) != f) return;
     if (ok && t[2 * np - 1] > t[0]) {
         // Busy: each part from its top (or the previous part's bottom, when the part's top was written while the previous part still ran) to its bottom
         uint64_t busy = 0, prev = 0, pmax = 0; uint32_t imax = 0;
@@ -534,28 +529,18 @@ static void gpu_slot_done(unsigned slot) {   // the slot's fence is done: its tw
         double pms = pmax * g_ts_ns / 1e6; static double logged = 200;
         if (pms >= logged) { logged = pms * 1.25; VLOG("GPU time: a part ran %.1f ms (part %u of %u of a submission of frame %llu; the longest so far)", pms, imax + 1, np, (unsigned long long)f); }
         uint64_t s0 = (uint64_t)(t[0] * g_ts_ns), s1 = (uint64_t)(t[2 * np - 1] * g_ts_ns);
-        atomic_fetch_add(&g_gpu[k].ns, (uint64_t)(busy * g_ts_ns)); atomic_fetch_add(&g_gpu[k].span, s1 - s0);
-        if (s0 < atomic_load(&g_gpu[k].t0)) atomic_store(&g_gpu[k].t0, s0);
-        if (s1 > atomic_load(&g_gpu[k].t1)) atomic_store(&g_gpu[k].t1, s1);
+        bns = (uint64_t)(busy * g_ts_ns); sns = s1 - s0;
         tick_sample(slot, t[2 * np - 1]);
         if (g_cal_on[slot] && atomic_load_explicit(&g_tscal, memory_order_relaxed) > 0) cal_log(slot, f, np, t, busy);
     }
     atomic_store(&g_cal_arm[slot], 0);
     if (ok) memcpy(g_cal_prev[slot], t, 2 * np * sizeof t[0]);
     g_cal_on[slot] = 0;
-    atomic_fetch_sub(&g_gpu[k].pending, 1);
+    vkgt_done(&g_gpu, f, bns, sns);
 }
-double mtl_gpu_ms(uint64_t f) {
-    unsigned k = f % GRING;
-    if (atomic_load(&g_gpu[k].frame) != f || atomic_load(&g_gpu[k].pending)) return -1;
-    return atomic_load(&g_gpu[k].ns) / 1e6;
-}
+double mtl_gpu_ms(uint64_t f) { return vkgt_ms(&g_gpu, f, 0); }   // -1: not in yet (the newest frame begun never is), or no submission
 // The submissions' spans of frame f (first part's start to last part's end, summed over its submissions): above mtl_gpu_ms by the time the GPU waited for the recording; -1 = not in yet
-double vka_gpu_span_ms(uint64_t f) {
-    unsigned k = f % GRING;
-    if (atomic_load(&g_gpu[k].frame) != f || atomic_load(&g_gpu[k].pending)) return -1;
-    return atomic_load(&g_gpu[k].span) / 1e6;
-}
+double vka_gpu_span_ms(uint64_t f) { return vkgt_ms(&g_gpu, f, 1); }
 int mtl_gpu_span(uint64_t f, uint64_t *t0, uint64_t *t1) { (void)f; if (t0) *t0 = 0; if (t1) *t1 = 0; return 0; }   // GPU ticks are not on the host clock (no calibrated timestamps yet)
 
 void vka_perf_thread(int nice);   // vka_perf.c
@@ -733,7 +718,7 @@ void vka_rp_sub_begin(void) {
     uint64_t tb0 = now_ns();
     vka_perf_thread(0); vka_ctl_sub();
     atomic_store_explicit(&g_rec_tid, gettid(), memory_order_relaxed); replay_nice();
-    { uint64_t f = g_job_frame_set ? g_job_frame : g_frame; if (atomic_load(&g_fstart_f[f % 64]) != f) { atomic_store(&g_fstart[f % 64], now_ns()); atomic_store(&g_fstart_f[f % 64], f); } }
+    { uint64_t f = sub_frame(); if (atomic_load(&g_fstart_f[f % 64]) != f) { atomic_store(&g_fstart[f % 64], now_ns()); atomic_store(&g_fstart_f[f % 64], f); } }
     g_npost = 0; g_rc_rec = 0; g_cb = VK_NULL_HANDLE; g_ac_cur = 0;
     if (!vka_init()) return;
     vka_gpu_floor();
@@ -779,7 +764,7 @@ void vka_rp_sub_begin(void) {
     if (ts_init()) {
         if (ac) ha.q = k * QPS;
         else { qf.reset(g_cb, g_qp, k * QPS, QPS); qf.write(g_cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_qp, k * QPS); }
-        g_slot_frame[k] = g_frame; g_slot_ts[k] = 1; g_slot_parts[k] = 1; g_part_seen = 0; gpu_tag_begin(g_frame);
+        g_slot_frame[k] = sub_frame(); g_slot_ts[k] = 1; g_slot_parts[k] = 1; g_part_seen = 0; vkgt_begin(&g_gpu, g_slot_frame[k]);
         g_cal_on[k] = 0; atomic_store(&g_cal_post[k], 0);
         if (atomic_load_explicit(&g_tscal, memory_order_relaxed) > 0) { for (unsigned q = 0; q < 2 * (NCHUNK + 1); q++) atomic_store(&g_cal_seenq[k][q], 0); atomic_store(&g_cal_arm[k], 1); }
         g_sq_n = 0; g_sq_base = (int)k * SEGQ; g_slot_nq[k] = 0; atomic_fetch_add(&g_slot_use[k], 1);
@@ -791,7 +776,7 @@ void vka_rp_sub_begin(void) {
         if (g_sqp) { if (ac) { ha.sqp = g_sqp; ha.sq = (uint32_t)g_sq_base; } else qf.reset(g_cb, g_sqp, (uint32_t)g_sq_base, SEGQ); }
     }
     if (ac && !vka_enc_call(begin_head, &ha, sizeof ha)) { vka_enc_sync(); begin_head(&ha); }   // (vka_enc_start_async set the encoder's command buffer: always queued)
-    vka_gp_sub_begin(g_cb, g_frame);
+    vka_gp_sub_begin(g_cb, sub_frame());
     if (!ac) vka_enc_start(g_cb);
     vka_barrier(g_cb);   // the host's writes to guest memory before this submission (made available by the submit), and earlier submissions' writes
     if (!cont) { uint64_t tp0 = now_ns(); vka_tex_prepare(g_cb); g_t_prep += now_ns() - tp0;
@@ -1003,7 +988,7 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     if (g_rc_rec) { g_rc_subf[g_n_sub % 64].sub = g_n_sub; g_rc_subf[g_n_sub % 64].fence = fence; g_rc_rec = 0; }   // (rc_sub_done)
     vka_draw_peek_commit(fence);   // DM_VK_SB_PEEK: this submission's storage buffers, read again once it has completed
     int tail = 0;   // counted for the tail floor (DM_VK_GPU_FLOOR_AUTO=2): given back by the span op when it completes
-    if (g_cb && g_stat_draws > g_sub_draws0) { int vka_floor_tail_add(void); tail = vka_floor_tail_add(); post((pop){3, 0, (uint32_t)tail, 0, g_job_frame_set ? g_job_frame : g_frame}); }   // the frame's span at the end of this submission with draws (post_run)
+    if (g_cb && g_stat_draws > g_sub_draws0) { int vka_floor_tail_add(void); tail = vka_floor_tail_add(); post((pop){3, 0, (uint32_t)tail, 0, sub_frame()}); }   // the frame's span at the end of this submission with draws (post_run)
     if (g_cb) {   // when its completion is processed: for the tick's measure (tick_sample) and DM_VK_TSCAL
         unsigned kc = (g_slot_i - 1) % NSLOT; post((pop){7, 0, 0, 0, 0, kc + 1});
         if (tscal()) { g_cal_on[kc] = 1; g_cal_draws[kc] = (uint32_t)(g_stat_draws - g_sub_draws0); g_cal_sig[kc] = signal; }

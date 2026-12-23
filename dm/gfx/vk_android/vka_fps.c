@@ -5,6 +5,7 @@
 #if defined(__ANDROID__)
 #include "vka.h"
 #include "vk_android.h"
+#include <stdio.h>
 
 static uint64_t g_win_t0, g_base_n, g_out_n, g_base_ns_sum, g_last_base, g_log_t;   // present thread only
 static _Atomic uint32_t g_pub_base, g_pub_out, g_pub_ft;   // published: fps x 100, fps x 100, frame time in µs
@@ -31,9 +32,10 @@ void vka_fps_note(int shown, int generated) {
     atomic_store(&g_pub_t, t);
     if (t - g_log_t >= 15000000000ull) {
         g_log_t = t;
-        int st = atomic_load(&g_fg_state);
+        int st = atomic_load(&g_fg_state); char fg[128] = " (frame generation on)"; double cf, cs, cg;
+        if (st == 1 && vka_fg_cost(&cf, &cs, &cg)) snprintf(fg, sizeof fg, " (frame generation on, its GPU time %.1f ms a game frame: %.1f shared, %.1f a generated frame)", cf, cs, cg);
         VLOG("fps: %.1f game frames a second (%.1f ms), %.1f presented%s", g_base_n / s, g_base_n ? g_base_ns_sum / g_base_n / 1e6 : 0.0, g_out_n / s,
-             st == 1 ? " (frame generation on)" : st == 2 ? " (frame generation on, not generating)" : st < 0 ? " (frame generation unavailable)" : "");
+             st == 1 ? fg : st == 2 ? " (frame generation on, not generating)" : st < 0 ? " (frame generation unavailable)" : "");
     }
     g_win_t0 = t; g_base_n = g_out_n = g_base_ns_sum = 0;
 }

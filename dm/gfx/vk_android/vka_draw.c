@@ -1367,15 +1367,14 @@ static writes_t g_w;
 // (the first 64), with the texture. Such a binding is read through a view of the shader's class of the same texel size (vka_tex.c class_twin) unless its module is retyped
 static void class_note(const vka_shader *sh, int st, const vka_res *r, int tid, int storage) {
     static uint64_t seen[4096]; static int nlog;
-    if (nlog >= 64) return;   // every line it may write is written: no hash and probe for each texture binding of each draw from then on (it returned before logging anyway)
-    int want = r->dim & DMSH_VK_DIM_SINT ? 2 : r->dim & DMSH_VK_DIM_UINT ? 1 : 0;
+    if (nlog >= 64) return;   // every line it may write is written: nothing to look up for each texture binding of each draw from then on (it returned before logging anyway)
+    int want = r->dim & DMSH_VK_DIM_SINT ? 2 : r->dim & DMSH_VK_DIM_UINT ? 1 : 0, have = vka_tex_id_class_rec(tid);   // (a memo: tex_masks mostly asked it for this binding already)
+    if (have == want) return;   // nearly every binding. Until 2026-12-23 those went into the table too, which is never emptied: full, each new binding walked all of it
     uint64_t h = (sh->key ^ (uint64_t)st << 56 ^ (uint64_t)r->binding << 40 ^ (uint64_t)want << 38) | 1;
-    uint32_t s = (uint32_t)(h * 0x9e3779b97f4a7c15ull >> 52);
-    for (uint32_t n = 0; n < 4096; n++, s = (s + 1) & 4095) { if (seen[s] == h) return; if (!seen[s]) break; }
-    if (nlog >= 64) return;
+    uint32_t s = (uint32_t)(h * 0x9e3779b97f4a7c15ull >> 52); int n = 0;
+    for (; n < 8 && seen[s]; n++, s = (s + 1) & 4095) if (seen[s] == h) return;
+    if (n == 8) return;   // (8 places from its own all taken by others: not logged)
     seen[s] = h;
-    int have = vka_tex_id_class_rec(tid);
-    if (have == want) return;
     nlog++;
     static const char *cn[3] = {"float", "uint", "sint"}; char why[320]; vka_tex_id_desc(tid, why, sizeof why);
     VLOG("class: shader %016llx stage %d binding %u declares a %s %s, texture ID %d is %s (%s)", (unsigned long long)sh->key, st, r->binding, cn[want], storage ? "image" : "texture", tid, cn[have], why);

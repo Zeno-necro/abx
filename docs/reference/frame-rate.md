@@ -439,6 +439,28 @@ Frame pacing: the host's frame step, engine frame limiters, present intervals an
 - **Check:** `dm/host/tests/t_lsfg_pacer.c`. Not run on a phone.
 - **Found on:** no game yet (code reading of `lsfg_pacer.c`; the hitches are those of games that build shaders while playing).
 
+### Frame generation's work waited for the frame under the queue lock
+
+- **Symptom:** (Android, by code reading; no log shows it yet) with frame generation on, the replay thread's submits block for as long as the game's frame still runs on the GPU, on drivers where a submit that waits holds the queue.
+- **Cause:** a present waits for its frame before it takes the queue lock (`DM_VK_PRESENT_PREWAIT`, `DM_VK_PRESENT_GATE_WAIT`), but frame generation's compute submission comes before that present and took the lock without the wait, and without the clamp to the last queued fence.
+- **Fix:** general (`vka_present.c` `vka_present_lock_ready`, `vka_present_wait.h`): one function does the frame wait, the gate wait and the clamp for both, and returns with the lock held. `DM_VK_PRESENT_PREWAIT=0` turns the wait off for both.
+- **Check:** `dm/host/tests/t_android_presentwait.c`. Not run on a phone. To measure: frame generation on, `DM_VK_PRESENT_PREWAIT` 0 and 1.
+- **Found on:** no game yet (code reading of `vka_framegen.c`).
+
+### Frame generation's shared passes ran while the display had no refresh left
+
+- **Symptom:** (Android, by code reading) a 60 fps game on a panel at 60 Hz with frame generation on: the status says `not generating, the display runs at 60 Hz`, yet the GPU does more work than with it off.
+- **Cause:** the display's room was checked after the plan was made, so the passes shared by a game frame's generated frames (mipmaps and alpha) still ran for every game frame, for nothing.
+- **Fix:** general (`lsfg_pacer.c` `lsfg_room`, `lsfg_warmup_step`): after 30 game frames in a row without room they stop. When there is room again they run at once and the third game frame generates, since the chain reads three frames' images. `DM_VK_FG_REFRESH_CAP=0` still ignores the panel's rate.
+- **Check:** `dm/host/tests/t_lsfg_pacer.c`. Not run on a phone.
+- **Found on:** no game yet (code reading of `vka_framegen.c`).
+
+### What frame generation costs the GPU
+
+- **What the host reports:** three timestamps around frame generation's work give the time of its shared passes and of each generated frame, as running averages: the in-game panel's "Now:" line (`generating, 3.1 ms GPU a frame`) and the 15 s `[vk] fps:` line (`frame generation on, its GPU time … ms a game frame: … shared, … a generated frame`). It does not count in the game's own GPU time. On a GPU whose queue has no timestamps nothing is shown.
+- **`DM_LSFG_PAR=1`** (live, default `DM_PERF_EXP`, off; experimental) runs the passes of one generated frame that do not depend on each other side by side: 41 steps between barriers in place of 66, the same passes with the same inputs (`lsfg/lsfg_order.h`, `dm/host/tests/t_lsfg_order.c`). To measure: a scene that stands still, `DM_LSFG_PAR` switched live between 0 and 1, the line above. Not run on a phone; whether it is faster is not known.
+- Frame generation never raises the game's own frame rate, and in a game that already fills the GPU its work comes out of the game's frames.
+
 ### The overlay as Android views over the game's SurfaceView
 
 - **Symptom:** (Android) the game holds its frame rate better with the launcher's overlay off: "almost stable 30" with it off on an AYN Thor (Snapdragon 8 Gen 2, Turnip), drops with it on (GitHub issue moceure/BananaNative #34, no log). The overlay's own CPU work is small (a few sysfs and system-service reads twice a second, the memory on a thread of its own).
@@ -602,6 +624,14 @@ Frame pacing: the host's frame step, engine frame limiters, present intervals an
 - **Open:** why that GPU was slow. `DM_VK_GPUPROF` runs in the same market (Turnip Gen8 V39, graphics scale 2, no RAM saver, thermal state 2, about 80 s in town) take 25-29 ms of GPU work a frame (passes 21 ms over about 115, dispatches 4.5 ms); the 12288x12288 depth map is drawn once at load, not per frame. The player's frames ran the same work 4-7 times slower after about 15 minutes of play: thermal state 3 (CPU capped at 1.3 GHz), 3.1 GB of images, `MemAvailable` 1.7 GB, RAM saver on, graphics scale 0. A 9-minute run with the player's settings (graphics scale 0, RAM saver on, build of v0.3.1 with the compaction fix) did not reproduce it: 16-22 fps in the market, GPU work 39.7 → 50.7 ms a profiled frame while standing still, reaching thermal state 3. That growth is the [asynchronous pipeline backlog](rendering.md#asynchronous-pipelines-drain-one-at-a-time-with-classic-render-passes-android) draining (731 queued, 353 made after 9 minutes, about 3.4 s each): the two main 1440x810 passes went from 271 and 333 draws (10.2 and 7.6 ms) to 390 and 448 (15.7 and 12.7 ms) as their pipelines came in, while the dispatches stayed at 6.3 ms, so the GPU clock did not fall. Still open: the player's 150-230 ms with about 2,100 draws a frame.
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md#found-on-this-game) (Castle Town market, v0.3.1, Turnip Gen8 V39 on the Honor PNM-N49).
 
+### GPU time counted for the wrong frame when the replay runs behind the game (Android)
+
+- **Symptom:** (Android, by code reading; no log shows it yet) with the replay on its own thread, a frame's GPU time (the `[longframe]` lines, the overlay's GPU ms, the frame step's GPU span) holds parts of its neighbours: too high in one frame, too low or missing in the next.
+- **Cause:** `vka_exec.c` tagged a submission with the frame the game was in (`g_frame`) when the submission began. The worker replays a frame while the game is already in the next one.
+- **Fix:** general (`vka_exec.c` `sub_frame`, `vka_gputag.h`): on the worker the tag is the frame being replayed (`g_job_frame`). A frame's time reads as not known until a later frame has begun and all its submissions are done. A submission parked at a GPU wait and resumed after the next frame began is added late, so such a frame can read short until then.
+- **Check:** `dm/host/tests/t_android_gputag.c`. Not run on a phone.
+- **Found on:** no game yet (code reading of `vka_exec.c`).
+
 ### GPU times off by one factor on a driver whose timestamp period is wrong (Android)
 
 - **Symptom:** on one driver every GPU time the host shows is low (or high) by the same factor: the `pace` line's `GPU busy`, the `[longframe]` lines' `GPU … ms`, the `gpu prof:` totals, the frame statistics. A frame then seems to end long after its GPU work: the time from its first part's submit to its completion is half as long again as its GPU time, however early the parts go to the queue, and a comparison of two drivers by GPU time favours the one whose times read low. Mario Kart World on an AYN Thor with Turnip T30: 9.2 ms of GPU time in a frame that ended 14.5 ms after its first part was submitted; Turnip Gen8 V39 read 19 ms where T30 read 13-15 at the same frame rate. The log's `GPU time: timestamps at 33.11 ns a tick` is the period the driver gave.
@@ -623,6 +653,30 @@ Frame pacing: the host's frame step, engine frame limiters, present intervals an
 
 - **Symptom:** (Android, by code reading; no profile has shown it yet) part of the replay thread's recording time a draw and a dispatch goes to `getenv` while no diagnostic switch is set.
 - **Cause:** four diagnostic string switches were read with `getenv` where they are used (`vka_draw.c`): `DM_VK_BIND_LOG` at every draw and every dispatch, `DM_VK_MESH_SKIP` at every mesh draw (with the mesh key printed to hex for the compare), `DM_VK_DISPATCH_SKIP` and `DM_VK_DISPATCH_SKIP_KEY` at every dispatch. bionic's `getenv` walks the whole environment, the app's own variables and the launcher's `DM_*` switches, comparing names, so each draw paid one walk and each dispatch three, for switches that are nearly always unset. The class mismatch note (`class_note`) also hashed and probed its table for every texture binding of every draw after it could no longer log anything.
-- **Fix:** general (`vka_draw.c` `env_use`): each of those switches is copied once per `vka_env_gen` and read from the copy (unset or empty: not set, as the callers took it). A live `env` change sets the environment before it bumps the generation and the launcher's environment set calls `nxhost_env_changed`, so the copy is what `getenv` would return at that call: the switches stay live. `class_note` returns at once once its 64 lines are written. `DM_VK_DRAW_GETENV=1` (live) reads the four with `getenv` at every use, as before, for the A/B.
+- **Fix:** general (`vka_draw.c` `env_use`): each of those switches is copied once per `vka_env_gen` and read from the copy (unset or empty: not set, as the callers took it). A live `env` change sets the environment before it bumps the generation and the launcher's environment set calls `nxhost_env_changed`, so the copy is what `getenv` would return at that call: the switches stay live. `class_note` returns at once once its 64 lines are written, and since 2026-12-23 only a mismatch goes into its table (a lookup of at most 8 places): matching bindings filled the 4,096 places for good, and each new one then walked them all. `DM_VK_DRAW_GETENV=1` (live) reads the four with `getenv` at every use, as before, for the A/B.
 - **Check:** not built or run here. To measure: as for [the fence lock](#every-texture-binding-took-the-fence-lock-on-the-vulkan-replay), with `DM_VK_DRAW_GETENV` switched live between 1 and 0; the gain is about one environment walk a draw, so it scales with the draws a frame and the size of the environment (`env.txt`'s lines among it). That `DM_VK_BIND_LOG`, `DM_VK_MESH_SKIP` and `DM_VK_DISPATCH_SKIP(_KEY)` still take effect when set live (an `env` control line) is checked by their log lines and skipped work.
 - **Found on:** all games (code reading of `vka_draw.c`; no game note: nothing measured yet).
+
+### One image let go ended every entry of the view memo on the Vulkan replay (experimental switch)
+
+- **Symptom:** (Android) the `[vk] texture prepare parts` line counts over 1,000 `misses` of the recording memo a frame although `DM_VK_TGEN_KEEP` is on: about 1,400 a frame in a Mario Kart World race on a Galaxy S10. The replay thread's recording time holds the lookups behind them.
+- **Cause:** by elimination, not measured: the memo of texture ID to view has one generation for all images. An image evicted, a mapping dropped or an image swapped moves it, and every entry expires, though nearly all of them still name the right view. Each expired one costs several lock pairs a binding (the pending, stand-in and in-pass checks and the view).
+- **Fix:** experimental, `DM_VK_MEMO_REVAL=1` (live, default `DM_PERF_EXP`, off): an expired entry is asked again under one lock (`vka_viewmemo.h` `vkvm_same`, `vka_tex.c` `vm_again`). It is right while its ID was not registered again, the ID's texture still stands for the same image, that image's stamp (`vka_img.vstamp`, new at each creation, swap in place and change of the sampled levels) is the entry's, its pool is live and no late video check is due. A stand-in whose real image was refused always takes the full lookup, which asks for it again. `2` also compares each such entry with a full lookup once.
+- **Check:** `dm/host/tests/t_android_viewmemo.c`: random registrations, dropped mappings, swaps, evictions with the address used again, level steps and pool events against a lookup without a memo. Not run on a phone. To measure: the same race with `DM_VK_MEMO_REVAL` 0 and 1; the line now says why the memo missed (never seen, registered again, expired, the pass's own target), how many expired entries were right, and what expired them. First one race with `2`: no `[RED]` line may appear.
+- **Found on:** [Mario Kart World](../../dm/games/0400C3F00006E000/README.md) (Galaxy S10).
+
+### A sparse texture sampled from the level it started at before (Android, with DM_VK_TGEN_KEEP)
+
+- **Symptom:** (Android, by code reading; no picture of it) with `DM_VK_TGEN_KEEP=1`, a streamed sparse texture keeps being sampled from its old first level after the game mapped finer ones, or unmapped the level it started at.
+- **Cause:** `sparse_refresh` (`vka_tex.c`) wrote the pool tables' slots again when the first wholly mapped level changed, but did not end the recording memo's entries. With `DM_VK_TGEN_KEEP` off a reference let go in the same frame hid it.
+- **Fix:** general: the change moves the memo's generation, as every other change of an image's views does.
+- **Check:** `dm/host/tests/t_android_viewmemo.c` (the old way answers the old view, the new way does not). Not run on a phone.
+- **Found on:** no game yet (code reading of `vka_tex.c`).
+
+### Each page run of a sparse texture searched every pool on the Vulkan replay
+
+- **Symptom:** (Android) the `storage scan` part of the `[vk] texture prepare parts` line takes over 1 ms a frame in a game with sparse textures and many memory pools: 1.2-1.35 ms and 3.6-5.9 ms in two Mario Kart World races on a Galaxy S10. How much of it is this cause is not known.
+- **Cause:** `nvn_sparse_since` asks the dirty-page tracker about each run of physical pages behind a texture, and each question looked through every pool's slot for the range that holds the run. The scan also searched again, every time, for a texture whose kept range had been retired.
+- **Fix:** general (`nvn_dirty.c` `nvn_dirty_since_hint`, `hle_nvn.c` `run_written`): the range found last is asked first. It is taken only for a run that touches neither its first nor its last page, which a neighbour pool may share: there the lowest slot must answer, the one the protection chose. If a pool is ever registered over another by more than an end page (the log says so once), every run is searched for, as before. The scan keeps the new range of a texture whose old one was retired.
+- **Check:** `dm/host/tests/t_dirty_hint.c`: each answer equals `nvn_dirty_since`'s through random pools, retirements, protections and writes. Not run on a phone. The line now gives the time of the sparse questions, their page runs and the searches (`sparse questions, uploads' included, …`); if the time stays while the searches fall, the page table walk itself is the cost.
+- **Found on:** [Mario Kart World](../../dm/games/0400C3F00006E000/README.md) (Galaxy S10).

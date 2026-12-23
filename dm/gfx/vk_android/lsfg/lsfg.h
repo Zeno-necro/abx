@@ -37,6 +37,17 @@ typedef struct { size_t generations; int warm; } lsfg_plan;
 // multiplier 2..4 (images per game frame with target_rate 0), target_rate 0 or the output rate to hold (the multiplier then follows it)
 lsfg_plan lsfg_pacer_plan(lsfg_pacer *p, size_t capacity, int multiplier, int target_rate, double now);
 void lsfg_pacer_reset(lsfg_pacer *p);
+// How many generated frames the panel has refreshes for in a game frame of period seconds (max when either time is not known, <= 0)
+size_t lsfg_room(double period, double refresh, size_t max);
+// Whether the chain's shared passes run for this game frame, and how many frames are generated. The passes run while the pacer asks for them, except once the panel had room for
+// none for LSFG_CAPPED_FRAMES game frames in a row (a 60 fps menu on a 60 Hz panel): then only the input is copied until there is room again. streak: game frames in a row
+// with the shared passes run. A frame is generated from the second; after a stretch without room from the third, as beta reads three frames' alpha images
+enum { LSFG_CAPPED_FRAMES = 30 };
+typedef struct { uint32_t capped_run, streak; int cold; } lsfg_warmup;   // cold: a stretch without room emptied the history
+size_t lsfg_warmup_step(lsfg_warmup *s, lsfg_plan plan, size_t room, int *warm, int *capped);   // capped: held back by the panel
+// Frame generation's own GPU time, smoothed (ms; 0 = not known): a game frame's in all, of it the shared passes (with the copy), and one generated frame's
+typedef struct { float frame_ms, shared_ms, gen_ms; } lsfg_cost;
+void lsfg_cost_add(lsfg_cost *c, double shared_ms, double gens_ms, size_t gens);   // one game frame's times (gens_ms: its gens generated frames together); nonsense is left out
 int lsfg_pacer_under_floor(const lsfg_pacer *p, float base_rate);   // decoupled: the game itself runs under min_base (5 % tolerance)
 
 // ---------- The chain (lsfg_chain.c), Vulkan; needs the replay's device (vka.h) ----------

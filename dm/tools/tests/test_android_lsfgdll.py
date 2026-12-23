@@ -54,9 +54,27 @@ class Source(unittest.TestCase):
         body = s[s.index('static LsfgDll.State replace('):s.index('private static String why(')]
         self.assertLess(body.index('LsfgDll.check(tmp)'), body.index('tmp.renameTo(to)'))
         self.assertNotIn('privateCopy(c).delete()', s)
-        find = s[s.index('static File find(Context c, boolean search)'):s.index('static String install(')]
+        find = s[s.index('private static File find(Context c, boolean search, boolean again)'):s.index('static String install(')]
         self.assertLess(find.index('for (File f : places)'), find.index('LsfgDll.search('))   # the known places, an earlier copy, then the search
         self.assertLess(find.index('game_lossless_dll_the_copy_picked'), find.index('LsfgDll.search('))
+
+    def test_a_picked_file_goes_first(self):   # until it is unusable or the player asks for the search again
+        s, m = ((SRC / n).read_text(encoding='utf-8') for n in ('Lsfg.java', 'MainActivity.java'))
+        find = s[s.index('private static File find(Context c, boolean search, boolean again)'):s.index('static String install(')]
+        self.assertLess(find.index('if (picked(c))'), find.index('for (File f : places)'))
+        self.assertLess(find.index('LsfgDll.checked(copy) == LsfgDll.State.OK) { none = passedOver = false;'), find.index('remove("lsfg_picked")'))
+        install = s[s.index('static String install('):s.index('static String status(')]
+        self.assertLess(install.index('if (s != LsfgDll.State.OK) return'), install.index('putBoolean("lsfg_picked", true)'))   # only a file that was taken
+        again = s[s.index('static File searchAgain('):s.index('static File find(Context c, boolean search)')]
+        self.assertLess(again.index('remove("lsfg_picked")'), again.index('find(c, true, true)'))
+        self.assertIn('Lsfg.searchAgain(this)', m); self.assertIn('Lsfg.picked(this)', m)
+
+    def test_a_failed_load_is_tried_again_when_switched_on_again(self):   # vka_framegen.c; what the GPU lacks stays final
+        c = (REPO / 'dm/gfx/vk_android/vka_framegen.c').read_text(encoding='utf-8')
+        load = c[c.index('static int load(void) {'):c.index('static void teardown(void) {')]
+        self.assertIn('F.state < 0 && !F.final && F.tried != atomic_load(&g_on_gen)', load)
+        self.assertLess(load.index('lsfg_modules_free(&F.mods)'), load.index('lsfg_dll_load('))
+        self.assertIn('F.final = 1; unavailable("the GPU lacks %s", miss)', c); self.assertEqual(c.count('F.final = 1'), 1)
 
     def test_the_panel_says_why(self):
         s = (SRC / 'Lsfg.java').read_text(encoding='utf-8')
@@ -99,7 +117,7 @@ class Jvm(unittest.TestCase):
     def test_check(self):
         good = pe([i + 49 for i in IDS])
         files = {'good': (good, 'OK'), 'pe32': (pe([i + 49 for i in IDS], plus=False), 'OK'), 'more': (pe([1, 2, *(i + 49 for i in IDS), 900]), 'OK'),
-                 'one_short': (pe([i + 49 for i in IDS[:-1]]), 'NO_SHADERS'), 'other_ids': (pe(IDS), 'NO_SHADERS'), 'dxbc': (pe([i + 49 for i in IDS], word=0x43425844), 'NO_SHADERS'),
+                 'one_short': (pe([i + 49 for i in IDS[:-1]]), 'NO_SHADERS'), 'other_ids': (pe(IDS), 'NO_SHADERS'), 'dxbc': (pe([i + 49 for i in IDS], word=0x43425844), 'NOT_VULKAN'), 'dxbc_short': (pe([i + 49 for i in IDS[1:]], word=0x43425844), 'NO_SHADERS'),
                  'cut': (good[:-600], 'NO_SHADERS'), 'cut_early': (good[:0x90], 'NOT_DLL'), 'empty': (b'', 'NOT_DLL'), 'mz': (b'MZ', 'NOT_DLL'),
                  'zip': (b'PK\x03\x04' + bytes(200_000), 'NOT_DLL'), 'exe': (b'MZ' + bytes(200_000), 'NOT_DLL')}
         d = self.tmp / 'check'; d.mkdir()

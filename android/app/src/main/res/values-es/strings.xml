@@ -117,6 +117,7 @@
     <string name="home_pick_a_pack_folder">Elegir una carpeta de paquete</string>
     <string name="home_pick_it_again">Elegirla de nuevo</string>
     <string name="home_pick_lossless_dll">Elegir Lossless.dll</string>
+    <string name="home_search_lossless_dll_again">Buscar Lossless.dll de nuevo</string>
     <string name="home_pick_pack_folder">Elegir carpeta de paquete</string>
     <string name="home_pick_the_pack_folder_android">Elige la carpeta del paquete (android-pack, con pack.tsv)</string>
     <string name="home_pick_your_dump_folder_with">Elige tu carpeta de volcado (con base/, y updates/ si hay)</string>
@@ -1125,6 +1126,7 @@
     <string name="game_dll_cannot_be_used">No se puede usar Lossless.dll de %1$s: %2$s</string>
     <string name="game_dll_cannot_be_read">no se puede leer el archivo</string>
     <string name="game_dll_lacks_shaders">le faltan los shaders de generación de fotogramas que necesita esta app (¿otra versión de Lossless Scaling?)</string>
+    <string name="game_dll_not_for_vulkan">sus shaders de generación de fotogramas están en un formato solo para Windows; esta app necesita un archivo que los tenga para Vulkan</string>
     <string name="game_dll_earlier_copy_stays">Se sigue usando la copia instalada antes.</string>
     <string name="err_dump_has_only_switch_game">Este volcado solo tiene el juego de Switch (%1$s). Esta versión de la app ejecuta su %2$s (%3$s), el programa %4$s del juego, que este volcado no contiene. Vuelve a volcar el juego con su actualización Nintendo Switch 2 Edition, para que el volcado contenga también el programa %4$s, y añade ese volcado.</string>
     <string name="err_app_does_not_include">Esta versión de la app no incluye %1$s (%2$s). Instala una versión que lo incluya.</string>

@@ -23,7 +23,7 @@ import java.util.List;
 /**
  * Lossless Scaling frame generation (LSFG): the user's own Lossless.dll and the settings. The DLL is never part of the APK: the launcher looks for it in a few known places on
  * the phone's storage (it has All files access) and then in a few likely folders, takes the first usable one (LsfgDll), and keeps a copy in the app's private files; the user
- * can also pick it by hand. The host reads
+ * can also pick it by hand, and a picked file is kept until the player asks for the search again. The host reads
  * the copy (DM_LSFG_DLL) and the settings (DM_LSFG*), and takes changes made while the game runs through Native.frameGenSet.
  */
 final class Lsfg {
@@ -81,7 +81,7 @@ final class Lsfg {
 
     /** What is wrong with a file, in words */
     private static String why(LsfgDll.State s) {
-        return Tx.s(s == LsfgDll.State.NO_SHADERS ? R.string.game_dll_lacks_shaders : s == LsfgDll.State.NOT_DLL ? R.string.game_that_file_is_not_a : R.string.game_dll_cannot_be_read);
+        return Tx.s(s == LsfgDll.State.NO_SHADERS ? R.string.game_dll_lacks_shaders : s == LsfgDll.State.NOT_VULKAN ? R.string.game_dll_not_for_vulkan : s == LsfgDll.State.NOT_DLL ? R.string.game_that_file_is_not_a : R.string.game_dll_cannot_be_read);
     }
 
     /** A file found at f as the private copy (copied when it differs): null = in use, "" = no file there, else why it is passed over */
@@ -101,15 +101,31 @@ final class Lsfg {
         }
     }
 
+    /** The private copy is a file the player picked: no file found elsewhere takes its place */
+    static boolean picked(Context c) { return prefs(c).getBoolean("lsfg_picked", false); }
+
     /**
-     * The DLL to use: the first known place that has a usable one (copied into private files when the copy differs from it), else an earlier copy, else the first usable one of
-     * the search in the likely folders ({@link LsfgDll#search}). An unusable file is passed over and named in the note. Null = none, the note says why.
+     * The DLL to use: the copy of a picked file while it is usable, else the first known place that has a usable one (copied into private files when the copy differs from it),
+     * else an earlier copy, else the first usable one of the search in the likely folders ({@link LsfgDll#search}). An unusable file is passed over and named in the note. Null = none, the note says why.
      */
-    static File find(Context c) { return find(c, true); }
+    static File find(Context c) { return find(c, true, false); }
+
+    /** The player asks for the search again: the picked file no longer goes first, and every place is looked in before an earlier copy is taken */
+    static File searchAgain(Context c) {
+        prefs(c).edit().remove("lsfg_picked").commit();
+        return find(c, true, true);
+    }
 
     /** search: false for the settings row, which asks at every return to the screen: folders searched in vain a moment ago are not searched again */
-    static File find(Context c, boolean search) {
+    static File find(Context c, boolean search) { return find(c, search, false); }
+
+    /** again: an earlier copy is taken only when the search finds nothing either */
+    private static File find(Context c, boolean search, boolean again) {
         File copy = privateCopy(c), ext = c.getExternalFilesDir(null);
+        if (picked(c)) {
+            if (LsfgDll.checked(copy) == LsfgDll.State.OK) { none = passedOver = false; note = Tx.s(R.string.game_lossless_dll_picked_by_hand); return copy; }
+            prefs(c).edit().remove("lsfg_picked").commit();   // gone or broken: the places again
+        }
         List<File> places = new ArrayList<>();
         for (String p : KNOWN) places.add(new File(p));
         if (ext != null) places.add(new File(ext, LsfgDll.NAME));
@@ -121,7 +137,7 @@ final class Lsfg {
             if (bad.isEmpty()) bad = w;
         }
         LsfgDll.State had = LsfgDll.checked(copy);
-        if (had == LsfgDll.State.OK) { note = Tx.s(R.string.game_lossless_dll_the_copy_picked) + (bad.isEmpty() ? "" : ". " + bad); return copy; }
+        if (had == LsfgDll.State.OK && !again) { note = Tx.s(R.string.game_lossless_dll_the_copy_picked) + (bad.isEmpty() ? "" : ". " + bad); return copy; }
         long now = SystemClock.elapsedRealtime();
         passedOver = !bad.isEmpty();
         if (!search && searchedAt != 0 && now - searchedAt < SEARCH_AGAIN_MS) { none = true; if (!bad.isEmpty()) note = bad; return null; }   // else the note stays the last search's
@@ -130,6 +146,7 @@ final class Lsfg {
             if (w == null) { note = Tx.s(R.string.game_dll_from, f.getPath()); return copy; }
             if (bad.isEmpty()) bad = w;
         }
+        if (had == LsfgDll.State.OK) { passedOver = false; note = Tx.s(R.string.game_lossless_dll_the_copy_picked) + (bad.isEmpty() ? "" : ". " + bad); return copy; }
         passedOver = !bad.isEmpty();   // (not for the app's own copy below: the player cannot reach that one)
         if (bad.isEmpty() && had != LsfgDll.State.MISSING) bad = Tx.s(R.string.game_dll_cannot_be_used, copy.getPath(), why(had));
         searchedAt = now;
@@ -146,7 +163,8 @@ final class Lsfg {
             LsfgDll.State s = replace(in, copy);
             if (s != LsfgDll.State.OK) return why(s) + (LsfgDll.checked(copy) == LsfgDll.State.OK ? ". " + Tx.s(R.string.game_dll_earlier_copy_stays) : "");
         } catch (IOException | SecurityException e) { return e.getMessage(); }
-        none = false;
+        prefs(c).edit().putBoolean("lsfg_picked", true).commit();
+        none = passedOver = false;
         note = Tx.s(R.string.game_lossless_dll_picked_by_hand);
         return null;
     }

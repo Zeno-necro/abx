@@ -13,6 +13,7 @@
 #if defined(__ANDROID__)
 #include "../vka.h"
 #include "lsfg.h"
+#include "lsfg_order.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -21,6 +22,8 @@
 #define LSFG_MOTION_FORMAT VK_FORMAT_R16G16B16A16_SFLOAT
 enum { HIST = 3, MIPS = 7, ALPHA_STAGES = 4, BETA_STAGES = 5, BETA_OUTPUTS = 6, GAMMA_STAGES = 5, DELTA_STAGES = 10, DELTA_N = 3, FIRST_DELTA_LEVEL = 4,
        MAX_IMAGES = 192, MAX_UBO = 48, DESCRIPTORS_PER_TYPE = 4096, FIXED_SETS = 64, SETS_PER_SLOT = 112 };
+
+_Static_assert(MIPS == LSFG_GAMMA_LEVELS && DELTA_N == LSFG_DELTA_LEVELS && GAMMA_STAGES == LSFG_GAMMA_PASSES && DELTA_STAGES == LSFG_DELTA_PASSES && FIRST_DELTA_LEVEL == MIPS - DELTA_N, "lsfg_order.h");
 
 typedef struct { VkImage img; VkDeviceMemory mem; VkImageView view; VkExtent2D ext; VkFormat fmt; } limg;
 typedef struct { VkDescriptorSetLayout dsl; VkPipelineLayout pl; VkPipeline pipe; } lpass;
@@ -130,7 +133,8 @@ static void pass_new(lsfg_chain *c, lpass *p, const lsfg_modules *mods, uint32_t
     if (!r) r = m ? vk.vkCreateShaderModule(V.dev, &mi, NULL, &sm) : VK_ERROR_INITIALIZATION_FAILED;
     VkComputePipelineCreateInfo pi = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
         .stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = sm, .pName = "main"}, .layout = p->pl};
-    if (!r) r = vk.vkCreateComputePipelines(V.dev, VK_NULL_HANDLE, 1, &pi, NULL, &p->pipe);
+    // (the replay's own cache, kept on disk: the chain made again for another size, another setting or another run does not compile its 25 shaders again)
+    if (!r) r = vk.vkCreateComputePipelines(V.dev, vka_pso_cache(), 1, &pi, NULL, &p->pipe);
     if (sm) vk.vkDestroyShaderModule(V.dev, sm, NULL);
     if (r) { VRED("lsfg: pipeline of shader %u: %d", id, r); c->bad = 1; }
 }
@@ -435,22 +439,22 @@ void lsfg_chain_shared(lsfg_chain *c, VkCommandBuffer cb, uint64_t count) {
     cbar(cb); run(cb, &c->beta_pass[4], c->beta_sets[3], groups(e.width, 5), groups(e.height, 5));
 }
 
-// LsfgChain::DispatchGeneration: gamma at each level (delta at the finest three) for the generation's slot, then generate into its output
+// LsfgChain::DispatchGeneration: gamma at each level (delta at the finest three) for the generation's slot, then generate into its output. The order is lsfg_order.h's, a
+// barrier before each of its steps. DM_LSFG_PAR=1 (experimental, live; default DM_PERF_EXP, 0): passes that share no written image run side by side, 41 steps instead of
+// Eden's 66 (0), so the GPU drains less often; the passes and what each of them reads are the same
 void lsfg_chain_generate(lsfg_chain *c, VkCommandBuffer cb, uint64_t count, size_t ngen, size_t gen) {
     size_t slot = gen_slot(ngen, gen); int h = (int)(count % HIST);
-    for (int i = 0; i < MIPS; i++) {
-        __typeof__(c->gamma[0]) *g = &c->gamma[i];
-        VkExtent2D e = g->t1[0]->ext; uint32_t gx = groups(e.width, 3), gy = groups(e.height, 3);
-        cbar(cb); run(cb, &c->gamma_pass[0], g->g[slot].first[h], gx, gy);
-        for (int k = 1; k < GAMMA_STAGES; k++) { cbar(cb); run(cb, &c->gamma_pass[k], g->g[slot].sets[k - 1], gx, gy); }
-        if (i < FIRST_DELTA_LEVEL) continue;
-        __typeof__(c->delta[0]) *d = &c->delta[i - FIRST_DELTA_LEVEL];
-        cbar(cb); run(cb, &c->delta_pass[0], d->g[slot].first[h], gx, gy);
-        for (int k = 1; k <= 4; k++) { cbar(cb); run(cb, &c->delta_pass[k], d->g[slot].sets[k - 1], gx, gy); }
-        cbar(cb); run(cb, &c->delta_pass[5], d->g[slot].sixth[h], gx, gy);
-        for (int k = 6; k < DELTA_STAGES; k++) { cbar(cb); run(cb, &c->delta_pass[k], d->g[slot].sets[k - 2], gx, gy); }
+    lsfg_op ops[LSFG_NOPS]; lsfg_order(VKA_ENV("DM_LSFG_PAR", VKA_ENV("DM_PERF_EXP", 0)) != 0, ops);
+    for (int i = 0; i < LSFG_NOPS; i++) {
+        const lsfg_op *o = &ops[i]; int k = o->pass;
+        if (!i || o->step != ops[i - 1].step) cbar(cb);
+        if (o->what == LSFG_OP_GENERATE) { run(cb, &c->gen_pass, c->gen_sets[slot][gen][count % 2], groups(c->out_ext.width, 4), groups(c->out_ext.height, 4)); continue; }
+        int gamma = o->what == LSFG_OP_GAMMA;
+        VkExtent2D e = gamma ? c->gamma[o->level].t1[0]->ext : c->delta[o->level].t1[0]->ext;
+        VkDescriptorSet set;
+        if (gamma) set = k ? c->gamma[o->level].g[slot].sets[k - 1] : c->gamma[o->level].g[slot].first[h];
+        else { __typeof__(c->delta[0].g[0]) *d = &c->delta[o->level].g[slot]; set = k == 0 ? d->first[h] : k == 5 ? d->sixth[h] : d->sets[k < 5 ? k - 1 : k - 2]; }
+        run(cb, gamma ? &c->gamma_pass[k] : &c->delta_pass[k], set, groups(e.width, 3), groups(e.height, 3));
     }
-    cbar(cb);
-    run(cb, &c->gen_pass, c->gen_sets[slot][gen][count % 2], groups(c->out_ext.width, 4), groups(c->out_ext.height, 4));
 }
 #endif

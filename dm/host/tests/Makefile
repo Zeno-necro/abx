@@ -105,6 +105,10 @@ run: $(B)/t_language $(B)/t_motion $(B)/t_heap_size $(B)/t_touch $(B)/t_gesture 
 	$(B)/t_android_psogate
 	$(B)/t_android_hangparts
 	$(B)/t_android_chunkadapt
+	$(B)/t_android_gputag
+	$(B)/t_android_presentwait
+	$(B)/t_android_viewmemo
+	$(B)/t_dirty_hint
 	$(B)/t_android_auto
 	$(B)/t_nvn_dpool
 	$(B)/t_android_t2tpath
@@ -117,6 +121,7 @@ run: $(B)/t_language $(B)/t_motion $(B)/t_heap_size $(B)/t_touch $(B)/t_gesture 
 	$(B)/t_android_ovl
 	$(B)/t_android_pace
 	$(B)/t_lsfg_pacer
+	$(B)/t_lsfg_order
 	$(B)/t_lse_unaligned
 	$(B)/t_android_skipwarn
 	$(B)/t_android_placefail
@@ -545,6 +550,25 @@ $(B)/t_android_hangparts: t_android_hangparts.c $(VKA)/vka_hangparts.h | $(B)
 run: $(B)/t_android_chunkadapt
 $(B)/t_android_chunkadapt: t_android_chunkadapt.c $(VKA)/vka_chunkadapt.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_chunkadapt.c
+# Each frame's GPU time from its submissions' (vka_gputag.h; vka_exec.c "GPU time")
+run: $(B)/t_android_gputag
+$(B)/t_android_gputag: t_android_gputag.c $(VKA)/vka_gputag.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_gputag.c
+# The present thread's waits before it takes the queue lock (vka_present_wait.h; vka_present.c vka_present_lock_ready)
+run: $(B)/t_android_presentwait
+$(B)/t_android_presentwait: t_android_presentwait.c $(VKA)/vka_present_wait.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_presentwait.c
+# The recording thread's memo of texture views, an expired entry asked again (vka_viewmemo.h; vka_tex.c vm_again, DM_VK_MEMO_REVAL) against a lookup without a memo
+run: $(B)/t_android_viewmemo
+$(B)/t_android_viewmemo: t_android_viewmemo.c $(VKA)/vka_viewmemo.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_viewmemo.c
+# The dirty-page tracker's kept range for a series of page runs (../../gfx/nvn/nvn_dirty.c nvn_dirty_since_hint). The tracker's source without its host/dm.h line (dm.h needs a game
+# profile and builds only for Apple and Android): the test stands in for what it uses of it, so it also builds on Linux
+run: $(B)/t_dirty_hint
+$(B)/nvn_dirty_nodm.c: ../../gfx/nvn/nvn_dirty.c | $(B)
+	sed '/^#include "..\/..\/host\/dm.h"/d' ../../gfx/nvn/nvn_dirty.c > $@
+$(B)/t_dirty_hint: t_dirty_hint.c $(B)/nvn_dirty_nodm.c ../../gfx/nvn/nvn_dirty.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I$(B) -I../../gfx/nvn -o $@ t_dirty_hint.c
 # Automatic defaults by driver: the rules and the "[auto]" log line (vka_auto.h; vka_dev.c auto_log)
 $(B)/t_android_auto: t_android_auto.c $(VKA)/vka_auto.h $(VKA)/vka_psogate.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_auto.c
@@ -595,6 +619,15 @@ $(B)/t_android_pace: t_android_pace.c $(VKA)/vka_pace.h | $(B)
 # Frame generation's pacer (lsfg/lsfg_pacer.c, GPL-3.0-or-later): steady 20-30 fps games on a clock of the test's
 $(B)/t_lsfg_pacer: t_lsfg_pacer.c $(VKA)/lsfg/lsfg_pacer.c $(VKA)/lsfg/lsfg.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_lsfg_pacer.c $(VKA)/lsfg/lsfg_pacer.c -lm
+# The order of a generated frame's compute passes (lsfg/lsfg_order.h, GPL-3.0-or-later): no image shared inside a step, 66 and 41 steps
+run: $(B)/t_lsfg_order
+$(B)/t_lsfg_order: t_lsfg_order.c $(VKA)/lsfg/lsfg_order.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_lsfg_order.c
+# The host tests above that build on Linux with clang alone and need no game (.github/workflows/build-apk.yml runs them for every APK; tests.yml runs all of them on macOS)
+LINUX_APK_T = t_android_gputag t_android_presentwait t_android_viewmemo t_dirty_hint t_lsfg_pacer t_lsfg_order
+.PHONY: apk-host-tests
+apk-host-tests: $(addprefix $(B)/,$(LINUX_APK_T))
+	for t in $(LINUX_APK_T); do $(B)/$$t || exit 1; done
 # Unaligned LSE atomics done in software for a core without FEAT_LSE2 (lse_unaligned.h, crash.c; issue #343)
 $(B)/t_lse_unaligned: t_lse_unaligned.c ../lse_unaligned.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_lse_unaligned.c

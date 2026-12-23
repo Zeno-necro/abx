@@ -147,3 +147,31 @@ lsfg_plan lsfg_pacer_plan(lsfg_pacer *p, size_t capacity, int multiplier, int ta
     p->issued = generations;
     return (lsfg_plan){generations, 1};
 }
+
+size_t lsfg_room(double period, double refresh, size_t max) {
+    if (!(period > 0) || !(refresh > 0)) return max;
+    double n = period / refresh;   // refreshes in a game frame (60 fps on 120.46 Hz: 2.01; on 60.00 Hz: 1.00)
+    if (n < 1.9) return 0;
+    return n >= (double)max + 1 ? max : zmin((size_t)(n + 0.1) - 1, max);
+}
+
+size_t lsfg_warmup_step(lsfg_warmup *s, lsfg_plan plan, size_t room, int *warm, int *capped) {
+    if (room) s->capped_run = 0;
+    else if (s->capped_run < LSFG_CAPPED_FRAMES) s->capped_run++;
+    int run = plan.warm && s->capped_run < LSFG_CAPPED_FRAMES;
+    if (plan.warm && !run) s->cold = 1;
+    s->streak = run ? s->streak + 1 : 0;
+    size_t g = run && s->streak >= (s->cold ? 3u : 2u) ? plan.generations : 0;
+    if (s->streak >= 3) s->cold = 0;
+    *warm = run; *capped = g > room || (!room && plan.warm);
+    return zmin(g, room);
+}
+
+#define COST_SMOOTHING 0.1f
+static float cost_smooth(float v, double x) { return v > 0 ? v + ((float)x - v) * COST_SMOOTHING : (float)x; }
+void lsfg_cost_add(lsfg_cost *c, double shared_ms, double gens_ms, size_t gens) {
+    if (!(shared_ms > 0) || !(gens_ms >= 0) || !(shared_ms + gens_ms < 1000)) return;
+    c->shared_ms = cost_smooth(c->shared_ms, shared_ms);
+    c->frame_ms = cost_smooth(c->frame_ms, shared_ms + gens_ms);
+    if (gens && gens_ms > 0) c->gen_ms = cost_smooth(c->gen_ms, gens_ms / (double)gens);
+}

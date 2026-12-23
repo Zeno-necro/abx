@@ -14,11 +14,14 @@
 #include <string.h>
 #include <time.h>
 #include <math.h>
+#include "vka_present_wait.h"
 #ifdef NX_LSFG
 #include "lsfg/lsfg.h"
 #endif
 
 static _Atomic int g_on = -1, g_mult = 2, g_target, g_flow = 75, g_state;   // g_state: 0 off, 1 generating, 2 on and not generating, -1 unavailable
+static _Atomic unsigned g_on_gen;   // raised each time it is switched on: a load or chain that failed is tried once more (load)
+static _Atomic int g_us_frame, g_us_shared, g_us_gen;   // its own GPU time, smoothed, us (vka_fg_cost); 0 = not known
 static char g_reason[256] = "off";
 static pthread_mutex_t g_rmu = PTHREAD_MUTEX_INITIALIZER;
 static void reason(const char *fmt, const char *a) { pthread_mutex_lock(&g_rmu); snprintf(g_reason, sizeof g_reason, fmt, a); pthread_mutex_unlock(&g_rmu); }
@@ -38,14 +41,23 @@ void nxhost_framegen_set(int on, int multiplier, int target_rate, int flow_pct) 
     atomic_store(&g_mult, multiplier < 2 ? 2 : multiplier > 4 ? 4 : multiplier);
     atomic_store(&g_target, target_rate < 0 ? 0 : target_rate);
     atomic_store(&g_flow, flow_pct <= 0 ? 0 : flow_pct < 25 ? 25 : flow_pct > 100 ? 100 : flow_pct);
-    atomic_store(&g_on, on ? 1 : 0);
+    if (atomic_exchange(&g_on, on ? 1 : 0) != 1 && on) atomic_fetch_add(&g_on_gen, 1);
     VLOG("frame generation: %s, x%d, target %d fps, flow %d%%", on ? "on" : "off", atomic_load(&g_mult), atomic_load(&g_target), atomic_load(&g_flow));
+}
+
+int vka_fg_cost(double *frame, double *shared, double *gen) {
+    int f = atomic_load(&g_us_frame);
+    *frame = f / 1e3; *shared = atomic_load(&g_us_shared) / 1e3; *gen = atomic_load(&g_us_gen) / 1e3;
+    return f > 0;
 }
 
 int nxhost_framegen_status(char *buf, int n) {
     settings_init();
-    int st = atomic_load(&g_state);
-    if (buf && n > 0) { pthread_mutex_lock(&g_rmu); snprintf(buf, (size_t)n, "%s", g_reason); pthread_mutex_unlock(&g_rmu); }
+    int st = atomic_load(&g_state); double cf, cs, cg;
+    if (buf && n > 0) {
+        pthread_mutex_lock(&g_rmu); int o = snprintf(buf, (size_t)n, "%s", g_reason); pthread_mutex_unlock(&g_rmu);
+        if (st == 1 && o > 0 && o < n && vka_fg_cost(&cf, &cs, &cg)) snprintf(buf + o, (size_t)(n - o), ", %.1f ms GPU a frame", cf);
+    }
     return st;
 }
 
@@ -59,12 +71,13 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
 #else
 enum { NFG = 3 };
 static struct {
-    int state;                         // 0 not tried, 1 ready (modules loaded), -1 unavailable
+    int state, final;                  // 0 not tried, 1 ready (modules loaded), -1 unavailable; final: for this run (the GPU lacks something), else tried again when switched on again
+    unsigned tried;                    // g_on_gen when it failed
     lsfg_modules mods;
     lsfg_chain *chain; VkExtent2D ext; int flow;
     vka_img *out[LSFG_MAX_GENERATIONS]; VkImageView out_view[LSFG_MAX_GENERATIONS];
-    VkCommandPool pool; struct { VkCommandBuffer cb; VkFence fence; vka_img *held; } fr[NFG]; unsigned fi;
-    lsfg_pacer pacer; uint64_t count; uint32_t warm_streak;
+    VkCommandPool pool; struct { VkCommandBuffer cb; VkFence fence; vka_img *held; int ts; size_t ng; } fr[NFG]; unsigned fi;   // ts: its queries hold a submission's times, with ng generated frames
+    lsfg_pacer pacer; uint64_t count; lsfg_warmup wu; lsfg_cost cost;
     double out_period, longer_since;   // the output period the window's frame rate is set for, and since when a longer one is wanted
 } F;
 
@@ -77,7 +90,7 @@ static int waiting(int code, const char *text) {
     if (!same) { g_why = code; reason("%s", text); }
     return !same;
 }
-static void unavailable(const char *why, const char *a) { F.state = -1; reason(why, a); atomic_store(&g_state, -1); VRED("frame generation unavailable: %s", g_reason); }
+static void unavailable(const char *why, const char *a) { F.state = -1; F.tried = atomic_load(&g_on_gen); reason(why, a); atomic_store(&g_state, -1); VRED("frame generation unavailable: %s", g_reason); }
 
 // The device must have what the shaders use (Float16, StorageImageExtendedFormats, StorageImageWriteWithoutFormat), null descriptors, and storage images of the chain's formats
 static int device_ok(void) {
@@ -90,11 +103,13 @@ static int device_ok(void) {
         VkFormatProperties fp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, fmts[i], &fp);
         if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) || !(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) miss = "storage images of R8, RGBA8 or RGBA16F";
     }
-    if (miss) { unavailable("the GPU lacks %s", miss); return 0; }
+    if (miss) { F.final = 1; unavailable("the GPU lacks %s", miss); return 0; }
     return 1;
 }
 
+// Loads the shaders once. What failed for a reason that may pass (memory, the file) is tried once more each time the player switches frame generation off and on again
 static int load(void) {
+    if (F.state < 0 && !F.final && F.tried != atomic_load(&g_on_gen)) { VLOG("frame generation: tried again"); lsfg_modules_free(&F.mods); F.state = 0; }
     if (F.state) return F.state > 0;
     if (!device_ok()) return 0;
     const char *path = getenv("DM_LSFG_DLL");
@@ -107,10 +122,40 @@ static int load(void) {
     return 1;
 }
 
+// Its own GPU time (measuring only): three timestamps in each command buffer, after the first barrier (bottom of pipe: earlier work on the queue, the presents, is not
+// counted), after the shared passes and at the end; a slot's are read once its fence is done, before the slot is used again. None without timestamps on the queue. The query pool stays
+static struct { PFN_vkCmdResetQueryPool reset; PFN_vkCmdWriteTimestamp write; PFN_vkGetQueryPoolResults get; VkQueryPool pool; uint64_t mask; int state; } TQ;   // state: 0 not tried, 1 ready, -1 none
+double vka_ts_tick_ns(void);   // vka_exec.c: ns a tick, 0 while the replay has none
+static int ts_ready(void) {
+    if (TQ.state || !(vka_ts_tick_ns() > 0)) return TQ.state > 0;
+    TQ.state = -1;
+    VkQueueFamilyProperties qp[16]; uint32_t nq = 16; vk.vkGetPhysicalDeviceQueueFamilyProperties(V.pd, &nq, qp);
+    uint32_t bits = V.qf < nq ? qp[V.qf].timestampValidBits : 0;
+    if (!bits) return 0;
+    TQ.mask = bits >= 64 ? UINT64_MAX : (1ull << bits) - 1;
+    PFN_vkCreateQueryPool create = (PFN_vkCreateQueryPool)vk.vkGetDeviceProcAddr(V.dev, "vkCreateQueryPool"); TQ.reset = (PFN_vkCmdResetQueryPool)vk.vkGetDeviceProcAddr(V.dev, "vkCmdResetQueryPool");
+    TQ.write = (PFN_vkCmdWriteTimestamp)vk.vkGetDeviceProcAddr(V.dev, "vkCmdWriteTimestamp"); TQ.get = (PFN_vkGetQueryPoolResults)vk.vkGetDeviceProcAddr(V.dev, "vkGetQueryPoolResults");
+    VkQueryPoolCreateInfo ci = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = 3 * NFG};
+    if (!create || !TQ.reset || !TQ.write || !TQ.get || create(V.dev, &ci, NULL, &TQ.pool)) return 0;
+    TQ.state = 1;
+    return 1;
+}
+static void cost_publish(void) { atomic_store(&g_us_shared, (int)(F.cost.shared_ms * 1e3f)); atomic_store(&g_us_gen, (int)(F.cost.gen_ms * 1e3f)); atomic_store(&g_us_frame, (int)(F.cost.frame_ms * 1e3f)); }
+static void cost_read(unsigned k) {   // slot k's fence is done
+    if (!F.fr[k].ts) return;
+    F.fr[k].ts = 0;
+    uint64_t t[3]; double tick = vka_ts_tick_ns() / 1e6;
+    if (TQ.get(V.dev, TQ.pool, k * 3, 3, sizeof t, t, sizeof t[0], VK_QUERY_RESULT_64_BIT)) return;
+    lsfg_cost_add(&F.cost, (double)((t[1] - t[0]) & TQ.mask) * tick, (double)((t[2] - t[1]) & TQ.mask) * tick, F.fr[k].ng);
+    cost_publish();
+}
+
 static void teardown(void) {
     if (!F.chain && !F.out[0]) return;
     vka_queue_idle();   // (a CPU wait: a gate holding the queue opens, vka_dev.c)
     for (int i = 0; i < NFG; i++) if (F.fr[i].held) { vka_tex_drop(F.fr[i].held); F.fr[i].held = NULL; }
+    for (int i = 0; i < NFG; i++) F.fr[i].ts = 0;   // (another chain, other costs)
+    memset(&F.cost, 0, sizeof F.cost); cost_publish();
     lsfg_chain_free(F.chain); F.chain = NULL;
     for (int i = 0; i < LSFG_MAX_GENERATIONS; i++) {
         if (F.out_view[i]) vk.vkDestroyImageView(V.dev, F.out_view[i], NULL);
@@ -118,7 +163,7 @@ static void teardown(void) {
         if (F.out[i]) vka_tex_drop(F.out[i]);   // the last reference: destroyed by vka_tex.c (with the views the present made of it)
         F.out[i] = NULL;
     }
-    lsfg_pacer_reset(&F.pacer); F.count = 0; F.warm_streak = 0; F.out_period = 0; F.longer_since = 0;
+    lsfg_pacer_reset(&F.pacer); F.count = 0; memset(&F.wu, 0, sizeof F.wu); F.out_period = 0; F.longer_since = 0;
 }
 
 // An output as a vka_img, so the present shows it as it shows the window texture (blit or the rotated copy) and keeps it alive while it reads it
@@ -274,7 +319,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     VkFormatProperties fp = {0}; vk.vkGetPhysicalDeviceFormatProperties(V.pd, im->f.vk, &fp);
     if (!im->inited || im->aspect != VK_IMAGE_ASPECT_COLOR_BIT || im->f.kind || im->samples != 1 || !(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT) || cw <= 0 || ch <= 0) {
         VRED_ONCE("frame generation: window texture serial %llu (format %#x) cannot be copied into the chain: not generating", (unsigned long long)im->serial, im->d.format);
-        vka_tex_drop(im); F.warm_streak = 0; waiting(1, "on, the game's picture has a format that cannot be copied"); vka_fps_fg(2, 1); return 0;
+        vka_tex_drop(im); F.wu.streak = 0; waiting(1, "on, the game's picture has a format that cannot be copied"); vka_fps_fg(2, 1); return 0;
     }
     // A window texture over an image of another format: copied bit for bit (both 32-bit formats, one sample) into the RGBA8 input (lsfg_chain.c LSFG_FORMAT), so the chain reads it in its own format.
     // Any other format has no such copy into the input: no frame generated
@@ -282,7 +327,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     if (wv && (wv != VK_FORMAT_R8G8B8A8_UNORM || !(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_TRANSFER_SRC_BIT) || !(im->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT))) {
         VRED_ONCE("frame generation: window texture serial %llu (NVN format %#x, VkFormat %d) shares an image of VkFormat %d (owner serial %llu) and cannot be copied into the chain in its own format: not generating",
                   (unsigned long long)serial, format, wv, im->f.vk, (unsigned long long)im->serial);
-        vka_tex_drop(im); F.warm_streak = 0; waiting(1, "on, the game's picture has a format that cannot be copied"); vka_fps_fg(2, 1); return 0;
+        vka_tex_drop(im); F.wu.streak = 0; waiting(1, "on, the game's picture has a format that cannot be copied"); vka_fps_fg(2, 1); return 0;
     }
     if (wv) { static int told; if (!told++) VLOG("frame generation: window texture serial %llu (NVN format %#x, VkFormat %d) shares an image of VkFormat %d (owner serial %llu): copied in its own format",
                                                 (unsigned long long)serial, format, wv, im->f.vk, (unsigned long long)im->serial); }
@@ -304,26 +349,22 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     double now = mono_s(), gap = F.pacer.last_frame > 0 ? now - F.pacer.last_frame : 0;   // since the last game frame (the pacer starts over when frames take 100 ms or more, not after a single one)
     lsfg_plan plan = lsfg_pacer_plan(&F.pacer, LSFG_MAX_GENERATIONS, mult, target, now);
     uint64_t count = F.count++;
-    int warm = plan.warm && count + 1 >= 2;
-    F.warm_streak = warm ? F.warm_streak + 1 : 0;
-    size_t ng = warm && F.warm_streak >= 2 ? plan.generations : 0;
-    if (ng > LSFG_MAX_GENERATIONS) ng = LSFG_MAX_GENERATIONS;
+    if (!count) plan.warm = 0;   // (the first frame has no other to go with)
     // The panel shows one image a refresh (FIFO): more images per game frame than refreshes in the game's period hold the present thread, and the game behind it, to a
     // fraction of its rate. The window asks for the output rate (out_period above), but the system may keep the panel lower: on the Honor phone (LTPO) it sometimes stayed at
     // 60 Hz with the request for 120, and x2 held Donkey Kong Bananza's 60 fps menus at 30 fps (its level was reached 18 s later, int-792f6e4d t1). Generated frames only
     // as many as the refreshes in the game's own period leave room for (its requested period, not the measured interval, which a throttled game would lengthen)
     // DM_VK_FG_REFRESH_CAP=0: no cap (a driver whose display timing reports a refresh the panel does not run at)
-    uint64_t rns = VKA_ENV("DM_VK_FG_REFRESH_CAP", 1) ? vka_refresh_ns() : 0; int capped = 0;
-    if (ng && rns && period > 0) {
-        // The game's frame period: the present's (at least the frame limit's, above), or the measured one when longer. With DM_PRESENT_INTERVAL=display (Donkey Kong
-        // Bananza's uncapped mode) every present declares the host's tick (8.3 ms at 120 Hz) whatever the game's own rate, which left no refresh for a generated frame and
-        // generation never started; held at 60 on a 120 Hz panel its measured interval came out at 15.3-15.5 ms (1.85 refreshes, under the 1.9 below), where the limit's
-        // 16.7 ms leaves room for the one generated frame that fits
-        double gp = F.pacer.smoothed_interval > period ? F.pacer.smoothed_interval : period;
-        double n = gp * 1e9 / (double)rns;   // refreshes in a game frame (60 fps on 120.46 Hz: 2.01; on 60.00 Hz: 1.00)
-        size_t fit = n < 1.9 ? 0 : (size_t)(n + 0.1) - 1;
-        if (ng > fit) { ng = fit; capped = 1; F.pacer.issued = ng; }   // the pacer counts what was generated (its unloaded rate is measured on frames without)
-    }
+    // The game's frame period: the present's (at least the frame limit's, above), or the measured one when longer. With DM_PRESENT_INTERVAL=display (Donkey Kong
+    // Bananza's uncapped mode) every present declares the host's tick (8.3 ms at 120 Hz) whatever the game's own rate, which left no refresh for a generated frame and
+    // generation never started; held at 60 on a 120 Hz panel its measured interval came out at 15.3-15.5 ms (1.85 refreshes, under the 1.9 of lsfg_room), where the limit's
+    // 16.7 ms leaves room for the one generated frame that fits
+    // With no room for LSFG_CAPPED_FRAMES game frames in a row the shared passes stop too (lsfg_warmup_step): their motion was worked out for every frame of a 60 fps menu
+    // on a 60 Hz panel and never used
+    uint64_t rns = VKA_ENV("DM_VK_FG_REFRESH_CAP", 1) ? vka_refresh_ns() : 0; int warm = 0, capped = 0;
+    double gp = F.pacer.smoothed_interval > period ? F.pacer.smoothed_interval : period;
+    size_t ng = lsfg_warmup_step(&F.wu, plan, lsfg_room(period > 0 ? gp : 0, (double)rns / 1e9, LSFG_MAX_GENERATIONS), &warm, &capped);
+    if (capped) F.pacer.issued = ng;   // the pacer counts what was generated (its unloaded rate is measured on frames without)
 
     unsigned k = F.fi++ % NFG;
     if (!F.fr[k].cb) {
@@ -334,12 +375,16 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     }
     for (VkResult w; !vka_hung() && (w = vk.vkWaitForFences(V.dev, 1, &F.fr[k].fence, VK_TRUE, 100000000ull)) == VK_TIMEOUT;) {}   // bounded, as present_one's
     if (vka_hung()) { vka_tex_drop(im); return 0; }
+    cost_read(k);
     if (F.fr[k].held) { vka_tex_drop(F.fr[k].held); F.fr[k].held = NULL; }
     vk.vkResetFences(V.dev, 1, &F.fr[k].fence);
     VkCommandBuffer cb = F.fr[k].cb; vk.vkResetCommandBuffer(cb, 0);
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     vk.vkBeginCommandBuffer(cb, &bi);
+    int ts = warm && ts_ready();
+    if (ts) TQ.reset(cb, TQ.pool, k * 3, 3);
     vka_barrier(cb);   // the replay's writes to the window texture, and the presents still reading the outputs (earlier submissions)
+    if (ts) TQ.write(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, TQ.pool, k * 3);
     if (wv) {   // the same rectangle as the blit (1:1, no flip), without the read in the image's format
         VkImageCopy c = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {cx, cy, 0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {(uint32_t)cw, (uint32_t)ch, 1}};
         vk.vkCmdCopyImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, lsfg_chain_input(F.chain, count), VK_IMAGE_LAYOUT_GENERAL, 1, &c);
@@ -348,14 +393,24 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
         vk.vkCmdBlitImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, lsfg_chain_input(F.chain, count), VK_IMAGE_LAYOUT_GENERAL, 1, &b, fit ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
     }
     if (warm) lsfg_chain_shared(F.chain, cb, count);
+    if (ts) TQ.write(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, TQ.pool, k * 3 + 1);
     for (size_t g = 0; g < ng; g++) lsfg_chain_generate(F.chain, cb, count, ng, g);
+    if (ts) TQ.write(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, TQ.pool, k * 3 + 2);
     vka_barrier(cb);   // the outputs for the presents after this
     vk.vkEndCommandBuffer(cb);
     VkPipelineStageFlags st = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     VkTimelineSemaphoreSubmitInfo ti = {VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, .waitSemaphoreValueCount = 1, .pWaitSemaphoreValues = &fence};
     VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .pNext = &ti, .waitSemaphoreCount = fence ? 1 : 0, .pWaitSemaphores = &V.tl, .pWaitDstStageMask = &st,
                        .commandBufferCount = 1, .pCommandBuffers = &cb};
-    pthread_mutex_lock(&V.qmu); VkResult r = vka_hung() ? VK_ERROR_DEVICE_LOST : vk.vkQueueSubmit(V.q, 1, &si, F.fr[k].fence); pthread_mutex_unlock(&V.qmu);
+    // The game's frame waited for on the CPU before the queue lock is taken, as the present does for its copy (the same wait, a moment later): on Turnip this submission held
+    // the lock inside vkQueueSubmit until the game's frame was done, and every replay submission behind it waited (DM_VK_PRESENT_PREWAIT=0: as before)
+    vka_present_lock_ready(&fence, 0);
+    void vka_qhold_add(int k, uint64_t ns); uint64_t th0 = now_ns();
+    VkResult r = vka_hung() ? VK_ERROR_DEVICE_LOST : vk.vkQueueSubmit(V.q, 1, &si, F.fr[k].fence);
+    vka_qhold_add(0, now_ns() - th0);   // (in the pace line's "lock held by the present")
+    pthread_mutex_unlock(&V.qmu);
+    if (r == VK_ERROR_DEVICE_LOST) vka_device_lost("the frame generation's submission");
+    F.fr[k].ts = ts && !r; F.fr[k].ng = ng;
     if (r) { vk.vkDestroyFence(V.dev, F.fr[k].fence, NULL); VkFenceCreateInfo sfi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = VK_FENCE_CREATE_SIGNALED_BIT}; vk.vkCreateFence(V.dev, &sfi, NULL, &F.fr[k].fence); }   // (reset and never submitted: the slot's fence is signalled again)
     F.fr[k].held = im;   // the window texture stays alive until this submission is done
     if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("frame generation submission %d", r); ng = 0; }
@@ -370,7 +425,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     // 16.7 ms panel let each image's desired time (vka_present.c, the previous one's plus the hold) drift across a refresh every few dozen frames, two images in one refresh
     if (ng && rns) { double r = *hold * 1e9 / (double)rns, w = floor(r + 0.5); if (w >= 1 && fabs(r - w) <= 0.15) *hold = w * (double)rns / 1e9; }
     // Some game frames get none while it generates (a target between the game's rate and twice that, a single long frame): still "generating"
-    int st2 = ng || (!r && !capped && plan.warm && F.warm_streak >= 2) ? 1 : 2;
+    int st2 = ng || (!r && !capped && plan.warm && F.wu.streak >= 2) ? 1 : 2;
     if (st2 == 1) {
         if (atomic_exchange(&g_state, 1) != 1) reason("%s", "generating");
         static int logged; if (!logged && ng) { logged = 1; VLOG("frame generation: first %zu generated frame(s), game frame interval %.1f ms", ng, interval * 1e3); }

@@ -117,6 +117,7 @@
     <string name="home_pick_a_pack_folder">Scegli una cartella di pacchetto</string>
     <string name="home_pick_it_again">Sceglila di nuovo</string>
     <string name="home_pick_lossless_dll">Scegli Lossless.dll</string>
+    <string name="home_search_lossless_dll_again">Cerca di nuovo Lossless.dll</string>
     <string name="home_pick_pack_folder">Scegli cartella del pacchetto</string>
     <string name="home_pick_the_pack_folder_android">Scegli la cartella del pacchetto (android-pack, con pack.tsv)</string>
     <string name="home_pick_your_dump_folder_with">Scegli la tua cartella di dump (con base/ ed eventualmente updates/)</string>
@@ -1126,6 +1127,7 @@
     <string name="game_dll_cannot_be_used">Lossless.dll in %1$s non può essere usata: %2$s</string>
     <string name="game_dll_cannot_be_read">il file non può essere letto</string>
     <string name="game_dll_lacks_shaders">mancano gli shader di generazione dei fotogrammi che servono a questa app (un\'altra versione di Lossless Scaling?)</string>
+    <string name="game_dll_not_for_vulkan">i suoi shader di generazione dei fotogrammi sono in un formato solo per Windows; questa app ha bisogno di un file che li contenga per Vulkan</string>
     <string name="game_dll_earlier_copy_stays">Resta in uso la copia installata prima.</string>
     <string name="err_dump_has_only_switch_game">Questo dump contiene solo il gioco Switch (%1$s). Questa versione dell\'app esegue la sua %2$s (%3$s), programma %4$s del gioco, che questo dump non contiene. Esegui di nuovo il dump del gioco con il suo aggiornamento Nintendo Switch 2 Edition, in modo che il dump contenga anche il programma %4$s, poi aggiungi quel dump.</string>
     <string name="err_app_does_not_include">Questa versione dell\'app non include %1$s (%2$s). Installa una build che lo includa.</string>

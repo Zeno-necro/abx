@@ -22,7 +22,8 @@ import java.util.Map;
 final class LsfgDll {
     private LsfgDll() {}
 
-    enum State { OK, MISSING, UNREADABLE, NOT_DLL, NO_SHADERS }
+    /** NOT_VULKAN: every shader the host needs is there, but not (all) as SPIR-V, the form Vulkan takes */
+    enum State { OK, MISSING, UNREADABLE, NOT_DLL, NO_SHADERS, NOT_VULKAN }
 
     static final String NAME = "Lossless.dll";
     /** The folders searched after the known places, under the shared storage ("" is its top folder): each one's own entries, and the folders in it named like Lossless Scaling */
@@ -100,7 +101,7 @@ final class LsfgDll {
         if (rsrc <= 0) return State.NO_SHADERS;
         long base = offset(sec, rsrc);
         if (base < 0) return State.NOT_DLL;
-        java.util.Set<Long> found = new java.util.HashSet<>();
+        java.util.Set<Long> found = new java.util.HashSet<>(), other = new java.util.HashSet<>();   // the wanted ones: as SPIR-V, and as anything else
         for (long[] type : entries(im, base)) {
             if (type[0] != 10 || (type[1] & SUBFOLDER) == 0) continue;   // RT_RCDATA
             for (long[] name : entries(im, base + (type[1] & ~SUBFOLDER))) {
@@ -111,11 +112,14 @@ final class LsfgDll {
                     long at = rva < 0 || size <= 0 ? -1 : offset(sec, rva);
                     if (at < 0 || at + size > im.n) continue;
                     if (size >= 20 && size % 4 == 0 && im.u32(at) == 0x07230203L) found.add(name[0]);   // SPIR-V
+                    else other.add(name[0]);
                     break;
                 }
             }
         }
-        return found.size() == WANTED ? State.OK : State.NO_SHADERS;
+        if (found.size() == WANTED) return State.OK;
+        other.addAll(found);
+        return other.size() == WANTED ? State.NOT_VULKAN : State.NO_SHADERS;
     }
 
     /** A resource folder's entries as {ID or name offset, offset}; the ones past the file's end are left out */

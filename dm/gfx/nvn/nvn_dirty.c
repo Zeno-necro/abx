@@ -108,6 +108,15 @@ static range_t *find_span(uintptr_t a, size_t len) {
     for (int i = 0; i < n; i++) { range_t *r = rg(i); if (live_at(i) && a >= r->base && a + len <= r->end) return r; }
     return NULL;
 }
+// Two ranges share more than an end page of each: a page inside one (neither its first nor its last) belongs to the other too. Pools beside each other share only end pages
+static int deep(uintptr_t b, uintptr_t e, uintptr_t b2, uintptr_t e2) {   // [b2, e2) reaches a page of [b, e) that is not one of its two end pages
+    uintptr_t lo = b + g_pg > b2 ? b + g_pg : b2, hi = e - g_pg < e2 ? e - g_pg : e2;
+    return lo < hi;
+}
+// Set once such ranges were live together (a pool registered inside another): from then on a run inside a kept range may lie in a lower slot's range too, so nvn_dirty_since_hint
+// looks through the slots for every run, as nvn_dirty_since does
+static _Atomic int g_nested;
+static _Atomic uint64_t g_hint_finds;   // nvn_dirty_since_hint's searches through the slots
 // Pages p..q widened to their blocks, within the range
 static void block_bounds(const range_t *r, uintptr_t *p, uintptr_t *q) {
     uintptr_t a = (r->base + (*p << g_shift)) & ~g_bmask, b = (r->base + (*q << g_shift)) | g_bmask;
@@ -259,6 +268,13 @@ void nvn_dirty_add_range(const void *mem, size_t size) {
     range_t *r = rg(slot);
     uintptr_t base = (uintptr_t)mem & ~(g_pg - 1), end = ((uintptr_t)mem + size + g_pg - 1) & ~(g_pg - 1);
     size_t np = (end - base) >> g_shift;
+    for (int i = 0; i < n && !atomic_load(&g_nested); i++) {   // (before the range goes live: a check that finds it sees the flag)
+        range_t *o = rg(i);
+        if (o == r || !live_at(i) || !(deep(base, end, o->base, o->end) || deep(o->base, o->end, base, end))) continue;
+        atomic_store(&g_nested, 1);
+        LOG("dirty-page tracking: pool %p+%#zx lies over pool %#lx (%#lx-%#lx) by more than an end page: sparse textures' page runs are looked up one by one from now on", mem, size,
+            (unsigned long)o->mem, (unsigned long)o->base, (unsigned long)o->end);
+    }
     _Atomic uint8_t *state = r->state;
     _Atomic uint64_t *gen = r->gen, *cgen = r->cgen;
     uint8_t *ever = r->ever;
@@ -445,6 +461,25 @@ void nvn_dirty_debug(const void *span, const void *addr, size_t len, uint64_t st
              nl, np, nn, nb, (unsigned long long)mg, (unsigned long long)stamp, (unsigned long long)atomic_load(&g_now));
 }
 int nvn_dirty_since(const void *addr, size_t len, uint64_t stamp) { return nvn_dirty_since_span(NULL, addr, len, stamp); }
+// nvn_dirty_since for many runs one after another (a sparse texture's physical pages, hle_nvn.c nvn_sparse_since): *span is the range the last search found, asked first. The
+// range must be the one nvn_dirty_protect chose for the run (the lowest slot that holds it): another one over the same pages may never have protected them and says nothing of
+// the write. A run that touches an end page of the kept range may also lie in the pool beside it, so it is searched for; a run inside it lies in no other live range (g_nested)
+int nvn_dirty_since_hint(const void **span, const void *addr, size_t len, uint64_t stamp) {
+    if (!len) return 0;
+    range_t *r = (range_t *)*span; uintptr_t a = (uintptr_t)addr;
+    if (!r || !atomic_load_explicit(&r->live, memory_order_acquire) || atomic_load(&g_nested) || a < r->base + g_pg || a + len > r->end - g_pg) {
+        atomic_fetch_add_explicit(&g_hint_finds, 1, memory_order_relaxed);
+        if (!(r = find_span(a, len))) return 1;   // (untracked: dirty, as nvn_dirty_since)
+        *span = r;
+    }
+    return nvn_dirty_since_span(r, addr, len, stamp);
+}
+uint64_t nvn_dirty_hint_finds(void) { return atomic_load_explicit(&g_hint_finds, memory_order_relaxed); }
+// Whether a kept handle still answers for [addr, addr+len) without a search (nvn_dirty_since_span's own test)
+int nvn_dirty_span_holds(const void *span, const void *addr, size_t len) {
+    range_t *r = (range_t *)span; uintptr_t a = (uintptr_t)addr;
+    return r && atomic_load_explicit(&r->live, memory_order_acquire) && a >= r->base && a + len <= r->end;
+}
 void nvn_dirty_slot_stats(int *live, int *used_slots, uint64_t *adds_total) {
     int n = atomic_load(&g_nr), active = 0;
     for (int i = 0; i < n; i++) active += live_at(i) != 0;

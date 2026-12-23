@@ -115,6 +115,7 @@
     <string name="home_pick_a_pack_folder">팩 폴더 선택</string>
     <string name="home_pick_it_again">다시 선택</string>
     <string name="home_pick_lossless_dll">Lossless.dll 선택</string>
+    <string name="home_search_lossless_dll_again">Lossless.dll 다시 검색</string>
     <string name="home_pick_pack_folder">팩 폴더 선택</string>
     <string name="home_pick_the_pack_folder_android">팩 폴더 선택(pack.tsv가 있는 android-pack)</string>
     <string name="home_pick_your_dump_folder_with">덤프 폴더 선택(base/, 있으면 updates/ 포함)</string>
@@ -1101,6 +1102,7 @@
     <string name="game_dll_cannot_be_used">%1$s의 Lossless.dll을 사용할 수 없어요: %2$s</string>
     <string name="game_dll_cannot_be_read">파일을 읽을 수 없어요</string>
     <string name="game_dll_lacks_shaders">이 앱에 필요한 프레임 생성 셰이더가 없어요(다른 버전의 Lossless Scaling인가요?)</string>
+    <string name="game_dll_not_for_vulkan">프레임 생성 셰이더가 Windows 전용 형식이에요. 이 앱에는 Vulkan용 셰이더가 들어 있는 파일이 필요해요</string>
     <string name="game_dll_earlier_copy_stays">이전에 설치한 복사본을 계속 사용해요.</string>
     <string name="err_dump_has_only_switch_game">이 덤프에는 Switch 게임(%1$s)만 있어요. 이 앱 버전은 게임의 %2$s(%3$s), 즉 프로그램 %4$s을(를) 실행하는데, 이 덤프에는 그 프로그램이 없어요. Nintendo Switch 2 Edition 업그레이드를 포함해 게임을 다시 덤프해서 프로그램 %4$s도 들어 있게 한 뒤, 그 덤프를 추가하세요.</string>
     <string name="err_app_does_not_include">이 앱 버전에는 %1$s(%2$s)이(가) 포함되어 있지 않아요. 포함된 빌드를 설치하세요.</string>

@@ -310,6 +310,7 @@ typedef struct vka_img {
     // may start at (levels left out to fit the address space, vka_tex.c img_create), a hint kept while vks_va_free() is less than bneed (the address space the next finer start asked for when it did not fit)
     struct vks_img *rs; uint32_t rs_tw, rs_th, bfloor; uint64_t va, bneed;
     void *views;             // the image views made of it (vka_view)
+    uint64_t vstamp;         // a new number at its creation and whenever img, views or what the views show (vmin) changes (vka_tex.c vstamp_new): the recording memo asks an old entry again by it (vka_viewmemo.h)
     vkfl fl;                 // its format list (vka_fmtlist.h, vka_tex.c img_create): the formats its views may take besides its own; taken whole when the image is remade in place
     uint8_t mode;            // its content at first use (vka_tex.c ST_ZERO / ST_FILL / ST_TRACK)
     uint8_t pool_fit;        // its memory requirements fit its storage in the pool (vka_tex_alias_stats): type, size and alignment
@@ -535,6 +536,7 @@ extern _Thread_local int vka_pso_wait;   // after vka_gfx_pipeline / vka_cs_pipe
 VkPipeline vka_cs_pipeline(vka_shader *cs, const vka_layout *lay);
 VkPipeline vka_cs_pipeline_frame(vka_shader *cs, const vka_layout *lay);   // a dispatch's: VK_NULL_HANDLE while the asynchronous threads make it (DM_VK_CS_ASYNC), the dispatch then skipped
 VkPipeline vka_cs_pipeline_img(vka_shader *cs, const vka_layout *lay, uint64_t umask, uint64_t smask);   // with vka_shader_img_module's module; VK_NULL_HANDLE = none (then the base one)
+VkPipelineCache vka_pso_cache(void);   // the replay's pipeline cache, opened if it is not yet; VK_NULL_HANDLE when it could not be made (frame generation's pipelines, lsfg_chain.c)
 void vka_pso_save(int force);         // the VkPipelineCache and the prewarm list to the app's files (DM_TEMP): due DM_VK_PCACHE_SAVE_S after the last save, on the saver thread; force 1 = now, on the caller's; 2 = after a slow pipeline (due DM_VK_PCACHE_SAVE_SLOW_S)
 void vka_pso_waits(uint64_t *save_ns, uint64_t *pw_wait_ns);   // cumulative: time saving the cache (saver thread), the frame path's waits for a prewarm thread making the same pipeline
 void vka_pso_frame_load(uint64_t busy_ns, uint64_t frame_ns);   // once per present from the replay worker: its busy time since the last present, the present interval (the speculative hold, DM_VK_SPEC_HOLD)
@@ -669,10 +671,12 @@ void vka_present_init(void);
 // The overlay's counts (vka_fps.c): each image the present thread handed to the swapchain (shown), the game's own or a generated one; frame generation's state
 void vka_fps_note(int shown, int generated);
 void vka_fps_fg(int state, int mult);
+int vka_fg_cost(double *frame, double *shared, double *gen);   // vka_framegen.c: frame generation's own GPU ms a game frame, of it the shared passes, and a generated frame's (0: not known); 0 = nothing measured
 // Frame generation (vka_framegen.c; LSFG in lsfg/, GPL-3.0-or-later): for the game frame about to be presented (its window texture, crop, period, timeline value and NVN format), the images
 // to present before it (gen, at most VKA_FG_MAX, the present takes its own references), how long each image of this frame should stay (hold, seconds; 0 = the game's period)
 // and the output period for the window's frame rate (0 = frame generation off). Present thread only
 enum { VKA_FG_MAX = 3 };
 int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence, int format, vka_img **gen, double *hold, double *out_period);
 void vka_present_picture_size(int cw, int ch, int *pw, int *ph);   // the size a picture of cw x ch is shown at (frame generation's chain size, DM_LSFG_FIT)
+struct vkpw_out vka_present_lock_ready(uint64_t *fence, uint64_t ticket);   // vka_present.c (vka_present_wait.h): V.qmu taken for a submission that waits for *fence, after the waits that must not hold it (present thread; ticket 0: frame generation)
 uint64_t vka_refresh_ns(void);   // vka_present.c: the panel's refresh period in ns from display timing, 0 when not known (present thread)

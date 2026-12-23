@@ -2414,8 +2414,11 @@ public final class MainActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         File dll = Lsfg.find(this);
         Lsfg.rows(this, box, Lsfg.note + (dll != null || Lsfg.passedOver ? "" : Tx.s(R.string.game_put_dll_in_documents)), () -> {});
+        AlertDialog[] sheet = {null};
+        if (BuildConfig.NX_LSFG && Lsfg.picked(this))   // a picked file goes first until the player asks for the search again
+            Ui.add(box, Ui.button(this, Tx.s(R.string.home_search_lossless_dll_again), Ui.Kind.TONAL, v -> { Lsfg.searchAgain(this); if (sheet[0] != null) sheet[0].dismiss(); frameGen(); }), 10, Ui.wrap());
         Ui.add(box, Ui.small(this, Tx.s(R.string.home_ported_from_eden_gpl_3)), 10);
-        Ui.sheet(this, Tx.s(R.string.home_frame_generation), box).setPositiveButton(Tx.s(R.string.common_done), null).setOnDismissListener(d -> refreshSettings())
+        sheet[0] = Ui.sheet(this, Tx.s(R.string.home_frame_generation), box).setPositiveButton(Tx.s(R.string.common_done), null).setOnDismissListener(d -> refreshSettings())
                 .setNeutralButton(Tx.s(R.string.home_pick_lossless_dll), (d, w) -> {
                     Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
                     startActivityForResult(i, PICK_DLL);

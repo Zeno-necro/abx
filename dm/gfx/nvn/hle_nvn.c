@@ -3335,9 +3335,22 @@ static int vpt_walk(const void *pool, uint64_t a, uint64_t n, uint64_t gen, int 
     if (!r && rs) r = fn(rs, (uint64_t)(re - rs), arg);
     pthread_mutex_unlock(&g_vp_mu); return r;
 }
-static int run_written(const uint8_t *p, uint64_t n, uint64_t stamp) { return nvn_dirty_since(p, n, stamp); }
+// The tracked range the last run was found in is kept from run to run and from question to question (the runs of one texture, and the textures of one scene, mostly lie in one
+// physical pool), so a run is not looked for through every pool's slot (nvn_dirty_since_hint: the same answers). A range is never freed, and it is checked again at each use
+static uint64_t g_sq_runs; static const void *g_sq_span;   // under g_vp_mu, held by vpt_walk around each run
+static _Atomic uint64_t g_sq_n, g_sq_ns;
+static int run_written(const uint8_t *p, uint64_t n, uint64_t stamp) { g_sq_runs++; return nvn_dirty_since_hint(&g_sq_span, p, n, stamp); }
 static int run_protect(const uint8_t *p, uint64_t n, uint64_t unused) { (void)unused; nvn_dirty_protect(p, n); return 0; }
-int nvn_sparse_since(const void *pool, uint64_t a, uint64_t n, uint64_t gen, uint64_t stamp) { return vpt_walk(pool, a, n, gen, run_written, stamp); }
+int nvn_sparse_since(const void *pool, uint64_t a, uint64_t n, uint64_t gen, uint64_t stamp) {
+    uint64_t t = now_ns(); int r = vpt_walk(pool, a, n, gen, run_written, stamp);
+    atomic_fetch_add_explicit(&g_sq_ns, now_ns() - t, memory_order_relaxed); atomic_fetch_add_explicit(&g_sq_n, 1, memory_order_relaxed);
+    return r;
+}
+// Cumulative, for the pace log: the questions nvn_sparse_since answered, the physical page runs it asked the tracker about, its searches through the pools' slots, and its time
+void nvn_sparse_since_stats(uint64_t *n, uint64_t *runs, uint64_t *finds, uint64_t *ns) {
+    pthread_mutex_lock(&g_vp_mu); *runs = g_sq_runs; pthread_mutex_unlock(&g_vp_mu);
+    *n = atomic_load_explicit(&g_sq_n, memory_order_relaxed); *ns = atomic_load_explicit(&g_sq_ns, memory_order_relaxed); *finds = nvn_dirty_hint_finds();
+}
 int nvn_sparse_mapped(const void *pool, uint64_t a, uint64_t n) {   // every page of [a, a+n) has memory behind it
     pthread_mutex_lock(&g_vp_mu); struct vpool *v = vpool_at(pool, a); int ok = v != NULL;
     for (uint64_t o = v ? (a - (uint64_t)(uintptr_t)v->base) & ~0xFFFull : 0, end = v ? a - (uint64_t)(uintptr_t)v->base + n : 0; ok && o < end; o += 0x1000) { const vpte *e = o < v->size ? vpt_get(v, o) : NULL; ok = e && e->phys; }

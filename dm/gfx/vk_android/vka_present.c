@@ -15,6 +15,7 @@
 #include "vka_present_rot.h"
 #include "vka_present_fsr.h"
 #include "vka_present_scale.h"
+#include "vka_present_wait.h"
 #if __has_include("game_profile.h")
 #include "game_profile.h"
 #endif
@@ -843,6 +844,28 @@ static VkFormat present_fmt(const pq_item *it, const vka_img *im) {
                                       (unsigned long long)it->t.serial, it->t.d.format, wf.vk, im->f.vk);
     return w;
 }
+// The queue lock for a submission of this thread that waits for the timeline value *fence (the present's copy, the frame generation's work), taken once the frame is done on
+// the GPU and no gate is pending (vka_present_wait.h has the order); *fence is held to the last value handed to the queue. V.qmu is held on return.
+// The frame done first: a submission that waits for a timeline value still pending can block inside vkQueueSubmit until it is signalled (Turnip on KGSL emulates timeline
+// semaphores: 25-35 ms a frame with the lock held, so every replay submission behind it waited; Ocarina of Time's note). Neither can start before the frame ends anyway.
+// Test switch DM_VK_PRESENT_PREWAIT=0: no wait here (as before), for A/B runs.
+// No gate pending (vka_dev.c vka_gate_drain): on Turnip the driver would hold the copy back behind the gated work while Android already shows the image.
+// DM_VK_PRESENT_GATE_WAIT=<ms> (live; 30 on Turnip, 0 = off elsewhere): the longest wait, after which the submission goes on as before.
+// Never a wait for a value no earlier submission signals: the queue runs its batches in order, so it would wait for a submission queued behind it, and neither ever runs
+// (mtl_present takes vka_fence_queued for that; this holds it under the queue lock)
+static void pw_fence_wait(uint64_t v) { VkResult vka_tl_wait(VkSemaphore s, uint64_t v, uint64_t timeout_ns); vka_tl_wait(V.tl, v, vka_hang_ns()); }   // a timeout: the submission waits as before, and the hang handling sees it
+static void pw_lock(void) { pthread_mutex_lock(&V.qmu); }
+static void pw_unlock(void) { pthread_mutex_unlock(&V.qmu); }
+static void pw_gate_drain(uint64_t ns) { vka_gate_drain(ns); }
+static uint64_t pw_now(void) { return now_ns(); }
+vkpw_out vka_present_lock_ready(uint64_t *fence, uint64_t ticket) {
+    static const vkpw_ops ops = {vka_hung, vka_fence_queued, pw_fence_wait, pw_lock, pw_unlock, vka_gate_pending, pw_gate_drain, pw_now};
+    vkpw_out r = vkpw_lock_ready(&ops, fence, VKA_ENV("DM_VK_PRESENT_PREWAIT", 1),
+                                 (uint64_t)(VKA_ENVF("DM_VK_PRESENT_GATE_WAIT", V.driver_id == VK_DRIVER_ID_MESA_TURNIP ? 30.0 : 0.0) * 1e6));
+    if (r.clamped) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VRED("present ticket %llu%s waited for fence %llu, %llu is the last handed to the queue: waits for that",
+                                                                                 (unsigned long long)ticket, ticket ? "" : " (frame generation)", (unsigned long long)r.clamped, (unsigned long long)*fence); }
+    return r;
+}
 static int present_one(const pq_item *it) {
     if (!g_surf || vka_hung()) return 0;
     { static int rw = -1; int w = rot_wanted(); if (rw >= 0 && w != rw) { VLOG("DM_VK_PRETRANSFORM=%d: new swapchain", w); g_recreate = 1; } rw = w; }
@@ -971,31 +994,12 @@ static int present_one(const pq_item *it) {
     VkPresentTimeGOOGLE pt = {(uint32_t)it->ticket, want};
     VkPresentTimesInfoGOOGLE ptv = {VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE, .swapchainCount = 1, .pTimes = &pt};
     VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .pNext = V.display_timing ? &ptv : NULL, .waitSemaphoreCount = 1, .pWaitSemaphores = &g_sdone[idx], .swapchainCount = 1, .pSwapchains = &g_swap, .pImageIndices = &idx};
-    // The frame done on the GPU before the queue lock is taken: a submission that waits for a timeline value still pending can block inside vkQueueSubmit until it is
-    // signalled (Turnip on KGSL emulates timeline semaphores: 25-35 ms a frame with the lock held, so every replay submission behind it waited; Ocarina of Time's note).
-    // The copy cannot start before the frame ends anyway; only a value already handed to the queue is waited for here (a later one is handled under the lock below)
-    // Test switch DM_VK_PRESENT_PREWAIT=0: no wait here (as before), for A/B runs
-    if (it->fence && !vka_hung() && VKA_ENV("DM_VK_PRESENT_PREWAIT", 1) && it->fence <= __atomic_load_n(&V.tl_queued, __ATOMIC_ACQUIRE)) {
-        VkResult vka_tl_wait(VkSemaphore s, uint64_t v, uint64_t timeout_ns); vka_tl_wait(V.tl, it->fence, vka_hang_ns());   // a timeout: the submission below waits as before, and the hang handling sees it
-    }
-    // No gate pending when the copy goes to the queue (vka_dev.c vka_gate_drain): on Turnip the driver would hold the copy back behind the gated work while Android
-    // already shows the image. DM_VK_PRESENT_GATE_WAIT=<ms> (live; 30 on Turnip, 0 = off elsewhere): the longest wait, after which the present goes on as before
-    uint64_t gw_ns = (uint64_t)(VKA_ENVF("DM_VK_PRESENT_GATE_WAIT", V.driver_id == VK_DRIVER_ID_MESA_TURNIP ? 30.0 : 0.0) * 1e6), gw_t0 = now_ns(); int gw_had = 0, gw_left = 0;
-    for (;;) {
-        pthread_mutex_lock(&V.qmu);
-        gw_left = vka_hung() ? 0 : vka_gate_pending();
-        if (!gw_left || !gw_ns || now_ns() - gw_t0 >= gw_ns) break;
-        pthread_mutex_unlock(&V.qmu);   // (the replay's gated submission and its opening need no lock of ours, but its other submissions take this one)
-        gw_had = 1; vka_gate_drain(gw_ns - (now_ns() - gw_t0));
-    }
-    { static uint64_t n, nw, nl, sum, mx; uint64_t w = gw_had ? now_ns() - gw_t0 : 0;   // (under the queue lock)
-      n++; nw += gw_had; nl += gw_left > 0; sum += w; if (w > mx) mx = w;
+    vkpw_out gw = vka_present_lock_ready(&wv[1], it->ticket);   // the frame done and no gate pending; the queue lock is held from here on
+    { static uint64_t n, nw, nl, sum, mx; uint64_t w = gw.gate_waited;   // (under the queue lock)
+      n++; nw += gw.gate_had > 0; nl += gw.gate_left > 0; sum += w; if (w > mx) mx = w;
       if (n == 600) { if (nw || nl) VLOG("present: %llu of %llu frames waited for a gate to open (%.2f ms on average, %.1f at most), %llu went on with one still pending%s", (unsigned long long)nw, (unsigned long long)n,
-                                         nw ? sum / 1e6 / nw : 0.0, mx / 1e6, (unsigned long long)nl, gw_ns ? "" : " (DM_VK_PRESENT_GATE_WAIT=0: not waited for)");
+                                         nw ? sum / 1e6 / nw : 0.0, mx / 1e6, (unsigned long long)nl, gw.gate_max ? "" : " (DM_VK_PRESENT_GATE_WAIT=0: not waited for)");
                       n = nw = nl = sum = mx = 0; } }
-    // Never a wait for a value no earlier submission signals: the queue runs its batches in order, so the copy would wait for a submission queued behind it, and neither ever
-    // runs (mtl_present takes vka_fence_queued for that; this holds it under the queue lock)
-    if (wv[1] > V.tl_queued) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VRED("present ticket %llu waited for fence %llu, %llu is the last handed to the queue: waits for that", (unsigned long long)it->ticket, (unsigned long long)wv[1], (unsigned long long)V.tl_queued); wv[1] = V.tl_queued; }
     // Test switch DM_VK_TEST_HANG=<mode>,<ticket>: at that present the copy waits for a timeline value no earlier batch signals, as the present did before it took
     // vka_fence_queued. Mode 1: the next fence (a later submission signals it: the wait-before-signal on one queue); mode 2: a value nothing ever signals (a sure stall, for
     // the hang handling). Not set in the product
