@@ -130,6 +130,7 @@ DM_LOADHASH	developer	Diagnostics			text			both
 DM_LONGFRAME	developer	Diagnostics			text			both							
 DM_LONGFRAME_THREADS	developer	Diagnostics			text			both							
 DM_LSFG	developer	Performance			text			both							
+DM_LSFG_CATCHUP	developer	Performance			text			both							
 DM_LSFG_DLL	developer	Diagnostics			text			both							
 DM_LSFG_DUMP	developer	Performance			text			both							
 DM_LSFG_FIT	developer	Performance			text			both							
