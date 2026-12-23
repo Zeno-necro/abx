@@ -426,8 +426,9 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
         double share = interval / (double)(ng + 1), ahead = VKA_ENV("DM_LSFG_CATCHUP", 1) ? vka_present_ahead(share) : 0;
         *hold = lsfg_hold(interval, (double)rns / 1e9, ng, ahead);
         static unsigned n, cut; static double most;   // (present thread)
-        n++; cut += rns && ahead > (double)rns / 2e9; if (ahead > most) most = ahead;
-        if (n == 600) { if (cut) VLOG("frame generation: images waited for the display in %u of %u game frames (%.1f ms ahead at most): shown for a shorter time", cut, n, most * 1e3); n = cut = 0; most = 0; }
+        if (n++ == 0) most = 0;
+        if (*hold < lsfg_hold(interval, (double)rns / 1e9, ng, 0)) { cut++; if (ahead > most) most = ahead; }
+        if (n == 600) { if (cut) VLOG("frame generation: images waited for the display in %u of %u game frames (%.1f ms ahead at most): shown for a shorter time", cut, n, most * 1e3); n = cut = 0; }
     }
     // Some game frames get none while it generates (a target between the game's rate and twice that, a single long frame): still "generating"
     int st2 = ng || (!r && !capped && plan.warm && F.wu.streak >= 2) ? 1 : 2;

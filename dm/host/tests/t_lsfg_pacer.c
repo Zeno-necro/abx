@@ -56,9 +56,10 @@ int main(void) {
     // an image's time on screen: the interval's share with none waiting, whole refreshes when close to them; shorter with images waiting, never under a refresh
     const double R60 = 1 / 60.0;
 #define NEAR(a, b) (fabs((a) - (b)) < 1e-6)
-    CHECK(NEAR(lsfg_hold(0.043, R60, 1, 0), 0.0215) && NEAR(lsfg_hold(0.043, R60, 1, -1), 0.0215) && NEAR(lsfg_hold(0.043, R60, 1, 0.008), 0.0215), "a slow game keeps its spacing");
+    CHECK(NEAR(lsfg_hold(0.043, R60, 1, 0), 0.0215) && NEAR(lsfg_hold(0.043, R60, 1, -1), 0.0215) && NEAR(lsfg_hold(0.043, R60, 1, 0.020), 0.0215), "a slow game keeps its spacing");
     CHECK(NEAR(lsfg_hold(0.034, R60, 1, 0), R60) && NEAR(lsfg_hold(0.066, R60, 1, 0), 2 * R60) && NEAR(lsfg_hold(0.034, 0, 1, 1), 0.017), "whole refreshes; panel not known");
-    CHECK(NEAR(lsfg_hold(0.043, R60, 1, 0.060), R60) && lsfg_hold(0.043, R60, 1, 0.012) < 0.0215 && lsfg_hold(0.043, R60, 1, 0.012) > R60, "shorter with images waiting");
+    CHECK(NEAR(lsfg_hold(0.043, R60, 1, 0.060), R60) && lsfg_hold(0.043, R60, 1, 0.030) < 0.0215 && lsfg_hold(0.043, R60, 1, 0.030) > R60, "shorter with images waiting");
+    CHECK(NEAR(lsfg_hold(1 / 30.0, R60 / 2, 1, 0.015), R60), "30 fps on 120 Hz, a frame 15 ms early: still two refreshes an image");
     // a heavy scene over: the game is back at the 30 fps the panel has room for. Held for the whole measured interval it stayed slow (the AYN Thor's 23.3 fps)
     for (int k = 0; k < 3; k++) {
         double cpu = 8 + 3 * k, gpu = 16 + 4 * k, was = sim(cpu, gpu, 0), is = sim(cpu, gpu, 1);
