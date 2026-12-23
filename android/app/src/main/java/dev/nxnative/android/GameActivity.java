@@ -857,7 +857,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                     env.add("DM_MKW_LINES=" + rp.height); startOverlay = rp.id;
                     env.addAll(sceneProf.resolutionEnv(rp.window, true));
                 }
-                sceneNote = ov == null && SceneRes.atStart(id, rp) ? "[nxlaunch] scene resolution " + rp.id + " (" + rp.label + "): DM_MKW_LINES " + rp.height + ", the pack has no overlay for it"
+                sceneNote = ov == null && SceneRes.atStart(id, rp) ? "[nxlaunch] scene resolution " + rp.id + " (" + rp.label + "): DM_MKW_LINES " + rp.height
                         : SceneRes.note(rp.id, rp.label + " \u00b7 " + rp.detail(), ov);
             } else if (!scenes.isEmpty()) {   // an overlay (scene_scale), or game arguments the engine takes (scene_arg: DM_GAME_ARGS_ADD, nothing in the pack)
                 File ov = SceneRes.overlay(scenes, pack.scenes, packDir, sceneName);
