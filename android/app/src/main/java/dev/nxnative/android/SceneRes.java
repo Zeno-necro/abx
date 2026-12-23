@@ -92,9 +92,6 @@ final class SceneRes {
         return d.isDirectory() ? d : null;
     }
 
-    /** Whether the host itself sets a preset's scene height at the start when the pack has no overlay for it (Mario Kart World's fixed heights: DM_MKW_LINES, dm/host/mkw_detail.h) */
-    static boolean atStart(String titleId, ResPresets.Preset p) { return "0400C3F00006E000".equals(titleId) && p != null && p.mode.equals("fixed") && p.height > 0; }
-
     /** The environment line for the overlay folder, null without one */
     static String envLine(File overlay) { return overlay == null ? null : ENV + "=" + overlay.getPath(); }
 

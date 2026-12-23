@@ -50,6 +50,9 @@ final class ResPresets {
         @Override public String toString() { return id + "|" + label + "|" + window + "|" + mode + "|" + height + "|" + outW + "|" + outH + "|" + (measured ? "measured" : "open"); }
     }
 
+    /** Whether the host itself sets a preset's scene height at the start when the pack has no overlay for it (Mario Kart World's fixed heights: DM_MKW_LINES, dm/host/mkw_detail.h) */
+    static boolean atStart(String titleId, Preset p) { return "0400C3F00006E000".equals(titleId) && p != null && p.mode.equals("fixed") && p.height > 0; }
+
     /**
      * The profile's presets as build.gradle presetsOf writes them: "id|label|window|mode|height|outW|outH|measured or open", ';' between them (empty: the game has none).
      * A malformed row is skipped, and so is a floor or fixed row without an output (no scale to give it)

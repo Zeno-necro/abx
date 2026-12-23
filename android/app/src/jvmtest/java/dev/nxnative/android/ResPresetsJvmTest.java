@@ -29,6 +29,9 @@ public final class ResPresetsJvmTest {
         check(ps.size() == 4, "four presets, the malformed rows skipped: " + ps);
         ResPresets.Preset q = ps.get(0), b = ps.get(1), pf = ps.get(2), mp = ps.get(3);
         check(!q.overlay() && q.scale() == 0, "Quality: the game's own palette");
+        ResPresets.Preset low = new ResPresets.Preset("low", "480p", "848x480", "fixed", 480, 848, 480, false);
+        check(ResPresets.atStart("0400C3F00006E000", low), "Mario Kart World's 480p is set at the start without an overlay in the pack");
+        check(!ResPresets.atStart("0400486024DEC000", low) && !ResPresets.atStart("0400C3F00006E000", q) && !ResPresets.atStart("0400C3F00006E000", null), "no other game, no preset without a fixed height");
         check(b.overlay() && Math.abs(b.scale() - 720.0 / 1080) < 1e-9, "Balanced's scale: " + b.scale());
         check(pf.scale() == 0.75 && mp.scale() == 0.5, "the fixed scales");
         check(q.detail().equals("window 1920x1080 · 3D the game's own dynamic resolution"), q.detail());
