@@ -3455,6 +3455,17 @@ int vka_tex_id_in_pass(int id) {
 int vka_tex_serial_viewed(uint64_t s) {
     pthread_mutex_lock(&g_tmu); smap_ent *e = map_get(s); int r = e && e->im && e->im->viewed; pthread_mutex_unlock(&g_tmu); return r;
 }
+uint64_t vka_tex_serials_stamp(const uint64_t *s, int n) {   // (vka_lessoften.c: what was drawn into them is still there while this stays the same)
+    uint64_t r = 0; int ok = n > 0;
+    pthread_mutex_lock(&g_tmu);
+    for (int i = 0; i < n && ok; i++) {
+        smap_ent *e = map_get(s[i]); const vka_img *im = e ? e->im : NULL;
+        if (!im) { ok = 0; break; }
+        r += (s[i] ^ im->vstamp << 24 ^ (im->par ? im->par->vstamp << 8 : 0)) * 0x9e3779b97f4a7c15ull;   // (a sum: the order does not matter)
+    }
+    pthread_mutex_unlock(&g_tmu);
+    return !ok ? 0 : r ? r : 1;
+}
 // The memo's table, its entries and their checks: vka_viewmemo.h
 static vmemo g_vm[VKVM_SETS][2]; static struct { int id; uint32_t ver; VkSampler s; } g_sm[512];
 // The recording thread's memo counters (plain: that thread alone writes them; the pace log reads them): view lookups answered / not, and the slow paths of the per-draw checks.
@@ -3689,7 +3700,7 @@ static VkImageView id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage,
     // Bound as a shader image the shader writes (the binding's DMSH_VK_BF_RW, or a host pass's output): the GPU writes it (nvn_mtl.m mtl_tex_gpu_owned: ShaderWrite usage), so
     // its storage is no longer its content. Without this a CPU write near a tracked image's pages re-uploaded stale storage over what a compute pass wrote (DKB's 1x1 R16F
     // texture, re-uploaded in the level). A shader image only read is not a write (vka_wbfollow.h wbf_view_writes: Mario Tennis Fever's glyph cache)
-    if (writes && !im->is_video) vka_img_written(im);
+    if (writes && !im->is_video) { vka_img_written(im); if (vka_lo_on) vka_lo_img_write(im->serial, (uint64_t)(uintptr_t)im->mem); }
     if (!storage && !(im->usage & VK_IMAGE_USAGE_SAMPLED_BIT)) { pthread_mutex_lock(&g_tmu); im_unhold_locked(im); pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE; }
     if (imo) *imo = im;
     // Strict (unbound rather than the image's own format) for a class reinterpretation, and for a shader image in another format than the image's: the shader declares

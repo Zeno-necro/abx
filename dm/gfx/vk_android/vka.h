@@ -609,6 +609,14 @@ void vka_draw(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_scissor *sc
 void vka_dispatch(vka_dstate *d, const p_dispatch *dp);
 int vka_rate_draw(const vka_dstate *d, const p_set_rt *rt, int has_rt); extern uint64_t vka_rate_n; void vka_rate_stats(char *b, size_t n, double frames);
 int vka_tex_serial_viewed(uint64_t serial);
+uint64_t vka_tex_serials_stamp(const uint64_t *serials, int n);   // a number for the images these textures stand for (in any order), another once one of them is made anew; 0: one has none
+// Parts of the picture drawn less often (vka_lessoften.c: DM_VK_MINIVIEW_EVERY, DM_VK_PROBE_CYCLE). vka_lo_on: the replay asks vka_lo_op at each record; 1 = it is left out
+extern int vka_lo_on;
+void vka_lo_sub_begin(uint64_t frame);
+void vka_lo_set_rt(void);                                      // the bound targets changed
+int vka_lo_op(uint32_t op, const void *a, const p_set_rt *rt, int has_rt);
+void vka_lo_mem_write(void);                                   // a draw of the pass being drawn writes memory
+void vka_lo_img_write(uint64_t serial, uint64_t mem);          // a shader image bound for writing
 // Whether the game is a Switch 2 one (NVN2: its compute reads the group counts at c0 + DMSH_C0_DISPATCH_NVN2): dm_sdk_ounce() unless set (the replayer sets it from the capture)
 int vka_nvn2(void);
 void vka_set_nvn2(int on);

@@ -640,6 +640,7 @@ DM_VK_MESH_PREPASS_DEPTH	developer	Graphics			text			both
 DM_VK_MESH_PREPASS_SIDE	developer	Graphics			text			both							
 DM_VK_MESH_PREPASS_SKIP	friendly	Graphics	Mesh prepass workaround	the picture shows spikes or flicker on models (it is a workaround for Qualcomm's driver)	toggle	Off=0;On=1	On with Qualcomm's driver when its mesh shaders are on, else off	both							
 DM_VK_MESH_SKIP	developer	Diagnostics			text			both							
+DM_VK_MINIVIEW_EVERY	developer	Performance			text			both							
 DM_VK_NANSCAN	developer	Diagnostics			text			both							
 DM_VK_NANSCAN_BIG	developer	Diagnostics			text			both							
 DM_VK_NANSCAN_DRAWS	developer	Diagnostics			text			both							
@@ -705,6 +706,7 @@ DM_VK_PREWARM_OVERLAP	developer	Graphics			text			both
 DM_VK_PREWARM_SEED	developer	Graphics			text			both							
 DM_VK_PREWARM_WHY	developer	Diagnostics			text			both							
 DM_VK_PRIME	developer	Graphics			text			both							
+DM_VK_PROBE_CYCLE	developer	Performance			text			both							
 DM_VK_PROF	developer	Diagnostics			text			both							
 DM_VK_PRUNE_FUTILE	developer	Graphics			text			both							
 DM_VK_PRUNE_MS	developer	Graphics			text		3 ms a frame; none while the system stalls on memory	both							
