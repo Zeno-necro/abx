@@ -1765,15 +1765,16 @@ static int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], in
     return any;
 }
 
-// The draw writes memory: a storage buffer or image it writes, raw global stores (their write log), a geometry shader's claimed writes (from the walk, walk_all)
+// The draw writes memory (2; 1: it only binds shader images it reads, which the barriers take as writes): a storage buffer or image it writes, raw global stores (their write log), a geometry shader's claimed writes (from the walk, walk_all)
 static int draw_writes(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) {
-    if (sh[2] && sh[2]->gs_fx > 0) return 1;
+    int any = 0;
+    if (sh[2] && sh[2]->gs_fx > 0) return 2;
     for (int st = 0; st < VKA_NSTAGE; st++) {
         if (!sh[st] || (st == 1 && d->rast_discard)) continue;
         const vka_res *r = g_wk.r[st];
-        for (int i = 0; i < g_wk.n[st]; i++) if ((r[i].flags & DMSH_VK_BF_RW) || r[i].what == VKA_R_IMG || r[i].what == VKA_R_GMEM_LOG) return 1;
+        for (int i = 0; i < g_wk.n[st]; i++) { if ((r[i].flags & DMSH_VK_BF_RW) || r[i].what == VKA_R_GMEM_LOG) return 2; any |= r[i].what == VKA_R_IMG; }
     }
-    return 0;
+    return any;
 }
 // DM_VK_VRS: whether this draw may be shaded once for several pixels: a depth-tested draw into the colour targets of a big single-sampled pass with a depth buffer (the 3D scene;
 // menus and the HUD have none, shadow maps no colour), whose pixel shader writes no memory
@@ -2717,7 +2718,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     }
     if (!rp_begin(rt, has_rt, sc, has_sc, d)) { g_skipped++; return; }
     if ((R.df || R.sf) && !R.dread && depth_sampled(sh, d)) R.dread = 1;
-    if (!R.swrite && draw_writes(sh, d)) { R.swrite = 1; vka_lo_mem_write(); }   // (a game barrier in this pass from now on ends it: vka_rp_game_barrier)
+    if (!R.swrite || vka_lo_on) { int w = draw_writes(sh, d); if (w) R.swrite = 1; if (w == 2) vka_lo_mem_write(); }   // (a game barrier in this pass from now on ends it: vka_rp_game_barrier)
     d->b.samples = R.samples;
     vka_gkey k; memset(&k, 0, V.vin_dyn ? offsetof(vka_gkey, va) : sizeof k);   // (va, vb: only without vertex input dynamic state, vin_build; the pipeline lookup reads no further then)
     k.ncolor = (uint8_t)R.ncolor; k.samples = (uint8_t)R.samples; k.dfmt = R.df; k.sfmt = R.sf;

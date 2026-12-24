@@ -88,8 +88,8 @@ static inline void lo_compute(lo_frame *f, uint64_t id, uint64_t mem) { for (int
 
 // ---------- What a frame holds ----------
 typedef struct {
-    uint64_t id[LO_SET]; int n;                      // the targets only this part draws into: work into them alone may be left out
-    uint64_t main, colour, zbuf, out;                // the main view's colour, this part's own pair, and the small view's finished picture
+    uint64_t id[LO_SET], mem[LO_SET]; int n;         // the targets only this part draws into: work into them alone may be left out
+    uint64_t main, colour, zbuf, out, outmem;        // the main view's colour, this part's own pair, and the small view's finished picture
     uint32_t main_w, main_h, side, out_side, draws, events;
     uint64_t targets, order;                         // hashes: its targets in their order, and those with the levels and layers bound
 } lo_plan;
@@ -130,7 +130,7 @@ static inline int lo_fill(const lo_frame *f, int a, int b, const uint8_t *in, in
         if (!in[f->t[i].grp]) continue;
         if (f->t[i].compute && (!only || f->t[i].grp == only - 1)) return LO_W_COMPUTE;
         if (p->n == LO_SET) return LO_W_BIG;
-        p->id[p->n++] = f->t[i].id;
+        p->mem[p->n] = f->t[i].mem; p->id[p->n++] = f->t[i].id;
     }
     return LO_OK;
 }
@@ -156,11 +156,16 @@ static inline int lo_mini_find(const lo_frame *f, lo_plan *p) {
     }
     if (o < 0) return LO_W_NOOUT;
     int og = f->t[f->e[o].t[0]].grp;
-    p->out = f->t[f->e[o].t[0]].id; p->out_side = f->t[f->e[o].t[0]].w;
+    p->out = f->t[f->e[o].t[0]].id; p->outmem = f->t[f->e[o].t[0]].mem; p->out_side = f->t[f->e[o].t[0]].w;
     // Its targets: the square ones no larger than its finished picture that nothing before its first pass or after its last one draws or copies into
     uint8_t in[LO_TG], no[LO_TG]; memset(in, 0, sizeof in); memset(no, 0, sizeof no);
     for (int i = 0; i < f->ne; i++) {
         const lo_ev *e = &f->e[i];
+        if (i < s && e->n && !e->draws && e->src < 0) {   // its own pair cleared before its first pass, in a pass or by a copy command: replayed in every frame, which harms nothing
+            int own = 1;
+            for (int k = 0; k < e->n; k++) own &= f->t[e->t[k]].grp == f->t[c].grp || f->t[e->t[k]].grp == f->t[z].grp;
+            if (own) continue;
+        }
         for (int k = 0; k < e->n; k++) {
             const lo_tgt *t = &f->t[e->t[k]];
             if (i >= s && i <= o && lo_square(t) && t->w <= p->out_side) in[t->grp] = 1; else no[t->grp] = 1;
@@ -243,6 +248,7 @@ static inline int lo_mini_end(lo_mini *m, const lo_frame *f) {   // the frame is
     int same = m->streak && q.main == m->p.main && q.colour == m->p.colour && q.zbuf == m->p.zbuf && q.out == m->p.out;
     if (m->streak && !same) m->moved++;
     m->streak = same ? m->streak + (m->streak < 1000) : 1;
+    if (m->streak == LO_ARM) m->moved = 0;
     m->p = q;
     if (left) { m->left++; return LO_K_LEFT; }
     m->left = 0;
@@ -278,7 +284,7 @@ static inline int lo_probe_end(lo_probe *q, const lo_frame *f) {   // the frame 
     q->p = n;
     q->hist[q->nh % LO_HIST] = n.order; q->nh++;
     if (q->nh >= LO_HIST * 1024) q->nh -= LO_HIST * 512;   // (a multiple of the ring: the places stay)
-    if (q->per) { q->c = (q->c + 1) % (q->on + q->off); return kind; }
+    if (q->per) { q->c = (q->c + 1) % (q->on + q->off); if (!q->c) q->moved = 0; return kind; }   // (a whole turn went well)
     q->per = lo_period(q->hist, q->nh);
     if (q->per) { q->on = q->per; while (q->on < 6) q->on += q->per; q->off = q->on + 1; q->c = 0; }
     else if (q->nh >= LO_NOORDER) q->dead = 1;

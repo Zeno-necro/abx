@@ -33,7 +33,7 @@ static struct { uint64_t blocks, runs, run_bytes, req_bytes, ded, ded_bytes, fre
 // Mario Kart World on an Adreno 640 phone spent 18 ms of this thread's CPU on frames with one new image and nothing uploaded, and new images often cost far more than their
 // uploads ("new images 5, 29.0 ms" with 0.0 MB; "3, 35.0 ms" on the AYN Thor). Which part of that is the allocation the log line below says. The spare block goes to the end of the list, so it is used when no other block has room (first fit as before). Its cost is up to 64 MiB taken before
 // they are needed: none is made while MemAvailable would fall under SPARE_KEEP. Off for the run when the allocation fails or takes under 1 ms (nothing to gain)
-// DM_VK_IMGMEM_BIG=<MiB> (live; default 16 with DM_PERF_EXP, else 0 = off; 32 at most): with blocks made ahead, images from 4 MiB up to that size take room in a block when one has it, instead
+// DM_VK_IMGMEM_BIG=<MiB> (live; default 0 = off, by hand only, 16 is a fair value: the cache gets such an image's RAM back only with its whole block; 32 at most): with blocks made ahead, images from 4 MiB up to that size take room in a block when one has it, instead
 // of an allocation each on the recording thread. One that finds no room gets its own as before, never a new block. Off for the run when an allocation of their own takes under 0.3 ms here
 #define SPARE_LOW (16ull << 20)
 #define SPARE_KEEP (192ull << 20)   // MemAvailable left after the block
@@ -42,7 +42,7 @@ static struct {   // under g_imu
     uint64_t used, nomem, big, tell, retry; int off, bigoff, up, want; uint32_t type;
 } SP = {.tell = 1};
 static pthread_cond_t g_spcv = PTHREAD_COND_INITIALIZER;
-static double big_mib(void) { return VKA_ENVF("DM_VK_IMGMEM_BIG", VKA_ENV("DM_PERF_EXP", 0) ? 16.0 : 0.0); }
+static double big_mib(void) { return VKA_ENVF("DM_VK_IMGMEM_BIG", 0.0); }
 static int spare_on(void) { return VKA_ENV("DM_VK_IMG_SPARE", VKA_ENV("DM_PERF_EXP", 0)) != 0; }
 static uint64_t spare_low(void) { double b = big_mib() * 1048576.0; return b > (double)SPARE_LOW ? (b < (double)(BLOCK / 2) ? (uint64_t)b : BLOCK / 2) : SPARE_LOW; }   // room for the largest image that may ask
 static uint64_t spare_room(uint32_t type) {   // the most free bytes in one block of the type (caller holds g_imu)

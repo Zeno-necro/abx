@@ -6,9 +6,10 @@ static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 // Windows of 50 frames until a check ends: the waits a window with the threads moved and with them back (us), 100 ms of work. Returns the result, the windows in *n
+static uint32_t g_mf = 50;   // frames of a window with the threads moved
 static int until_check(gbg_state *s, uint64_t moved_wait, uint64_t back_wait, int *n) {
     for (int i = 1; i < 1000; i++) {
-        int m = s->moved, r = gbg_step(s, m ? 4 : 0, 100000, m ? moved_wait : back_wait, 50);
+        int m = s->moved, r = gbg_step(s, m ? 4 : 0, 100000, m ? moved_wait : back_wait, m ? g_mf : 50, 2000000);
         if (r) { *n = i; return r; }
     }
     *n = 0; return GBG_NOTHING;
@@ -36,14 +37,18 @@ int main(void) {
     r = until_check(&s, 10000, 10000, &n); CHECK(r == GBG_MISSED && s.len == GBG_LEN && s.miss == 1 && !s.dead, "missed: %d", r);
     until_check(&s, 12000, 10000, &n); r = until_check(&s, 5000, 10000, &n); CHECK(r == GBG_HELPED && !s.miss, "helped again");
     for (int i = 0; i < 3; i++) r = until_check(&s, 12000, 10000, &n);
-    CHECK(r == GBG_MISSED && s.dead && !s.moved, "off after three"); CHECK(gbg_step(&s, 0, 1, 1, 1) == GBG_NOTHING, "and stays off");
+    CHECK(r == GBG_MISSED && s.dead && !s.moved, "off after three"); CHECK(gbg_step(&s, 0, 1, 1, 1, 1) == GBG_NOTHING, "and stays off");
     gbg_break(&s); CHECK(!s.moved, "a break does not bring it back");
     // Nothing waits: says nothing, ends nothing
     gbg_init(&s); for (int i = 0; i < 5; i++) { r = until_check(&s, 500, 100, &n); CHECK(r == GBG_IDLE && !s.dead, "idle: %d", r); }
     // Nothing moved: no check; a break starts the count again
-    gbg_init(&s); for (int i = 0; i < 100; i++) CHECK(!gbg_step(&s, 0, 100000, 9000, 50) && s.moved, "nothing moved");
-    for (int i = 0; i < GBG_LEN - 1; i++) gbg_step(&s, 2, 100000, 5000, 50);
+    gbg_init(&s); for (int i = 0; i < 100; i++) CHECK(!gbg_step(&s, 0, 100000, 9000, 50, 2000000) && s.moved, "nothing moved");
+    for (int i = 0; i < GBG_LEN - 1; i++) gbg_step(&s, 2, 100000, 5000, 50, 2000000);
     gbg_break(&s); r = until_check(&s, 5000, 10000, &n); CHECK(r == GBG_HELPED && n == GBG_LEN + 1 + GBG_OFF, "after a break: %d windows", n);
+    // Fewer waits for a core at a lower frame rate: the frame waits for the moved threads' work instead, so no help; a little lower is chance
+    gbg_init(&s); g_mf = 40; r = until_check(&s, 5000, 10000, &n); CHECK(r == GBG_MISSED && s.mfps[1] == 20000 && s.mfps[0] == 25000, "slower: %d, %u %u", r, s.mfps[1], s.mfps[0]);
+    r = until_check(&s, 100, 100, &n); CHECK(r == GBG_MISSED, "slower with nothing waiting: %d", r);
+    g_mf = 48; r = until_check(&s, 5000, 10000, &n); CHECK(r == GBG_HELPED, "a little slower: %d", r); g_mf = 50;
     printf("t_guest_bg: %s\n", fails ? "FAILED" : "ok");
     return fails != 0;
 }

@@ -328,7 +328,7 @@ static void wake(thr_t *t, int64_t res) {
 // wait of 1 ms or more of the roots ended with it; three times, and it stays. No thread is moved while fewer than 10 frames a second come (a loading screen wants its loaders).
 // The check (gbg_step): now and then they are put back for 6 s and the frame's threads' waits for a core compared; no better three times in a row ends it for the run, and
 // so does a refused setpriority. One line per check. Not with DM_QOS_MAP (fixed bands of priorities, no small cores, no check): that one places every thread already
-static struct { int dead, nback, frames, named, left, windows, npick; uint64_t t0, mid, back; gbg_state st; int nt; struct { int tid; uint64_t run, wait; } seen[24]; } g_gb;   // under G, but t0, frames, seen and st: the presenting thread
+static struct { int dead, nback, frames, named, left, windows, warm, npick; uint64_t t0, mid, back; gbg_state st; int nt; struct { int tid; uint64_t run, wait; } seen[24]; } g_gb;   // under G, but t0, frames, seen and st: the presenting thread
 static void gbg_cores(const thr_t *t, uint64_t mask) {   // (no cores known: the placement is off, only the priority changes)
     if (mask) syscall(SYS_sched_setaffinity, (pid_t)t->mport, sizeof mask, &mask);
 }
@@ -717,6 +717,13 @@ __attribute__((visibility("default"))) int nxhost_threads_back(int *tids, int n,
     pthread_mutex_unlock(&G);
     return k;
 }
+// The game's main thread's id for DM_VK_PRIME_AUTO (nxlaunch.c): host threads it made carry its name too. 0: not started yet
+__attribute__((visibility("default"))) int nxhost_main_tid(void) {
+    pthread_mutex_lock(&G);
+    thr_t *t = h_peek(0x1001, O_THREAD); int tid = t && !t->exited ? (int)t->mport : 0;
+    pthread_mutex_unlock(&G);
+    return tid;
+}
 static int gbg_times(int tid, uint64_t *run, uint64_t *wait) {
     char p[64]; snprintf(p, sizeof p, "/proc/self/task/%d/schedstat", tid);
     FILE *f = fopen(p, "re"); if (!f) return 0;
@@ -735,7 +742,8 @@ static void gbg_frame(thr_t *me) {
     int tids[24], nt = 0, refused = 0, nmoved; char names[420] = "", busy[300] = ""; size_t o = 0, bo = 0; char nb[48];
     pthread_mutex_lock(&G);
     nmoved = g_gb.nback;   // moved during the window that ends now
-    if (!want || !quick) gbg_undo_all();
+    if (!want || !quick) { gbg_undo_all(); g_gb.warm = 0; for (thr_t *t = g_all; t; t = t->all) t->gb_undone = 0; }   // (after a break the work is another one: every thread starts afresh)
+    else if (g_gb.warm < 3) g_gb.warm++;   // (the first window finds the roots, the second the frame's other threads, the third who holds those up)
     thr_t *mt = h_peek(0x1001, O_THREAD); int mprio = mt ? mt->prio : 44;
     for (thr_t *t = g_all; t; t = t->all) {
         if (t->exited || !t->started || !t->mport) continue;
@@ -745,7 +753,7 @@ static void gbg_frame(thr_t *me) {
         t->gb_frm = !want ? 0 : root ? 2 : gbg_on_frame(t->gb_root, frames) ? 1 : 0;
         if (t->gb_frm && nt < 24) tids[nt++] = (int)t->mport;
         if (t->gb_back && (root || !gbg_pick(t->prio, mprio, t->gb_root, t->gb_frame, frames, GBG_CPU_MIN, t->gb_undone))) gbg_undo(t, 1);   // it works on the frame now
-        if (want && quick && g_gb.st.moved && !root && !t->host_owned && !t->gb_back && !refused && gbg_pick(t->prio, mprio, t->gb_root + t->gb_root0, t->gb_frame, frames, pm, t->gb_undone)) {
+        if (want && quick && g_gb.warm >= 3 && g_gb.st.moved && !root && !t->host_owned && !t->gb_back && !refused && gbg_pick(t->prio, mprio, t->gb_root + t->gb_root0, t->gb_frame, frames, pm, t->gb_undone)) {
             errno = 0; int was = getpriority(PRIO_PROCESS, (id_t)t->mport);
             if (!errno && was >= 0 && was < GBG_NICE) refused = -1;   // (every guest thread is at -4 or below: this phone refused it, and would refuse the way back)
             else if (!errno && was < 0) {
@@ -772,13 +780,13 @@ static void gbg_frame(thr_t *me) {
         g_gb.seen[k].tid = tids[i]; g_gb.seen[k].run = r; g_gb.seen[k].wait = w;
     }
     if (!read_ok) { pthread_mutex_lock(&G); gbg_stop(); pthread_mutex_unlock(&G); LOG("DM_GUEST_BG: off, the threads' waits for a core cannot be read (/proc schedstat)"); return; }
-    int res = gbg_step(&g_gb.st, nmoved, run / 1000, wait / 1000, (uint32_t)frames);
+    int res = gbg_step(&g_gb.st, nmoved, run / 1000, wait / 1000, (uint32_t)frames, dt / 1000);
     if (!g_gb.st.moved) { pthread_mutex_lock(&G); if (g_gb.st.dead) gbg_stop(); else gbg_undo_all(); pthread_mutex_unlock(&G); }   // a check begins, or the last one ended it
     if (o && !g_gb.named) { g_gb.named = 1; LOG("DM_GUEST_BG=1: background threads of the game at nice %d%s: %s; %d threads on the frame (main thread priority %d)", GBG_NICE, g_gb.back ? ", on the middle and small cores" : "", names, nt, mprio); }
     if (g_gb.windows < 1000) g_gb.windows++;
     if (bo && !g_gb.left && (g_gb.named || g_gb.windows >= 60)) { g_gb.left = 1; LOG("DM_GUEST_BG: busy threads left as they are (the main thread's priority or above, or the frame waits for them)%s: %s", g_gb.named ? "" : "; nothing moved in 2 minutes of play", busy); }
-    if (res) LOG("DM_GUEST_BG check: the frame's threads waited for a core %.2f ms a frame (%.1f %% of their time) with the background threads moved, %.2f ms (%.1f %%) with them back: %s; %d moves so far%s%s",
-                 g_gb.st.us[1] / 1e3, g_gb.st.pm[1] / 10.0, g_gb.st.us[0] / 1e3, g_gb.st.pm[0] / 10.0, res == GBG_HELPED ? "it helps" : res == GBG_IDLE ? "nothing waits here" : g_gb.dead ? "no better 3 times in a row, off for the rest of the run" : "no better",
+    if (res) LOG("DM_GUEST_BG check: the frame's threads waited for a core %.2f ms a frame (%.1f %% of their time) with the background threads moved, %.2f ms (%.1f %%) with them back, at %.1f and %.1f frames a second: %s; %d moves so far%s%s",
+                 g_gb.st.us[1] / 1e3, g_gb.st.pm[1] / 10.0, g_gb.st.us[0] / 1e3, g_gb.st.pm[0] / 10.0, g_gb.st.mfps[1] / 1e3, g_gb.st.mfps[0] / 1e3, res == GBG_HELPED ? "it helps" : res == GBG_IDLE ? "nothing waits here" : g_gb.dead ? "no better 3 times in a row, off for the rest of the run" : "no better",
                  g_gb.npick, names[0] ? "; now: " : "", names);
 }
 #endif
@@ -1334,7 +1342,7 @@ static int svc_thread_impl(int num, uint64_t *regs) {
             // waiter is never held up by a utility-class owner on a slow core
             thr_t *o = g_qos_map ? h_peek((uint32_t)regs[0], O_THREAD) : NULL;
 #if PLAT_ANDROID
-            if (g_gb.nback && !t->gb_back) { thr_t *bo = h_peek((uint32_t)regs[0], O_THREAD); if (bo) gbg_undo(bo, 1); }   // DM_GUEST_BG: its owner is in the background no longer
+            if (g_gb.nback && !t->gb_back) { thr_t *bo = h_peek((uint32_t)regs[0], O_THREAD); if (bo) gbg_undo(bo, t->gb_frm != 0); }   // DM_GUEST_BG: its owner is in the background no longer (counted against it only for a thread of the frame)
 #endif
             void *ov = o && o->pt && !o->exited && t->qos > o->qos ? plat_qos_override_start(o->pt, (plat_qos_t)t->qos) : NULL;
             r = block(t, 1, -1);

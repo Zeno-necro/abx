@@ -74,6 +74,8 @@ void nxhost_fps_decouple_set(int on);
 #pragma weak nxhost_fps_hold60_set
 void nxhost_fps_hold60_set(int on);   // hle_fpslock.c: a steps framework held at one step a frame at the cap of 60, live from the in-game panel   // hle_fpslock.c: sead's controller at the measured rate, live from the in-game panel
 #pragma weak nxhost_threads_back
+#pragma weak nxhost_main_tid
+int nxhost_main_tid(void);   // hle_thread.c: the game's main thread
 int nxhost_threads_back(int *tids, int n, uint64_t mid, uint64_t back);   // hle_thread.c: DM_GUEST_BG's background threads of the game, and the cores for them
 #pragma weak nxhost_text_input_callback
 #pragma weak nxhost_user_select_callback
@@ -611,10 +613,17 @@ static int replay_widen(uint64_t now) {
 }
 // DM_GUEST_BG (hle_thread.c): the game's threads that work in the background now go to the middle and small cores; the host gets both sets, so that a thread the frame
 // waits for is back on the middle cluster at once, not at the next placement
-static int g_pl_gb[64], g_pl_ngb;
+static int g_pl_gb[64], g_pl_ngb, g_pl_main;
 static uint64_t pl_mask(const cpu_set_t *s) { uint64_t m = 0; for (int c = 0; c < 64 && c < CPU_SETSIZE; c++) if (CPU_ISSET(c, s)) m |= 1ull << c; return m; }
 static void pl_guest_back(const cpu_set_t *mid) {
     g_pl_ngb = nxhost_threads_back ? nxhost_threads_back(g_pl_gb, (int)(sizeof g_pl_gb / sizeof *g_pl_gb), pl_mask(mid), pl_mask(&g_pl_back)) : 0;
+    g_pl_main = nxhost_main_tid ? nxhost_main_tid() : 0;
+}
+// After the placement: a thread the frame turned out to need meanwhile goes back to the middle cluster
+static void pl_guest_recheck(const cpu_set_t *mid) {
+    int now[64], n; if (!g_pl_ngb) return;
+    n = nxhost_threads_back(now, (int)(sizeof now / sizeof *now), pl_mask(mid), pl_mask(&g_pl_back));
+    for (int i = 0; i < g_pl_ngb; i++) { int k = 0; while (k < n && now[k] != g_pl_gb[i]) k++; if (k == n) sched_setaffinity(g_pl_gb[i], sizeof *mid, mid); }
 }
 static int pl_is_back(int tid) { for (int i = 0; i < g_pl_ngb; i++) if (g_pl_gb[i] == tid) return 1; return 0; }
 static void pl_seen_replay(int rt) { if (rt != g_pl_rtid) { g_pl_rtid = rt; g_pl_rt_ns = 0; } }   // a new replay thread: its wait from the next placement
@@ -756,7 +765,7 @@ static int prime_place(int mode, const cpu_set_t *fast, const cpu_set_t *mid) {
                 continue;
             }
             to = au ? pa_set(VKP_REPLAY) : widen ? &g_pl_wide : fast;
-        } else if (!strncmp(name, "0x1001 ", 7)) { mt = tid; to = au ? pa_set(VKP_MAIN) : mid; }   // (the game's main thread: hle_thread.c names it)
+        } else if (!strncmp(name, "0x1001 ", 7) && tid == g_pl_main) { mt = tid; to = au ? pa_set(VKP_MAIN) : mid; }   // (the game's main thread; unnamed host threads it made have its name too)
         else if (!strncmp(name, "0x", 2)) to = pl_is_back(tid) ? &g_pl_back : mid;
         else {
             for (int k = 0; au && g_pl_bgx[k] && !to; k++) if (!strcmp(name, g_pl_bgx[k])) to = &g_pl_back;
@@ -771,6 +780,7 @@ static int prime_place(int mode, const cpu_set_t *fast, const cpu_set_t *mid) {
     closedir(d);
     pl_seen_replay(rt); g_pa_rt = rt; g_pa_mt = mt;
     pthread_mutex_unlock(&g_pa_mu);
+    pl_guest_recheck(mid);
     return placed;
 }
 // DM_VK_PIN_BG (default 1; read at each placement; 0: the Use fast cores placement below as it was): with a middle cluster, Use fast cores also places the threads it left on
@@ -811,6 +821,7 @@ static int pin_bg_place(const cpu_set_t *fast, const cpu_set_t *mid) {
         if (!sched_setaffinity(tid, sizeof *to, to)) placed++;   // fails while a core is parked: the next call places it
     }
     closedir(d);
+    pl_guest_recheck(mid);
     pl_seen_replay(rt);
     if (!logged && rt) {
         logged = 1;
