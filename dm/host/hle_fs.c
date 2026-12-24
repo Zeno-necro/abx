@@ -482,7 +482,8 @@ static Result err_res(const char *op, const char *path) {
 HLE_FORCE("_ZN2nn2fs22QueryMountRomCacheSizeEPm", "fsp-srv; rom reads the host directory directly, the cache gets only the minimum size", Result, h_fs_QueryRomCache, size_t *out) { *out = 0x1000; return RES_OK; }
 // DM_MKW_DETAIL (at start; Mario Kart World; mkw_detail.h): the game's own model and grass detail distances at a percent of theirs, for fewer triangles and draws. Unset: 100, or
 // with DM_PERF_EXP 50 (25 with the 480p preset). DM_MKW_SUBVIEW: the models' distances in the small second view at a percent of the game's (100, or 50 with DM_PERF_EXP).
-// DM_MKW_LOAD=1: the models use the game's own steps for its heaviest courses everywhere (DM_PERF_EXP). DM_MKW_LIGHTS: the most point and spot lights, a percent (100).
+// DM_MKW_LOAD=1: the models' distances of the game's heaviest courses everywhere (0 with DM_PERF_EXP too: with
+// DM_MKW_DETAIL at 25 % models would go to their simplest form at a tenth of the game's distance). DM_MKW_LIGHTS: the most point and spot lights, a percent (100).
 // The file the game would read (a 480p overlay's, else the dump's) is rewritten at every mount into <TMPDIR>/romfs_detail, so it always holds this start's settings; that folder then
 // comes first among the overlay folders. Nothing of the dump or the pack changes, and no new Prepare is needed. Any failure leaves the game its own file, with a line in the log
 #ifdef DM_NUP_ZSTD
@@ -536,7 +537,7 @@ static void detail_mount(const char *name) {
     int lines = le ? atoi(le) : 0; if (lines < 240 || lines > 1440) lines = 0;
     int pct = mkw_detail_pick(e ? atoi(e) : 0, exp, (lines && lines <= 480) || (on >= 4 && !strcmp(ov + on - 4, "/low")));
     // The light counts keep the game's number under DM_PERF_EXP too: what they save is not known, and scenes with more lights than that would look different
-    mkw_want w = {.pct = pct, .lines = lines, .sub = mkw_lower_pick(se ? atoi(se) : 0, exp ? 50 : 100), .load = mkw_load_pick(oe, exp), .lights = mkw_lower_pick(ge ? atoi(ge) : 0, 100)};
+    mkw_want w = {.pct = pct, .lines = lines, .sub = mkw_lower_pick(se ? atoi(se) : 0, exp ? 50 : 100), .load = mkw_load_pick(oe, 0), .lights = mkw_lower_pick(ge ? atoi(ge) : 0, 100)};
     PATH_LOCK();
     mount_t *m = NULL; for (int i = 0; i < g_nmnt; i++) if (!strcmp(g_mnt[i].name, name)) { m = &g_mnt[i]; break; }
     if (!m || strstr(m->overlay, "/romfs_detail")) return;
@@ -573,7 +574,7 @@ static void detail_mount(const char *name) {
                                  g.lights ? "" : "[RED] ", w.lights, g.lights, g.lights_left, g.lights ? ", such as " : "", g.lights_eg);
     }
     // What the file holds, also when nothing was changed: the next setting is found in it
-    if (g.cut) LOG("[RED] detail settings: %d members of the file have more than %d tables, the rest of them was not read", g.cut, MKW_BUDGET);
+    if (g.cut) LOG("[RED] detail settings: %d members of the file have more than %d tables or %d entries, the rest of them was not read", g.cut, MKW_BUDGET, MKW_STEPS);
     if (say[MKW_SAY_ALL].b) detail_say("graphics config as the game has it", say[MKW_SAY_ALL].b);
     if (say[MKW_SAY_ONE].b) detail_say("one ordinary model's LodInfo2GParam as the game has it", say[MKW_SAY_ONE].b);
     if (say[MKW_SAY_NAMES].b && g.models) {

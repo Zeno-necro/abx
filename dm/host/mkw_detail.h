@@ -5,8 +5,9 @@
 //     and integers Max{Point,Spot}LightRig (16) and Max{Point,Spot}LightRigObject (384, 128): how many such lights a frame and its objects take (DM_MKW_LIGHTS)
 //   Gyml/ProceduralGrassLodDistanceParam/*       floats AreaDist and LodDist[]
 //   *__LodInfo2GParam.*                          one a model: its levels' distances, and what those are multiplied by
-//     floats RatioForSubMonitor (level distances) and SubMonitorRatio (drawing distance) in the small second view of the scene (DM_MKW_SUBVIEW)
-//     dictionaries of one number a load level, UltraLight .. Default .. UltraHeavy, the game's own quality steps of a course: ratios, and offsets added to the level (DM_MKW_LOAD)
+//     float RatioForSubMonitor, the level distances in the small second view of the scene (DM_MKW_SUBVIEW; SubMonitorRatio beside other tables is the drawing distance there: left)
+//     dictionaries of one number a load level, UltraLight .. Default .. UltraHeavy, the game's own quality steps of a course: the ratios
+//     beside RatioForSubMonitor (DM_MKW_LOAD); offsets added to the level, and the drawing distance's tables, are left
 // A BYML float or 32-bit integer lies in its node, so it changes in place and no member moves. All of them are changed after the last member is read: the walk and the log see
 // the game's own numbers only. The file goes back to the game as a zstd frame of stored blocks: the host links zstd's decoder only.
 // Which file and which fields: kart-recomp's documentation (docs/how-it-works.md; only the facts are used, this file shares no code with it) and, for the LodInfo2GParam and light
@@ -25,17 +26,18 @@ static inline int mkw_detail_pick(int env, int exp, int low) {
     if (env >= MKW_DETAIL_MIN && env <= MKW_DETAIL_MAX) return env;
     return !exp ? 100 : low ? 25 : 50;
 }
-// DM_MKW_SUBVIEW and DM_MKW_LIGHTS: a percent of 10 to 100 (these only lower), anything else counts as unset. DM_MKW_LOAD: 0 or 1, unset or empty is DM_PERF_EXP's
+// DM_MKW_SUBVIEW and DM_MKW_LIGHTS: a percent of 10 to 100 (these only lower), anything else counts as unset. DM_MKW_LOAD: 0 or 1, unset or empty is `unset`
 static inline int mkw_lower_pick(int env, int unset) { return env >= MKW_DETAIL_MIN && env <= 100 ? env : unset; }
-static inline int mkw_load_pick(const char *env, int exp) { return env && *env ? atoi(env) != 0 : exp != 0; }
+static inline int mkw_load_pick(const char *env, int unset) { return env && *env ? atoi(env) != 0 : unset != 0; }
 
 #define MKW_NAMES 60      // the LodInfo2GParam members the log names
 #define MKW_LEVELS 64     // the most load level dictionaries of one member (the ones in the log have three)
+#define MKW_STEPS (1 << 20)   // the most entries of those
 #define MKW_BUDGET 4096   // the most dictionaries and lists walked in one member (the LodInfo2GParam members in the log have well under 100)
 typedef struct { int pct, lines, sub, load, lights; } mkw_want;   // the settings; 100, 0, 100, 0, 100 change nothing
 typedef struct {
     int lod, grass, bad, res;                                 // DM_MKW_DETAIL: distances changed, and left as their value was out of reason; DM_MKW_LINES: scene heights set
-    int models, cut;                                          // LodInfo2GParam members seen; members of any kind whose walk ended at MKW_BUDGET
+    int models, cut;                                          // LodInfo2GParam members seen; members of any kind whose walk ended at MKW_BUDGET or MKW_STEPS
     int sub, sub_models, sub_left;                            // DM_MKW_SUBVIEW: values changed, members they are in, values left (not a float above 0)
     int load, load_dicts, load_models, load_left;             // DM_MKW_LOAD: values and dictionaries changed, members, dictionaries left (it is not clear what their numbers mean)
     int lights, lights_left;                                  // DM_MKW_LIGHTS
@@ -47,7 +49,7 @@ enum { MKW_SAY_ALL, MKW_SAY_ONE, MKW_SAY_NAMES, MKW_SAYS };   // the graphics co
 typedef struct { size_t at; uint32_t v; } mkw_edit;
 typedef struct { size_t off, e[7]; uint8_t type; int dir; char name[48]; } mkw_level;   // a load level dictionary: its node, its values (mkw_level_key's order); dir: mkw_levels
 typedef struct {
-    const uint8_t *d; size_t base, size; const mkw_want *w; mkw_got *g; uint32_t keys, nkeys; int kind, budget, res, under, idx, hit; mkw_text *all, *one; char who[48], path[160];
+    const uint8_t *d; size_t base, size; const mkw_want *w; mkw_got *g; uint32_t keys, nkeys; int kind, budget, steps, lvl, res, under, idx, hit; mkw_text *all, *one; char who[48], path[160];
     uint8_t *seen; mkw_edit *ed; size_t ned, cap; mkw_level *lv; int nlv; size_t rat[32]; int nres, resbad;
 } mkw_dt;
 enum { MKW_DT_GFX = 1, MKW_DT_GRASS = 2, MKW_DT_LOOK = 3, MKW_DT_MODEL = 4 };   // LOOK: named in the log only, nothing in it is changed (each change tests its own kind)
@@ -107,8 +109,8 @@ static const char *mkw_level_key(int i) { static const char *const k[7] = {"Ultr
 static double mkw_level_num(uint8_t type, uint32_t w) { return type == 0xD2 ? (double)mkw_f(w) : type == 0xD1 ? (double)(int32_t)w : (double)w; }
 // A dictionary (inside the member: mkw_node checked it) with all seven names, all of one of the types float, int32 and uint32, is noted; which way is cheaper, by the parent's name:
 // -1 a ratio (*Ratio*, floats above 0): the smaller one is, the nearer a model goes to its simpler form (the shadow models: Default 1.25, Heavy 1, SuperHeavy 0.75, UltraHeavy 0.5)
-//  1 an offset (*Offset*, 0 for most): added to the level, and a higher level is a simpler form (the four-player screens' -10 stands beside their ratio of 10, the second view's 2 beside 0.01)
-//  0 not known, left alone. A name with neither word is taken for a ratio only when all are floats above 0 and UltraHeavy is the smallest: 0 or below is no factor
+//  0 left alone: an offset (*Offset*: a level past the model's last one might show nothing), a table that is not in the dictionary of RatioForSubMonitor (t->lvl: the drawing
+//    distance has such tables too, and there objects would come later), or not known. A name with neither word is taken for a ratio only when all are floats above 0 and UltraHeavy is the smallest: 0 or below is no factor
 static void mkw_levels(mkw_dt *t, size_t off, uint32_t n, const char *key) {
     const uint8_t *b = t->d + t->base; size_t e[7] = {0}; uint8_t type = 0; int have = 0;
     if (n < 7) return;
@@ -121,20 +123,19 @@ static void mkw_levels(mkw_dt *t, size_t off, uint32_t n, const char *key) {
         }
     }
     if (have != 0x7F || (type != 0xD1 && type != 0xD2 && type != 0xD3)) return;
-    double v[7]; int same = 1, pos = 1, small = 1, least = 1;
+    double v[7]; int same = 1, pos = 1, least = 1;
     for (int j = 0; j < 7; j++) {
         v[j] = mkw_level_num(type, mkw_u32(b + e[j]));
-        if (!isfinite(v[j])) pos = small = 0;
+        if (!isfinite(v[j])) pos = 0;
         if (!(v[j] > 0 && v[j] <= 1000)) pos = 0;
-        if (!(fabs(v[j]) <= 100)) small = 0;
         if (!(v[j] >= v[0])) least = 0;
         if (v[j] != v[0]) same = 0;
     }
     if (same) return;   // nothing to copy
     int off_name = strstr(key, "Offset") != NULL, ratio_name = strstr(key, "Ratio") != NULL, dir = 0;
-    if (off_name && !ratio_name) dir = small ? 1 : 0;
-    else if (ratio_name && !off_name) dir = pos && type == 0xD2 ? -1 : 0;
-    else if (!off_name && !ratio_name) dir = pos && least && type == 0xD2 ? -1 : 0;
+    if (off_name || !t->lvl) dir = 0;
+    else if (ratio_name) dir = pos && type == 0xD2 ? -1 : 0;
+    else dir = pos && least && type == 0xD2 ? -1 : 0;
     for (int i = 0; i < t->nlv; i++) if (t->lv[i].off == off) { if (t->lv[i].dir != dir) t->lv[i].dir = 0; return; }   // shared: once, and not at all when two parents read it in opposite ways
     if (t->nlv == MKW_LEVELS) { t->g->load_left++; return; }
     mkw_level *l = &t->lv[t->nlv++]; l->off = off; memcpy(l->e, e, sizeof e); l->type = type; l->dir = dir; snprintf(l->name, sizeof l->name, "%.40s", key);
@@ -146,7 +147,7 @@ static void mkw_levels_change(mkw_dt *t) {   // after the member's walk
         if (!l->dir) { t->g->load_left++; continue; }
         for (int j = 1; j < 7; j++) {
             uint32_t w = mkw_u32(b + l->e[j]); double v = mkw_level_num(l->type, w);
-            if (l->dir < 0 ? c >= v : c <= v) continue;
+            if (c >= v) continue;
             if (mkw_seen(t, t->base + l->e[j]) || !mkw_change(t, t->base + l->e[j], to)) continue;
             n++; mkw_eg(t->g->load_eg, sizeof t->g->load_eg, t, l->name, mkw_level_key(j), l->type, w, to);
         }
@@ -178,15 +179,19 @@ static int mkw_light_key(const char *key) {
 static void mkw_value(mkw_dt *t, const char *key, int listed, uint8_t type, size_t at, int depth);
 static void mkw_node(mkw_dt *t, size_t off, const char *key, int depth) {
     const uint8_t *b = t->d + t->base;
-    if (depth > 12 || --t->budget < 0 || !mkw_in(off, 4, t->size)) return;
-    uint32_t n = mkw_u24(b + off + 1);
+    if (depth > 12 || --t->budget < 0 || t->steps < 0 || !mkw_in(off, 4, t->size)) return;
+    uint32_t n = mkw_u24(b + off + 1); int up = t->lvl;
     if (b[off] == 0xC1) {
-        if (!mkw_in(off + 4, 8 * (size_t)n, t->size)) return;
-        if (t->kind == MKW_DT_MODEL && t->w->load) mkw_levels(t, off, n, key);
+        if (!mkw_in(off + 4, 8 * (size_t)n, t->size) || (t->steps -= (int)n) < 0) return;
+        if (t->kind == MKW_DT_MODEL && t->w->load) {
+            mkw_levels(t, off, n, key); t->lvl = 0;
+            for (uint32_t i = 0; i < n && !t->lvl; i++) t->lvl = !strcmp(mkw_key(t, mkw_u24(b + off + 4 + 8 * (size_t)i)), "RatioForSubMonitor");
+        }
         for (uint32_t i = 0; i < n; i++) { size_t e = off + 4 + 8 * (size_t)i; mkw_value(t, mkw_key(t, mkw_u24(b + e)), 0, b[e + 3], e + 4, depth); }
+        t->lvl = up;
     } else if (b[off] == 0xC0) {
         size_t v = off + 4 + (((size_t)n + 3) & ~(size_t)3);
-        if (!mkw_in(off + 4, (((size_t)n + 3) & ~(size_t)3) + 4 * (size_t)n, t->size)) return;
+        if (!mkw_in(off + 4, (((size_t)n + 3) & ~(size_t)3) + 4 * (size_t)n, t->size) || (t->steps -= (int)n) < 0) return;
         for (uint32_t i = 0; i < n; i++) { t->idx = (int)i; mkw_value(t, key, 1, b[off + 4 + i], v + 4 * (size_t)i, depth); }
     }
 }
@@ -208,7 +213,7 @@ static void mkw_value(mkw_dt *t, const char *key, int listed, uint8_t type, size
     if (t->kind == MKW_DT_GFX && !listed && t->w->lights != 100 && mkw_light_key(key)) { mkw_light(t, key, type, t->base + at, w); return; }
     int lod = t->kind == MKW_DT_GFX && !listed && !strcmp(key, "LODDistanceRatio");
     int grass = t->kind == MKW_DT_GRASS && ((!listed && !strcmp(key, "AreaDist")) || (listed && !strcmp(key, "LodDist")));
-    int sub = t->kind == MKW_DT_MODEL && !listed && t->w->sub != 100 && (!strcmp(key, "RatioForSubMonitor") || !strcmp(key, "SubMonitorRatio"));
+    int sub = t->kind == MKW_DT_MODEL && !listed && t->w->sub != 100 && !strcmp(key, "RatioForSubMonitor");
     if (!(sub || (type == 0xD2 && (lod || grass)))) return;
     if (mkw_seen(t, t->base + at)) return;
     float f = mkw_f(w), k = (float)(sub ? t->w->sub : t->w->pct) / 100.0f; uint32_t to;
@@ -258,7 +263,7 @@ static int mkw_detail_patch(uint8_t *d, size_t size, const mkw_want *w, mkw_got 
         const uint8_t *b = d + data + s;
         if (!t.kind || b[0] != 'Y' || b[1] != 'B') continue;
         t.res = w->lines > 0 && t.kind == MKW_DT_GFX && strstr(name, "30_Extendted.") != NULL;   // the config the 480p preset's overlay changes too (the game's spelling)
-        t.base = data + s; t.size = z - s; t.keys = mkw_u32(b + 4); t.nkeys = 0; t.budget = MKW_BUDGET; t.hit = 0;
+        t.base = data + s; t.size = z - s; t.keys = mkw_u32(b + 4); t.nkeys = 0; t.budget = MKW_BUDGET; t.steps = MKW_STEPS; t.lvl = 0; t.hit = 0;
         if (!mkw_in(t.keys, 4, t.size) || b[t.keys] != 0xC2) continue;
         t.nkeys = mkw_u24(b + t.keys + 1);
         const char *file = mkw_file(name); snprintf(t.who, sizeof t.who, "%.*s", (int)strcspn(file, "."), file);
@@ -272,7 +277,7 @@ static int mkw_detail_patch(uint8_t *d, size_t size, const mkw_want *w, mkw_got 
         if (t.one) mkw_head(t.one, file);
         if (t.kind == MKW_DT_MODEL && w->sub == 100 && !w->load && !t.all && !t.one) continue;   // nothing to change or to say
         mkw_node(&t, mkw_u32(b + 12), "", 0);
-        if (t.budget < 0) g->cut++;
+        if (t.budget < 0 || t.steps < 0) g->cut++;
         mkw_levels_change(&t); g->sub_models += t.hit;
     }
     for (size_t i = 0; i < t.ned; i++) { uint8_t *p = d + t.ed[i].at; for (int j = 0; j < 4; j++) p[j] = (uint8_t)(t.ed[i].v >> (8 * j)); }

@@ -108,7 +108,7 @@ DM_GPU_CAPTURE_KEEP	developer	Diagnostics			text			both
 DM_GRAPHICS_SCALE	developer	Game			text			both							
 DM_GRAPHICS_SIZE	developer	Game			text			both							
 DM_GUEST_BASE	developer	Diagnostics			text			both							
-DM_GUEST_BG	developer	Graphics			text			both							
+DM_GUEST_BG	advanced	Performance	Background loading waits	the game stutters while it loads things in a race	toggle	Off=0;On=1	Off (On with Experimental performance on)	both	Experimental: not tried on a phone. New parts of a course can appear later. It turns itself off when it does not help.				slow;fps;lag		
 DM_GUEST_SPAWN_TEST	developer	Diagnostics			text			both							
 DM_HID_LOG	developer	Diagnostics			text			both							
 DM_HID_MAP	internal	Input			text			both						Mac or iOS only	
@@ -140,7 +140,7 @@ DM_LSFG_FLOW	developer	Performance			text			both
 DM_LSFG_MIN_FPS	advanced	Performance	Frame generation floor	generated frames look bad when the game runs slowly (raise it); 0 always generates	number	0..120 fps|0,30,45,60	30 fps	game							
 DM_LSFG_MULT	developer	Performance			text			both							
 DM_LSFG_PAR	developer	Performance			text			both							
-DM_LSFG_ROOM	developer	Performance			text			both							
+DM_LSFG_ROOM	advanced	Performance	Skip late generated frames	frame generation is on and the game stutters or reacts late	toggle	Off=0;On=1	Off (On with Experimental performance on)	both	Experimental: not tried on a phone. A few generated frames are left out.				slow;fps;lag		
 DM_LSFG_TARGET	developer	Performance			text			both							
 DM_MARK_DRAWS	developer	Diagnostics			text			both							
 DM_MARK_KEYS_STOP	developer	Input			text			both							
@@ -150,10 +150,10 @@ DM_MEMSTAT	internal	Diagnostics			text			both						Mac or iOS only
 DM_MEMSTAT_DUMP	developer	Diagnostics			text			both							
 DM_MEM_CAP_GB	internal	Memory			text			both						Mac or iOS only	
 DM_MEM_FILEBACK	advanced	Memory	RAM saver		toggle			game		Game settings > RAM saver					
-DM_MEM_FILEBACK_AHEAD	developer	Memory			text			both							
+DM_MEM_FILEBACK_AHEAD	advanced	Memory	Read textures ahead	the RAM saver is on and the game stutters when textures load	toggle	Off=0;On=1	Off (On with Experimental performance on)	both	Experimental: not tried on a phone.				slow;fps;lag		
 DM_MEM_FILEBACK_KINDS	developer	Memory			text			both							
 DM_MEM_FILEBACK_MB	developer	Memory			text			both							
-DM_MEM_FILEBACK_SHORT	developer	Memory			text			both							
+DM_MEM_FILEBACK_SHORT	advanced	Memory	Keep brief textures in memory	the RAM saver is on and loading stutters	toggle	Off=0;On=1	Off (On with Experimental performance on)	both	Experimental: not tried on a phone. It keeps up to 128 MB more in memory.				slow;fps;lag		
 DM_MEM_RSSLOG	developer	Memory			text			both							
 DM_MEM_RSSLOG_FULL	developer	Memory			text			both							
 DM_METAL_CAPTURE	internal	Diagnostics			text			both						Mac or iOS only	
@@ -161,8 +161,8 @@ DM_METAL_HUD	internal	Game			text			both						Mac or iOS only
 DM_MKW_DETAIL	friendly	Graphics	Detail distance	the game drops frames in races (a shorter distance draws less)	choice	Full (100)=100;Medium (75)=75;Short (50)=50;Very short (25)=25	Full (Short with Experimental performance on)	game	Models and grass turn into simpler ones closer to you, and the change can be visible.			0400C3F00006E000	slow;fps;lag		
 DM_MKW_LIGHTS	advanced	Graphics	Fewer lights	the game drops frames in night or city races (fewer lamps light the scene)	choice	Full (100)=100;Medium (75)=75;Half (50)=50;Few (25)=25	Full (also with Experimental performance on)	game	Experimental: not tried on a phone. Lamps can go dark or flicker, and the game may crash.			0400C3F00006E000	slow;fps;lag		
 DM_MKW_LINES	developer	Graphics			text			both							
-DM_MKW_LOAD	advanced	Graphics	Heaviest-course model detail	the game drops frames in races (every course uses the simpler models of the heaviest ones)	toggle	Off=0;On=1	Off (On with Experimental performance on)	game	Experimental: not tried on a phone. Models turn into simpler ones closer to you, on top of Detail distance.			0400C3F00006E000	slow;fps;lag		
-DM_MKW_SUBVIEW	advanced	Graphics	Second view detail	the game drops frames while a small second view of the course is on screen	choice	Full (100)=100;Medium (75)=75;Short (50)=50;Very short (25)=25	Full (Short with Experimental performance on)	game	Experimental: not tried on a phone. Models in the small view are simpler, and far ones can be missing.			0400C3F00006E000	slow;fps;lag		
+DM_MKW_LOAD	advanced	Graphics	Heaviest-course model detail	the game drops frames in races (every course uses the simpler models of the heaviest ones)	toggle	Off=0;On=1	Off (also with Experimental performance on)	game	Experimental: not tried on a phone. Models turn into simpler ones closer to you, on top of Detail distance.			0400C3F00006E000	slow;fps;lag		
+DM_MKW_SUBVIEW	advanced	Graphics	Second view detail	the game drops frames while a small second view of the course is on screen	choice	Full (100)=100;Medium (75)=75;Short (50)=50;Very short (25)=25	Full (Short with Experimental performance on)	game	Experimental: not tried on a phone. Models in the small view are simpler.			0400C3F00006E000	slow;fps;lag		
 DM_MODULE_ARENA	developer	Memory			text			both							
 DM_MOTION	developer	Input			text			both							
 DM_MOTION_ACC_SIGN	developer	Input			text			both							
@@ -597,7 +597,7 @@ DM_VK_HANG_EXIT	developer	Graphics			text			both
 DM_VK_HANG_S	developer	Graphics			text			both							
 DM_VK_HOOKDIR	developer	Diagnostics			text			both							
 DM_VK_IMGMEM	developer	Memory			text			both							
-DM_VK_IMGMEM_BIG	developer	Memory			text			both							
+DM_VK_IMGMEM_BIG	advanced	Memory	Large textures in shared memory	the game stutters when new textures appear and the phone has memory to spare	choice	Off=0;On=16	Off (also with Experimental performance on)	both	Experimental: not tried on a phone. Needs Prepare texture memory early. Memory is given back later when the phone runs low.				slow;fps;lag		
 DM_VK_IMG_DIAG	developer	Diagnostics			text			both							
 DM_VK_IMG_LIMIT_MB	advanced	Memory	Texture cache limit	the game is killed for memory (lower it) or textures keep reloading (raise it)	number	512..8192 MiB|1024,2048,3072,4096	Measured from free memory	both	Too high a limit lets Android kill the game.						
 DM_VK_IMG_PSI	advanced	Memory	Memory pressure guard	textures reload and stutter although the phone has free memory (Off gives the older behaviour)	toggle	Off=0;On=1	On: the texture cache shrinks when Android stalls on memory	both							
@@ -606,7 +606,7 @@ DM_VK_IMG_PSI_HOLD	developer	Diagnostics			text			both
 DM_VK_IMG_PSI_SHRINK	developer	Diagnostics			text			both							
 DM_VK_IMG_RESERVE_MB	developer	Memory			text			both							
 DM_VK_IMG_RETYPE	developer	Memory			text			both							
-DM_VK_IMG_SPARE	developer	Memory			text			both							
+DM_VK_IMG_SPARE	advanced	Memory	Prepare texture memory early	the game stutters when new textures appear	toggle	Off=0;On=1	Off (On with Experimental performance on)	both	Experimental: not tried on a phone. It uses up to 64 MB of memory earlier than before.				slow;fps;lag		
 DM_VK_IMG_SPV	internal	Diagnostics			text			both						test harness	
 DM_VK_IMG_UPGRADE	developer	Memory			text			both							
 DM_VK_IND_PEEK	developer	Diagnostics			text			both							
@@ -649,7 +649,7 @@ DM_VK_MESH_PREPASS_DEPTH	developer	Graphics			text			both
 DM_VK_MESH_PREPASS_SIDE	developer	Graphics			text			both							
 DM_VK_MESH_PREPASS_SKIP	friendly	Graphics	Mesh prepass workaround	the picture shows spikes or flicker on models (it is a workaround for Qualcomm's driver)	toggle	Off=0;On=1	On with Qualcomm's driver when its mesh shaders are on, else off	both							
 DM_VK_MESH_SKIP	developer	Diagnostics			text			both							
-DM_VK_MINIVIEW_EVERY	developer	Performance			text			both							
+DM_VK_MINIVIEW_EVERY	advanced	Performance	Small second view less often	the game drops frames while a small second view of the course is on screen	choice	Every frame=0;Every 2nd frame=2;Every 3rd frame=3	Every frame (every 2nd with Experimental performance on)	both	Experimental: not tried on a phone. The small view moves less smoothly than the rest of the picture.				slow;fps;lag		
 DM_VK_NANSCAN	developer	Diagnostics			text			both							
 DM_VK_NANSCAN_BIG	developer	Diagnostics			text			both							
 DM_VK_NANSCAN_DRAWS	developer	Diagnostics			text			both							
@@ -715,8 +715,8 @@ DM_VK_PREWARM_OVERLAP	developer	Graphics			text			both
 DM_VK_PREWARM_SEED	developer	Graphics			text			both							
 DM_VK_PREWARM_WHY	developer	Diagnostics			text			both							
 DM_VK_PRIME	developer	Graphics			text			both							
-DM_VK_PRIME_AUTO	developer	Graphics			text			both							
-DM_VK_PROBE_CYCLE	developer	Performance			text			both							
+DM_VK_PRIME_AUTO	advanced	Performance	Share the fastest core	single frames take long (needs DM_VK_PRIME=1, which Experimental performance sets)	toggle	Off=0;On=1	Off (On with Experimental performance on)	both	Experimental: not tried on a phone. It turns itself off when it does not help.				slow;fps;lag		
+DM_VK_PROBE_CYCLE	advanced	Performance	Reflections updated less often	the graphics chip is the limit (it saves little)	toggle	Off=0;On=1	Off (also with Experimental performance on)	both	Experimental: not tried on a phone. Reflections can lag behind by up to half a second.				slow;fps;lag		
 DM_VK_PROF	developer	Diagnostics			text			both							
 DM_VK_PRUNE_FUTILE	developer	Graphics			text			both							
 DM_VK_PRUNE_MS	developer	Graphics			text		3 ms a frame; none while the system stalls on memory	both							

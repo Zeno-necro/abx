@@ -11,7 +11,7 @@ enum { R11 = 1, D24 = 2, RGBA8 = 3, R16F = 4, RGBA16F = 5 };
 enum { X_NONE, X_NOVIEW, X_SHARED_OUT, X_SHARED_PAIR, X_WRITES, X_QUERY, X_QUERY_AROUND, X_COMPUTE_OUT, X_COMPUTE_IN, X_NEWPAIR, X_POW2, X_BIG, X_NOOUT, X_PROBE_COPY, X_PROBE_DISPATCH, X_NOBLUR, X_NOPROBE, X_FEWMAIN, X_CLEAR };
 static lo_frame F; static lo_mini M; static lo_probe P;
 static int g_odd, g_every, g_cycle; static uint64_t g_stamp;
-static int g_mini_left, g_probe_left, g_other_left, g_kept32;   // draws left out this frame: the small view's, the probe's, anything else's; draws into the 32x32 set both views share that were made
+static int g_clears_left; static int g_mini_left, g_probe_left, g_other_left, g_kept32;   // draws left out this frame: the small view's, the probe's, anything else's; draws into the 32x32 set both views share that were made
 enum { K_MAIN, K_MINI, K_PROBE, K_SHARED };
 
 static lo_tgt mk(int id, int w, int h, int fmt) {
@@ -48,10 +48,11 @@ static void probe(int face) {
         for (int s = set ? 32 : 64; s >= (set ? 1 : 64); s /= 2) { lo_tgt c[6]; for (int i = 0; i < 6; i++) { c[i] = mk(110 + set, set ? 32 : 64, set ? 32 : 64, R11); c[i].level = (uint8_t)lv; } work(c, 6, 0, 1000 * set + s, 1, K_PROBE); lv++; }
     }
 }
+static void clear_(const lo_ev *e) { if (g_every > 1 && lo_mini_pre(&M, &F, e, g_every, g_stamp)) g_clears_left++; }
 static void frame(int face) {   // one frame of the game
     lo_frame_reset(&F);
     if (g_cycle) lo_probe_begin(&P);
-    g_mini_left = g_probe_left = g_other_left = g_kept32 = 0;
+    g_mini_left = g_probe_left = g_other_left = g_kept32 = g_clears_left = 0;
     probe(face);
     if (g_odd == X_PROBE_COPY) { lo_tgt d = mk(900, 64, 64, R11); lo_copy(&F, &d, 102); }
     lo_tgt sh[1]; sh[0] = mk(200, 2048, 2048, D24); for (int i = 0; i < 3; i++) work(sh, 1, 1, i, 26, K_MAIN);
@@ -65,7 +66,7 @@ static void frame(int face) {   // one frame of the game
         F.disp += 4;
         lo_tgt z[1]; z[0] = mk(402, 146, 146, D24);
         if (g_odd == X_QUERY_AROUND) lo_query(&F, 1);
-        if (g_odd == X_CLEAR) { lo_tgt d[1]; d[0] = mk(401, 292, 292, D24); work(d, 1, 1, 0, 0, K_SHARED); d[0] = mk(400, 292, 292, R11); lo_copy(&F, d, 0); }   // its pair cleared one by one
+        if (g_odd == X_CLEAR) { lo_tgt d[1]; d[0] = mk(401, 292, 292, D24); clear_(lo_rt(&F, d, 1, 1, 0)); d[0] = mk(400, 292, 292, R11); lo_ev *e = lo_copy(&F, d, 0); e->copy = 2; clear_(e); }   // its pair cleared one by one
         pair(c, 401, s, s, R11, 392, K_MINI);
         work(z, 1, 1, 0, 1, K_MINI);
         one(403, s, s, R16F, 1, K_MINI); one(404, 73, 73, RGBA8, 1, K_MINI);
@@ -137,8 +138,12 @@ static void t_mini(void) {
         CHECK(M.streak >= LO_ARM, "oddity %d: it goes on later", odd);
     }
     fresh(2, 0); g_odd = X_CLEAR; int cleared = 0;   // cleared before its first pass in every frame: left out all the same
-    for (int f = 0; f < 60; f++) { frame(0); cleared += end_mini() == LO_K_LEFT; CHECK(!g_other_left && g_kept32 == 3, "cleared apart, frame %d", f); }
+    for (int f = 0; f < 60; f++) { frame(0); int k = end_mini(); cleared += k == LO_K_LEFT; CHECK(!g_other_left && g_kept32 == 3 && g_clears_left == (k == LO_K_LEFT ? 2 : 0) && (g_mini_left > 0) == (k == LO_K_LEFT), "cleared apart, frame %d: %d clears left out", f, g_clears_left); }
     CHECK(cleared == 26, "cleared apart: left out in %d of 60 frames", cleared);
+    // Something else writes its finished picture: before anything is left out it is drawn in that frame, else the frame stays whole and the count starts again
+    lo_mini m; memset(&m, 0, sizeof m); m.streak = 20; lo_mini_stop(&m); CHECK(!m.streak && !m.again, "written before it began");
+    m.streak = 20; m.pre = 1; lo_mini_stop(&m); CHECK(m.streak == 20 && m.again, "written after its clear was left out"); lo_mini_open(&m, 2, 0); CHECK(m.drop, "a view whose clear was left out is left out");
+    fresh(2, 0); for (int f = 0; f < 9; f++) { frame(0); if (f == 8) lo_mini_stop(&M); int k = end_mini(); if (f == 8) CHECK(k == LO_K_NONE && !M.streak && !M.again, "it counts from the start"); }
     fresh(2, 0);   // its picture's image made anew: drawn at once
     for (int f = 0; f < 60; f++) { if (f == 42) g_stamp = 9; frame(0); int k = end_mini(); if (f == 42) CHECK(!g_mini_left, "a new image is drawn (kind %d)", k); }
     fresh(2, 0);   // two pictures in turn: never left out

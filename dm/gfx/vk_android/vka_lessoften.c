@@ -45,27 +45,33 @@ static lo_ev *bound(const p_set_rt *rt) {   // the event of work into rt; NULL: 
     if (rt->depth) { if (!tex_ok(rt->depth)) return NULL; tgt(rt->depth, &rt->dview, rt->has_dview, &in[n++], &view); }
     return n ? lo_rt(&F, in, n, rt->depth != NULL, view) : NULL;
 }
+static uint64_t mini_stamp(void);
+static int g_timed;   // the small view was drawn as the frame's passes are timed: no measure of what it costs
 static int decide(const lo_ev *e) {   // 0: its work is replayed; else 1 + the part it belongs to, left out in this frame
     int left = 0;
     if (g_every > 1) {
-        if (lo_mini_opens(&M, &F, e)) lo_mini_open(&M, g_every, vka_gp_active ? 0 : vka_tex_serials_stamp(&M.p.out, 1));   // (a frame whose passes are timed draws it: DM_VK_GPUPROF, DM_VK_PASS_CENSUS)
+        if (lo_mini_opens(&M, &F, e)) { g_timed = vka_gp_active != 0; lo_mini_open(&M, g_every, mini_stamp()); }
         if (lo_mini_ev(&M, &F, e)) left = 1 + LP_MINI;
     }
     if (g_cycle && lo_probe_ev_out(&P, &F, e)) left = 1 + LP_PROBE;
     return left;
 }
+static int g_outw;   // a dispatch wrote the small view's finished picture before it was drawn in this frame
 static int followed(uint64_t s) {   // a target of this frame so far or of the one before
     if (lo_known(&F, s) >= 0) return 1;
     for (int i = 0; i < g_npid; i++) if (g_pid[i] == s) return 1;
     return 0;
 }
-static int copy(const tex_t *dst, const tex_t *src) {   // a copy or a texture clear; only those into or from a target count
+static uint64_t mini_stamp(void) { return vka_gp_active ? 0 : vka_tex_serials_stamp(&M.p.out, 1); }   // (0: a frame whose passes are timed draws it: DM_VK_GPUPROF, DM_VK_PASS_CENSUS)
+static int pre(const lo_ev *e) { return g_every > 1 && !M.win && M.streak >= LO_ARM && lo_mini_pre(&M, &F, e, g_every, mini_stamp()); }   // a clear of the small view's pair before its first pass
+static int copy(const tex_t *dst, const tex_t *src, int clear) {   // a copy or a texture clear; only those into or from a target count
     uint64_t d = tex_ok(dst) ? dst->serial : 0, s = tex_ok(src) ? src->serial : 0, view = 0; lo_tgt t;
     if (!(d && followed(d)) && !(s && lo_known(&F, s) >= 0)) return 0;
     if (d) tgt(dst, NULL, 0, &t, &view);
     lo_ev *e = lo_copy(&F, d ? &t : NULL, s);
     g_ev = NULL; g_rt_new = 1;   // (the next draw is an event after it)
-    return e && decide(e);
+    if (e && clear) e->copy = 2;
+    return e && (decide(e) || (clear && pre(e)));
 }
 void vka_lo_set_rt(void) { g_rt_new = 1; }
 int vka_lo_op(uint32_t op, const void *a, const p_set_rt *rt, int has_rt) {
@@ -76,23 +82,24 @@ int vka_lo_op(uint32_t op, const void *a, const p_set_rt *rt, int has_rt) {
         if (g_rt_new) { g_rt_new = 0; g_ev = has_rt ? bound(rt) : NULL; g_left = g_ev ? decide(g_ev) : 0; }
         if (!g_ev) return 0;
         if (op == OP_DRAW || op == OP_DRAW_IDX) { g_ev->draws++; if (g_left) T[g_left - 1].draws++; }
+        else if (!g_left && !g_ev->draws && pre(g_ev)) return 1;
         return g_left != 0; }
-    case OP_COPY_B2T: { const p_copy_b2t *c = a; return copy(c->tex, NULL); }
-    case OP_COPY_T2T: { const p_copy_t2t *c = a; return copy(c->dst, c->src); }
-    case OP_COPY_T2B: { const p_copy_b2t *c = a; return copy(NULL, c->tex); }   // (into a buffer: noted, never left out)
-    case OP_CLEAR_TEX: { const p_clear_tex *c = a; return copy(c->tex, NULL); }
+    case OP_COPY_B2T: { const p_copy_b2t *c = a; return copy(c->tex, NULL, 0); }
+    case OP_COPY_T2T: { const p_copy_t2t *c = a; return copy(c->dst, c->src, 0); }
+    case OP_COPY_T2B: { const p_copy_b2t *c = a; return copy(NULL, c->tex, 0); }   // (into a buffer: noted, never left out)
+    case OP_CLEAR_TEX: { const p_clear_tex *c = a; return copy(c->tex, NULL, 1); }
     default: return 0;
     }
 }
 void vka_lo_mem_write(void) { if (g_ev) g_ev->bad |= LO_B_WRITES; }   // a draw of the present event writes memory (vka_draw.c)
-void vka_lo_img_write(uint64_t serial, uint64_t mem) {   // a shader image is bound for writing (vka_tex.c id_view)
+void vka_lo_img_write(uint64_t serial, uint64_t mem, uint32_t w, uint32_t h) {   // a shader image is bound for writing (vka_tex.c id_view)
     if (!vka_lo_on) return;
     // Before this frame's own work into it: a kept picture would be written over with nothing drawn on it after, so this frame draws the part
     if (lo_known(&F, serial) < 0) {
         // (by its storage too: several textures may share one image, and the serial is the first one's)
-        if (serial == M.p.out || (mem && mem == M.p.outmem)) {
-            static int said; if (M.streak >= LO_ARM && !said++) VLOG("%s: a dispatch writes its finished picture before it is drawn: drawn in such frames", k_name[LP_MINI]);
-            M.streak = M.drop = 0;
+        if (serial == M.p.out || (mem && mem == M.p.outmem && w == M.p.out_side && h == w)) {
+            static int hits; if (!g_outw && hits < 60 && ++hits == 60) VLOG("%s: a dispatch writes its finished picture before it is drawn (60 frames so far): drawn in such frames", k_name[LP_MINI]);
+            g_outw = 1; lo_mini_stop(&M);
         }
         for (int i = 0; i < P.p.n; i++) if (P.p.id[i] == serial || (mem && P.p.mem[i] == mem)) { lo_probe_again(&P); break; }
     }
@@ -138,6 +145,7 @@ static void frame_end(void) {   // the frame followed so far is whole
             VLOG("%s: found: %ux%u beside the main view's %ux%u, %u draws in %u passes into %d targets of its own, finished into %ux%u; drawn every %d frames from now on, its last picture kept between",
                  k_name[LP_MINI], M.p.side, M.p.side, M.p.main_w, M.p.main_h, M.p.draws, M.p.events, M.p.n, M.p.out_side, M.p.out_side, g_every);
         }
+        if (g_timed && kind[LP_MINI] == LO_K_DRAWN) kind[LP_MINI] = LO_K_NONE;
         note_why(LP_MINI, M.why);
         if (M.moved >= 120 && !T[LP_MINI].n[LO_K_LEFT]) off(LP_MINI, "its targets change from frame to frame");
     }
@@ -179,7 +187,7 @@ void vka_lo_sub_begin(uint64_t f) {   // each submission's start, a parked one's
     int was = vka_lo_on; vka_lo_on = every || cycle;
     if (!vka_lo_on) return;
     if (!was) { uint64_t ops, subs; vka_exec_counts(&ops, &subs, &g_rec0); g_npid = 0; }
-    lo_frame_reset(&F);
+    lo_frame_reset(&F); g_timed = g_outw = 0;
     if (cycle && lo_probe_begin(&P) && (!P.stamp || vka_tex_serials_stamp(P.p.id, P.p.n) != P.stamp)) { P.moved++; lo_probe_again(&P); }   // an image of it was made anew: its content may be gone
 }
 #endif

@@ -618,7 +618,7 @@ void vka_lo_sub_begin(uint64_t frame);
 void vka_lo_set_rt(void);                                      // the bound targets changed
 int vka_lo_op(uint32_t op, const void *a, const p_set_rt *rt, int has_rt);
 void vka_lo_mem_write(void);                                   // a draw of the pass being drawn writes memory
-void vka_lo_img_write(uint64_t serial, uint64_t mem);          // a shader image bound for writing
+void vka_lo_img_write(uint64_t serial, uint64_t mem, uint32_t w, uint32_t h);   // a shader image bound for writing
 // Whether the game is a Switch 2 one (NVN2: its compute reads the group counts at c0 + DMSH_C0_DISPATCH_NVN2): dm_sdk_ounce() unless set (the replayer sets it from the capture)
 int vka_nvn2(void);
 void vka_set_nvn2(int on);

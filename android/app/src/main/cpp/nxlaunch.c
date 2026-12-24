@@ -857,7 +857,7 @@ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_pinThreads(JNIEnv *env, 
                                                                         : want ? "not used (more than 2 cores at the top clock, no middle cluster or an unknown mode): the placement of Use fast cores" : "the placement of Use fast cores");
         last = mode;
         if (g_uc_tid && mode != 2) { uclamp_min_set(g_uc_tid, 0); g_uc_tid = 0; }   // (left mode 2: the clamp back to none)
-        if (!mode && pa_wanted()) { static int n; if (!n++) fprintf(stderr, "[nxlaunch] DM_VK_PRIME_AUTO: not used, DM_VK_PRIME is 0 or this phone has no prime core beside a middle cluster\n"); }
+        if (!mode && (pa_wanted() || env_int("DM_VK_PRIME_AUTO", 0))) { static int n; if (!n++) fprintf(stderr, "[nxlaunch] DM_VK_PRIME_AUTO: not used, DM_VK_PRIME is 0 (it needs 1) or this phone has no prime core beside a middle cluster\n"); }
         if (mode != 1) { pthread_mutex_lock(&g_pa_mu); g_pa_on = 0; pthread_mutex_unlock(&g_pa_mu); }   // (the sampler rests)
         if (mode) return prime_place(mode, &fast, &mid);
     }

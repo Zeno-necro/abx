@@ -325,8 +325,8 @@ static void wake(thr_t *t, int64_t res) {
 // 8-16 ms a frame there for one of the three middle cores. Every 2 s, on the presenting thread, the threads that work in the background are picked (guest_bg.h gbg_pick: below
 // the main thread in the game's own priorities, busy, and no wait of the presenting or the main thread ended by them, which the wakes themselves tell: woke_by) and go to
 // nice 5, and with DM_VK_PRIME or Use fast cores to the middle and small cores (nxlaunch.c). One the frame needs is back at its old priority and cores at once: when a thread of the frame asks for a lock it holds, or a
-// wait of 1 ms or more of the roots ended with it; three times, and it stays. No thread is moved while fewer than 10 frames a second come (a loading screen wants its loaders).
-// The check (gbg_step): now and then they are put back for 6 s and the frame's threads' waits for a core compared; no better three times in a row ends it for the run, and
+// wait of 1 ms or more of the roots ended with it; three times, and it stays until the next loading screen. No thread is moved while fewer than 10 frames a second come (a loading screen wants its loaders).
+// The check (gbg_step): now and then they are put back for 6 s and the frame's threads' waits for a core and the frame rate compared; no better three times in a row ends it for the run, and
 // so does a refused setpriority. One line per check. Not with DM_QOS_MAP (fixed bands of priorities, no small cores, no check): that one places every thread already
 static struct { int dead, nback, frames, named, left, windows, warm, npick; uint64_t t0, mid, back; gbg_state st; int nt; struct { int tid; uint64_t run, wait; } seen[24]; } g_gb;   // under G, but t0, frames, seen and st: the presenting thread
 static void gbg_cores(const thr_t *t, uint64_t mask) {   // (no cores known: the placement is off, only the priority changes)

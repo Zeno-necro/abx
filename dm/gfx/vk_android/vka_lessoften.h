@@ -26,7 +26,7 @@ static inline const char *lo_why(int w) {
 
 // A texture drawn or copied into. grp: textures that may stand for one image (lo_alias) have one group number, and are taken as one everywhere below
 typedef struct { uint64_t id, mem, size; uint32_t w, h; int32_t fmt; uint8_t r11, level, compute; uint16_t grp; } lo_tgt;   // w, h: level 0; level: the one bound (read by lo_rt alone); fmt: the texture's own; r11: bound as an R11G11B10 float; compute: a dispatch wrote it
-typedef struct { uint16_t t[LO_RT]; uint8_t n, depth, copy, bad; int src; uint32_t draws, disp, w; uint64_t view; } lo_ev;   // w: the width of the level bound of t[0]; t: lo_frame.t, colours, then (depth) the depth buffer; copy: a copy into t[0] (n 0: into a buffer) from src (-1: not a target); disp: dispatches of the frame before it
+typedef struct { uint16_t t[LO_RT]; uint8_t n, depth, copy, bad; int src; uint32_t draws, disp, w; uint64_t view; } lo_ev;   // w: the width of the level bound of t[0]; t: lo_frame.t, colours, then (depth) the depth buffer; copy: 1 a copy, 2 a clear command (the caller marks it), into t[0] (n 0: into a buffer) from src (-1: not a target); disp: dispatches of the frame before it
 typedef struct { lo_tgt t[LO_TG]; lo_ev e[LO_EV]; int nt, ne, over, query; uint32_t disp; } lo_frame;   // query: the events there were at the last samples-passed report or reset (-2: none yet)
 static inline void lo_frame_reset(lo_frame *f) { f->nt = f->ne = f->over = 0; f->query = -2; f->disp = 0; }
 
@@ -161,7 +161,7 @@ static inline int lo_mini_find(const lo_frame *f, lo_plan *p) {
     uint8_t in[LO_TG], no[LO_TG]; memset(in, 0, sizeof in); memset(no, 0, sizeof no);
     for (int i = 0; i < f->ne; i++) {
         const lo_ev *e = &f->e[i];
-        if (i < s && e->n && !e->draws && e->src < 0) {   // its own pair cleared before its first pass, in a pass or by a copy command: replayed in every frame, which harms nothing
+        if (i > at && i < s && e->n && !e->draws && e->copy != 1) {   // its own pair cleared between the main view and its first pass: left out with it (lo_mini_pre), so the pair keeps its last picture
             int own = 1;
             for (int k = 0; k < e->n; k++) own &= f->t[e->t[k]].grp == f->t[c].grp || f->t[e->t[k]].grp == f->t[z].grp;
             if (own) continue;
@@ -228,11 +228,18 @@ static inline int lo_inside(const lo_plan *p, const lo_frame *f, const lo_ev *e)
 
 // ---------- Which frames leave it out ----------
 enum { LO_K_NONE, LO_K_DRAWN, LO_K_LEFT };   // a frame's kind for the comparison: not there (or still counting), drawn while it could have been left out, left out
-typedef struct { lo_plan p; int streak, left, win, drop, seen, why, moved; uint64_t stamp; } lo_mini;   // left: frames left out since it was last drawn; win: 0 before its first pass, 1 in it, 2 after its finished picture; stamp: that picture's image when it was last drawn (vka_tex_serials_stamp)
+typedef struct { lo_plan p; int streak, left, win, drop, seen, why, moved, pre, again; uint64_t stamp; } lo_mini;   // pre: a clear of its pair was left out in this frame, so the rest of it is too; again: count anew from the next frame; left: frames left out since it was last drawn; win: 0 before its first pass, 1 in it, 2 after its finished picture; stamp: that picture's image when it was last drawn (vka_tex_serials_stamp)
 static inline int lo_mini_opens(const lo_mini *m, const lo_frame *f, const lo_ev *e) {   // e is its first pass in a frame that may leave it out: lo_mini_open is next
     return !m->win && m->streak >= LO_ARM && !e->copy && e->depth && e->n == 2 && f->t[e->t[0]].id == m->p.colour && f->t[e->t[1]].id == m->p.zbuf && lo_drawn(f, m->p.main) >= LO_HEAVY;
 }
-static inline void lo_mini_open(lo_mini *m, int every, uint64_t stamp) { m->win = 1; m->drop = m->left < every - 1 && stamp && stamp == m->stamp; }   // stamp: its finished picture's image now
+// e, a clear, is one of its pair before its first pass, in a frame that will leave it out (stamp as in lo_mini_open)
+static inline int lo_mini_pre(lo_mini *m, const lo_frame *f, const lo_ev *e, int every, uint64_t stamp) {
+    if (m->win || m->streak < LO_ARM || m->left >= every - 1 || !stamp || stamp != m->stamp || !e->n || e->draws || e->copy == 1 || lo_drawn(f, m->p.main) < LO_HEAVY) return 0;
+    for (int k = 0; k < e->n; k++) { uint64_t id = f->t[e->t[k]].id; if (id != m->p.colour && id != m->p.zbuf) return 0; }
+    return m->pre = 1;
+}
+static inline void lo_mini_stop(lo_mini *m) { if (m->pre || (m->win && m->drop)) m->again = 1; else m->streak = m->drop = 0; }   // its finished picture is written by something else: drawn from now on, but what has begun to be left out stays whole
+static inline void lo_mini_open(lo_mini *m, int every, uint64_t stamp) { m->win = 1; m->drop = m->pre || (m->left < every - 1 && stamp && stamp == m->stamp); }   // stamp: its finished picture's image now
 static inline int lo_mini_ev(lo_mini *m, const lo_frame *f, const lo_ev *e) {   // at each event, after lo_mini_open: 1 = its work is left out
     if (m->win != 1) return 0;
     int out = !e->copy && e->n == 1 && f->t[e->t[0]].id == m->p.out;
@@ -243,8 +250,8 @@ static inline int lo_mini_ev(lo_mini *m, const lo_frame *f, const lo_ev *e) {   
 static inline int lo_mini_end(lo_mini *m, const lo_frame *f) {   // the frame is whole: its kind. The caller stamps the finished picture of a frame that drew it (every kind but LO_K_LEFT)
     lo_plan q; int left = m->win && m->drop, armed = m->streak >= LO_ARM;
     m->why = lo_mini_find(f, &q);
-    m->win = m->drop = m->seen = 0;
-    if (m->why) { m->streak = m->left = 0; m->stamp = 0; return LO_K_NONE; }
+    int again = m->again; m->win = m->drop = m->seen = m->pre = m->again = 0;
+    if (m->why || again) { m->streak = m->left = 0; m->stamp = 0; return LO_K_NONE; }
     int same = m->streak && q.main == m->p.main && q.colour == m->p.colour && q.zbuf == m->p.zbuf && q.out == m->p.out;
     if (m->streak && !same) m->moved++;
     m->streak = same ? m->streak + (m->streak < 1000) : 1;

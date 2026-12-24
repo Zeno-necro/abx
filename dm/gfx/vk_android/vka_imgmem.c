@@ -104,6 +104,7 @@ static int spare_up(void) { pthread_mutex_lock(&g_imu); int r = SP.up && !SP.off
 
 // Shared memory for the image (it fits a block): 1, or 0 (a dedicated allocation)
 static int sharable(VkImage img, uint32_t type, const VkMemoryRequirements *mr) {
+    if (mr->size >= VKA_IMEM_MAX && big_mib() > 0 && !spare_on()) { static int said; if (!said++) VLOG("DM_VK_IMGMEM_BIG does nothing without DM_VK_IMG_SPARE=1"); }
     if (!VKA_ENV("DM_VK_IMGMEM", 1) || (mr->size >= VKA_IMEM_MAX && mr->size >= vkis_own_from(VKA_IMEM_MAX, BLOCK, spare_up(), big_mib())) || mr->alignment > VKA_IMEM_MAX || type >= VK_MAX_MEMORY_TYPES || BLOCK > V.max_alloc
         || !vk.vkGetImageMemoryRequirements2) return 0;
     VkMemoryDedicatedRequirements dr = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};

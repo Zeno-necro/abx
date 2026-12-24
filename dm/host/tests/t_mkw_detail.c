@@ -60,9 +60,10 @@ static buf model(uint8_t subtype, uint8_t ratiotype) {
     set32(&o, di, (uint32_t)o.n); p32(&o, 0xC0u | 2u << 8); p32(&o, 0x0000C1C1); p32(&o, (uint32_t)o.n + 8); p32(&o, (uint32_t)o.n + 4);   // two entries, the same dictionary
     p32(&o, 0xC1u | 1u << 8); setf(&o, entry(&o, K_MAX, 0xD2), 100); return o;
 }
+static int g_noblock;   // without the RatioForSubMonitor that tells the level distances from the drawing distance
 static buf two_tables(const char *a, const char *b, const float *v) {   // one table under two names
     const char *k[K_ALL]; memcpy(k, g_keys, sizeof k); k[K_PLAIN] = a; k[K_RATIO] = b; buf o; head(&o, k, K_ALL);
-    p32(&o, 0xC1u | 2u << 8); size_t x = entry(&o, K_PLAIN, 0xC1), y = entry(&o, K_RATIO, 0xC1); set32(&o, x, (uint32_t)o.n); set32(&o, y, (uint32_t)o.n); m_ratio = table(&o, 0xD2, v); return o;
+    p32(&o, 0xC1u | 3u << 8); size_t x = entry(&o, K_PLAIN, 0xC1), y = entry(&o, K_RATIO, 0xC1); if (g_noblock) entry(&o, K_MAX, 0xD2); else setf(&o, entry(&o, K_SUBLOD, 0xD2), 0.5f); set32(&o, x, (uint32_t)o.n); set32(&o, y, (uint32_t)o.n); m_ratio = table(&o, 0xD2, v); return o;
 }
 static size_t g_light[5];
 static buf lights(uint8_t type) {
@@ -92,28 +93,27 @@ static void test_models(void) {
     buf f[4] = {model(0xD2, 0xD2), model(0xD2, 0xD2), model(0xD2, 0xD2), model(0xD2, 0xD2)}; size_t size, at[4]; uint8_t *d = sarc(names, f, 4, &size, at), *orig = malloc(size); memcpy(orig, d, size);
     CHECK(patch(d, size, (mkw_want){100, 0, 100, 0, 100}) == 0 && !memcmp(d, orig, size) && g.models == 3, "100 %% and 0 change nothing (%d members)", g.models);
 
-    // The second view alone: each ratio once, also where two parents share its dictionary, and not the offset
-    CHECK(patch(d, size, (mkw_want){100, 0, 50, 0, 100}) == 9 && g.sub == 9 && g.sub_models == 3 && !g.sub_left && !g.load, "second view: %d values, %d members, %d left", g.sub, g.sub_models, g.sub_left);
+    // The second view alone: its level distances, not the drawing distance or the offset
+    CHECK(patch(d, size, (mkw_want){100, 0, 50, 0, 100}) == 3 && g.sub == 3 && g.sub_models == 3 && !g.sub_left && !g.load, "second view: %d values, %d members, %d left", g.sub, g.sub_models, g.sub_left);
     for (int i = 0; i < 3; i++) {
-        CHECK(getf(d, at[i] + m_sublod) == 0.01f * 0.5f && getf(d, at[i] + m_subcull) == 0.5f && getf(d, at[i] + m_subcull2) == 0.25f && mkw_u32(d + at[i] + m_suboff) == 2, "second view, member %d", i);
-        memcpy(d + at[i] + m_sublod, orig + at[i] + m_sublod, 4); memcpy(d + at[i] + m_subcull, orig + at[i] + m_subcull, 4); memcpy(d + at[i] + m_subcull2, orig + at[i] + m_subcull2, 4);
+        CHECK(getf(d, at[i] + m_sublod) == 0.01f * 0.5f && getf(d, at[i] + m_subcull) == 1 && getf(d, at[i] + m_subcull2) == 0.5f && mkw_u32(d + at[i] + m_suboff) == 2, "second view, member %d", i);
+        memcpy(d + at[i] + m_sublod, orig + at[i] + m_sublod, 4);
     }
     CHECK(!memcmp(d, orig, size), "second view: nothing else changed, nor the other kind of member");
-    CHECK(!strcmp(g.sub_eg, "CmnObj_Shadow_Near SubMonitorRatio 0.5 -> 0.25"), "the example: %s", g.sub_eg);
+    CHECK(!strcmp(g.sub_eg, "CmnObj_Shadow_Near RatioForSubMonitor 0.01 -> 0.005"), "the example: %s", g.sub_eg);
 
-    // The load levels alone: ratios down to UltraHeavy's, offsets up to it, a cheaper level kept
-    CHECK(patch(d, size, (mkw_want){100, 0, 100, 1, 100}) == 48 && g.load == 48 && g.load_dicts == 9 && g.load_models == 3 && !g.load_left && !g.sub, "load levels: %d values, %d tables, %d members, %d left", g.load, g.load_dicts, g.load_models, g.load_left);
-    static const int offs[7] = {2, 2, 2, 2, 3, 2, 2};
+    // The load levels alone: ratios down to UltraHeavy's; the offsets stay, and so does a table the drawing distance shares
+    CHECK(patch(d, size, (mkw_want){100, 0, 100, 1, 100}) == 18 && g.load == 18 && g.load_dicts == 3 && g.load_models == 3 && g.load_left == 6 && !g.sub, "load levels: %d values, %d tables, %d members, %d left", g.load, g.load_dicts, g.load_models, g.load_left);
     for (int i = 0; i < 3; i++) {
-        for (int j = 0; j < 7; j++) CHECK(tab(d, at[i] + m_ratio, j) == 0.5f && tabi(d, at[i] + m_offs, j) == offs[j] && tab(d, at[i] + m_plain, j) == 0.5f, "load levels, member %d, level %d", i, j);
-        memcpy(d + at[i] + m_ratio, orig + at[i] + m_ratio, 60); memcpy(d + at[i] + m_offs, orig + at[i] + m_offs, 60); memcpy(d + at[i] + m_plain, orig + at[i] + m_plain, 60);
+        for (int j = 0; j < 7; j++) CHECK(tab(d, at[i] + m_ratio, j) == 0.5f && tabi(d, at[i] + m_offs, j) == (int)g_offs[j] && tab(d, at[i] + m_plain, j) == g_plain[j], "load levels, member %d, level %d", i, j);
+        memcpy(d + at[i] + m_ratio, orig + at[i] + m_ratio, 60);
     }
     CHECK(!memcmp(d, orig, size), "load levels: nothing else changed");
-    CHECK(!strcmp(g.load_eg, "CmnObj_Shadow_Near OffsetForLoad.Default 0 -> 2"), "the example: %s", g.load_eg);
+    CHECK(!strcmp(g.load_eg, "CmnObj_Shadow_Near RatioForLoad.Default 1.25 -> 0.5"), "the example: %s", g.load_eg);
 
     // The log: the shadow model as before, one ordinary model with its keys' parents, the names; the numbers are the game's own although all are changed
     mkw_text say[MKW_SAYS] = {{.n = 4096}, {.n = 4096}, {.n = 4096}}; for (int i = 0; i < MKW_SAYS; i++) say[i].b = malloc(say[i].n);
-    mkw_want all = {50, 480, 50, 1, 50}; CHECK(mkw_detail_patch(d, size, &all, &g, say) == 57, "all of them: %d and %d", g.sub, g.load);
+    mkw_want all = {50, 480, 50, 1, 50}; CHECK(mkw_detail_patch(d, size, &all, &g, say) == 21, "all of them: %d and %d", g.sub, g.load);
     CHECK(strstr(say[MKW_SAY_ALL].b, "[CmnObj_Shadow_Near.gear__LodInfo2GParam.bgyml] Max=100, Max=100, Default=0, Heavy=0, Light=-1,") == say[MKW_SAY_ALL].b && !strstr(say[MKW_SAY_ALL].b, "Box"), "the shadows' text: %s", say[MKW_SAY_ALL].b);
     CHECK(strstr(say[MKW_SAY_ONE].b, "[CmnObj_Box.gear__LodInfo2GParam.bgyml] Distances.[0].Max=100, Distances.[1].Max=100, OffsetForLoad.Default=0,") == say[MKW_SAY_ONE].b, "the model's text: %s", say[MKW_SAY_ONE].b);
     CHECK(strstr(say[MKW_SAY_ONE].b, ", RatioForLoad.Default=1.25") && strstr(say[MKW_SAY_ONE].b, ", Visible.Plain.UltraLight=1, Visible.SubMonitorRatio=0.5"), "the model's parents: %s", say[MKW_SAY_ONE].b);
@@ -125,37 +125,39 @@ static void test_models(void) {
 
     // Two names of the archive for the same bytes: changed once
     d = sarc(names, f, 2, &size, at); memcpy(d + 0x14 + 12 + 16 + 8, d + 0x14 + 12 + 8, 8);
-    CHECK(patch(d, size, (mkw_want){100, 0, 50, 1, 100}) == 19 && getf(d, at[0] + m_subcull) == 0.5f && getf(d, at[1] + m_subcull) == 1 && g.models == 2, "one file under two names: %d, %d", g.sub, g.load);
+    CHECK(patch(d, size, (mkw_want){100, 0, 50, 1, 100}) == 7 && getf(d, at[0] + m_sublod) == 0.01f * 0.5f && getf(d, at[1] + m_sublod) == 0.01f && g.models == 2, "one file under two names: %d, %d", g.sub, g.load);
     free(d);
 
     // Left alone: ratios that are integers, zero, below it, or no number; a table of two types, one with a level missing, a ratio of 0, and one read as a ratio and as an offset
     static const float odd[] = {0, -1, NAN, INFINITY, 1001}, both[7] = {1, 1, 1, 1, 1, 2, 3}, zero[7] = {1, 1, 1, 1, 1, 0, 1}, more[7] = {1, 1, 1, 1, 0.5f, 2, 3};
     f[0] = model(0xD1, 0xD1); d = sarc(names, f, 1, &size, at); orig = malloc(size); memcpy(orig, d, size);
-    CHECK(patch(d, size, (mkw_want){100, 0, 50, 0, 100}) == 1 && g.sub_left == 2 && getf(d, at[0] + m_subcull2) == 0.25f && getf(d, at[0] + m_subcull) == 1, "second view ratios of a wrong type: %d left", g.sub_left);
-    memcpy(d, orig, size);
-    CHECK(patch(d, size, (mkw_want){100, 0, 100, 1, 100}) == 10 && g.load_left == 1 && !memcmp(d + at[0] + m_ratio, orig + at[0] + m_ratio, 60), "ratios that are integers: %d left", g.load_left);
+    CHECK(patch(d, size, (mkw_want){100, 0, 50, 0, 100}) == 0 && g.sub_left == 1 && !memcmp(d, orig, size), "second view ratios of a wrong type: %d left", g.sub_left);
+    CHECK(patch(d, size, (mkw_want){100, 0, 100, 1, 100}) == 0 && g.load_left == 3 && !memcmp(d, orig, size), "ratios that are integers: %d left", g.load_left);
     free(d); free(orig);
     for (size_t i = 0; i < sizeof odd / sizeof *odd; i++) {
         f[0] = model(0xD2, 0xD2); setf(&f[0], m_sublod, odd[i]); d = sarc(names, f, 1, &size, at);
-        CHECK(patch(d, size, (mkw_want){100, 0, 50, 0, 100}) == 2 && g.sub_left == 1 && !memcmp(d + at[0] + m_sublod, f[0].b + m_sublod, 4), "a second view ratio out of reason, %d", (int)i);
+        CHECK(patch(d, size, (mkw_want){100, 0, 50, 0, 100}) == 0 && g.sub_left == 1 && !memcmp(d + at[0] + m_sublod, f[0].b + m_sublod, 4), "a second view ratio out of reason, %d", (int)i);
         free(d); f[0] = model(0xD2, 0xD2); setf(&f[0], m_ratio + 8, odd[i]); d = sarc(names, f, 1, &size, at);
-        CHECK(patch(d, size, (mkw_want){100, 0, 100, 1, 100}) == 10 && g.load_left == 1 && !memcmp(d + at[0] + m_ratio, f[0].b + m_ratio, 60), "a load level out of reason, %d", (int)i);
+        CHECK(patch(d, size, (mkw_want){100, 0, 100, 1, 100}) == 0 && g.load_left == 3 && !memcmp(d + at[0] + m_ratio, f[0].b + m_ratio, 60), "a load level out of reason, %d", (int)i);
         free(d);
     }
-    f[0] = model(0xD2, 0xD2); f[0].b[m_ratio + 4 + 3] = 0xD1; d = sarc(names, f, 1, &size, at); CHECK(patch(d, size, (mkw_want){100, 0, 100, 1, 100}) == 10 && !memcmp(d + at[0] + m_ratio, f[0].b + m_ratio, 60), "a table of two types"); free(d);
-    f[0] = model(0xD2, 0xD2); f[0].b[m_ratio + 4] = K_MAX; d = sarc(names, f, 1, &size, at); CHECK(patch(d, size, (mkw_want){100, 0, 100, 1, 100}) == 10 && !memcmp(d + at[0] + m_ratio, f[0].b + m_ratio, 60), "a table without Default"); free(d);
+    f[0] = model(0xD2, 0xD2); f[0].b[m_ratio + 4 + 3] = 0xD1; d = sarc(names, f, 1, &size, at); CHECK(patch(d, size, (mkw_want){100, 0, 100, 1, 100}) == 0 && !memcmp(d + at[0] + m_ratio, f[0].b + m_ratio, 60), "a table of two types"); free(d);
+    f[0] = model(0xD2, 0xD2); f[0].b[m_ratio + 4] = K_MAX; d = sarc(names, f, 1, &size, at); CHECK(patch(d, size, (mkw_want){100, 0, 100, 1, 100}) == 0 && !memcmp(d + at[0] + m_ratio, f[0].b + m_ratio, 60), "a table without Default"); free(d);
     static const struct { const char *a, *b; const float *v; int n, left; } c[] = {
-        {"RatioA", "RatioB", both, 1, 0}, {"OffsetA", "OffsetB", both, 5, 0}, {"OffsetA", "RatioB", both, 0, 1}, {"RatioA", "RatioB", zero, 0, 1}, {"OffsetRatio", "OffsetRatio", both, 0, 1},
+        {"RatioA", "RatioB", both, 1, 0}, {"OffsetA", "OffsetB", both, 0, 1}, {"OffsetA", "RatioB", both, 0, 1}, {"RatioA", "RatioB", zero, 0, 1}, {"OffsetRatio", "OffsetRatio", both, 0, 1},
         {"Plain", "Other", both, 0, 1}, {"Plain", "Other", more, 0, 1}, {"Plain", "Other", g_ratio, 6, 0}, {"Plain", "RatioB", g_ratio, 6, 0}};
     for (size_t i = 0; i < sizeof c / sizeof *c; i++) {
         f[0] = two_tables(c[i].a, c[i].b, c[i].v); d = sarc(names, f, 1, &size, at); int n = patch(d, size, (mkw_want){100, 0, 100, 1, 100});
         CHECK(n == c[i].n && g.load_left == c[i].left && g.load_dicts == (n > 0), "table %d: %d changed, %d left", (int)i, n, g.load_left); free(d);
     }
 
+    g_noblock = 1; f[0] = two_tables("RatioA", "RatioB", g_ratio); g_noblock = 0; d = sarc(names, f, 1, &size, at);
+    CHECK(patch(d, size, (mkw_want){100, 0, 100, 1, 100}) == 0 && g.load_left == 1, "a table of the drawing distance: %d left", g.load_left); free(d);
+
     // A dictionary that holds itself three times ends at the walk's limit
     f[0] = two_tables("Plain", "RatioB", g_ratio); set32(&f[0], m_ratio + 4, K_DEFAULT | 0xC1u << 24); set32(&f[0], m_ratio + 12, K_HEAVY | 0xC1u << 24); set32(&f[0], m_ratio + 20, K_LIGHT | 0xC1u << 24);
     for (int i = 0; i < 3; i++) set32(&f[0], m_ratio + 8 + 8 * (size_t)i, (uint32_t)m_ratio);
-    d = sarc(names, f, 1, &size, at); CHECK(patch(d, size, (mkw_want){100, 0, 50, 1, 100}) == 0 && g.cut == 1, "a loop: %d cut", g.cut); free(d);
+    d = sarc(names, f, 1, &size, at); CHECK(patch(d, size, (mkw_want){100, 0, 100, 1, 100}) == 0 && g.cut == 1, "a loop: %d cut", g.cut); free(d);
 }
 
 static void test_lights(void) {
