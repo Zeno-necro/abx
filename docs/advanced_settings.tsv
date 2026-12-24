@@ -108,6 +108,7 @@ DM_GPU_CAPTURE_KEEP	developer	Diagnostics			text			both
 DM_GRAPHICS_SCALE	developer	Game			text			both							
 DM_GRAPHICS_SIZE	developer	Game			text			both							
 DM_GUEST_BASE	developer	Diagnostics			text			both							
+DM_GUEST_BG	developer	Graphics			text			both							
 DM_GUEST_SPAWN_TEST	developer	Diagnostics			text			both							
 DM_HID_LOG	developer	Diagnostics			text			both							
 DM_HID_MAP	internal	Input			text			both						Mac or iOS only	
@@ -705,6 +706,7 @@ DM_VK_PREWARM_OVERLAP	developer	Graphics			text			both
 DM_VK_PREWARM_SEED	developer	Graphics			text			both							
 DM_VK_PREWARM_WHY	developer	Diagnostics			text			both							
 DM_VK_PRIME	developer	Graphics			text			both							
+DM_VK_PRIME_AUTO	developer	Graphics			text			both							
 DM_VK_PROF	developer	Diagnostics			text			both							
 DM_VK_PRUNE_FUTILE	developer	Graphics			text			both							
 DM_VK_PRUNE_MS	developer	Graphics			text		3 ms a frame; none while the system stalls on memory	both							
