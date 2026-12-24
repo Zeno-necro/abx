@@ -607,6 +607,7 @@ run: $(B)/t_android_imspare
 $(B)/t_android_imspare: t_android_imspare.c $(VKA)/vka_imspare.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_imspare.c
 # Mario Kart World's detail distance (../mkw_detail.h): the BYML floats of a SARC scaled in place, the stored zstd frame read back by the vendored decoder
+# Mario Kart World's detail settings (../mkw_detail.h): the BYML numbers of a SARC changed in place, the stored zstd frame read back by the vendored decoder
 run: $(B)/t_mkw_detail
 $(B)/t_mkw_detail: t_mkw_detail.c ../mkw_detail.h | $(B)
 	$(CLANG) -O1 -w -c -o $(B)/t_mkw_detail_zstd.o ../../third_party/zstd/zstddeclib.c

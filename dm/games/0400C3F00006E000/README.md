@@ -229,7 +229,15 @@ What others did (read 2026-12-23):
 
 Beside it, also under Experimental performance and not measured: `DM_VK_VRS` (2x1 coarse shading of the 3D passes on Turnip, where the driver has it) and `DM_VK_ANISO_MAX` (2 samples). The log's `graphics config as the game has it` line lists the config's other keys, to find further levers (shadows, effects).
 
-To measure: the same race at Detail distance 100, 50 and 25; the `replay up to frame` lines' draws and recording time, and the GPU time.
+**Three more switches in the same rewrite (2026-12-24, code and unit test; not run on a phone yet).** The AYN Thor's 0.3.5 log printed the file's `*__LodInfo2GParam` members, one a model (`mkw_detail.h` has the fields):
+
+- `DM_MKW_SUBVIEW=<10..100>` (Experimental performance: 50): `RatioForSubMonitor` and `SubMonitorRatio`, for the small second view of the scene (292x292 at 720p, 494-1,340 draws, 2.1-3.8 ms of GPU time and the game's own work for it). A smaller number is a nearer switch: the near shadows, made to be cheap in that view, have 0.01 and 0.5 where the others have up to 1. `OffsetForSubMonitor` (2 there) stays: ratio and offset together already pass that model's three levels, and the log does not show whether a level past the last one is the last one or no model at all.
+- `DM_MKW_LOAD=1` (Experimental performance: on): the game has seven load levels a course can be in, `UltraLight` to `UltraHeavy`, and a ratio and a level offset for each. Every level gets `UltraHeavy`'s number where that is cheaper (near shadows: 1.25 to 0.5), so all numbers are ones the game uses. Whether a table is a ratio or an offset is read from its parent's name; a table where that is unclear is left and counted.
+- `DM_MKW_LIGHTS=<10..100>` (off, also with Experimental performance): the most point and spot lights (16 and 16 a frame, 384 and 128 for the objects). Smaller limits should only make arrays shorter, but nothing shows that the game copes with a full list of a smaller size, nor that lights cost much here, and lamps would go dark.
+
+`DM_MKW_DETAIL` most likely multiplies with the other two: at 25 %, a model whose own ratio goes from 1.25 to 0.5 switches at a tenth of its distance. If models look too simple, turn `DM_MKW_LOAD` off first. The log names the first 60 of these members and prints one ordinary model's numbers with their tables' names.
+
+To measure: the same race at Detail distance 100, 50 and 25; the `replay up to frame` lines' draws and recording time, and the GPU time. For the second view, the `pass order:` lines' draws at 292x292 with `DM_MKW_SUBVIEW` at 100 and 50; then `DM_MKW_LOAD` 0 and 1 on a light and a heavy course.
 
 ## Input lag and long frames in races (Android; 1.8.0)
 
