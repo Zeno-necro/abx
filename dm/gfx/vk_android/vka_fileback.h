@@ -24,6 +24,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#include "vka_fbrule.h"
 #ifndef FALLOC_FL_KEEP_SIZE
 #define FALLOC_FL_KEEP_SIZE 0x01
 #endif
@@ -71,6 +72,39 @@ static inline void vkfb_touched(int pm, uintptr_t a, size_t k, uint8_t *t) {
         i += m;
     }
 }
+// The pages of the same range with data, or -1 when the pagemap cannot say (DM_MEM_FILEBACK_SHORT: no guess then)
+static inline int64_t vkfb_count(int pm, uintptr_t a, size_t k) {
+    uint64_t e[512]; int64_t c = 0;
+    if (pm < 0) return -1;
+    for (size_t i = 0; i < k;) {
+        size_t m = k - i < 512 ? k - i : 512;
+        if (pread(pm, e, m * 8, (off_t)((a / VKFB_PG + i) * 8)) != (ssize_t)(m * 8)) return -1;
+        for (size_t j = 0; j < m; j++) c += (e[j] >> 62) != 0;
+        i += m;
+    }
+    return c;
+}
+// Read ahead (DM_MEM_FILEBACK_AHEAD): the parts of the file mapping [lo, hi) that are not in RAM asked for at once, before a reader faults on them. A fault reads one window
+// around it (128-512 KiB) and waits for it, one after another, and after 100 faults that missed the kernel reads single pages (mm/filemap.c MMAP_LOTSAMISS); MADV_WILLNEED
+// starts the reads and returns. One call reads at most the device's own request size, whatever its length (mm/readahead.c force_page_cache_ra), so it is made for each
+// 128 KiB chunk with a page missing. Changes no byte and no mapping. Returns the pages that were missing; *err: 0, or the errno of the call that failed (ENOMEM: a part of the
+// range is not mapped)
+static inline uint64_t vkfb_ahead(uintptr_t lo, uintptr_t hi, int *err) {
+    unsigned char vec[VKFR_BLOCK]; uint64_t miss = 0; *err = 0;
+    lo &= ~(uintptr_t)(VKFB_PG - 1); hi = (hi + VKFB_PG - 1) & ~(uintptr_t)(VKFB_PG - 1);
+    for (uintptr_t a = lo; a < hi;) {
+        uint32_t k = hi - a > (uintptr_t)VKFR_BLOCK * VKFB_PG ? VKFR_BLOCK : (uint32_t)((hi - a) / VKFB_PG), m = 0;
+        if (mincore((void *)a, (size_t)k * VKFB_PG, vec)) { *err = errno ? errno : EINVAL; return miss; }
+        uint32_t c = vkfr_chunks(vec, k, &m);
+        for (uint32_t p = 0; c; p += VKFR_CHUNK, c >>= 1) {
+            if (!(c & 1)) continue;
+            uint32_t q = k - p < VKFR_CHUNK ? k - p : VKFR_CHUNK;
+            if (madvise((void *)(a + (uintptr_t)p * VKFB_PG), (size_t)q * VKFB_PG, MADV_WILLNEED)) { *err = errno ? errno : EINVAL; return miss; }
+        }
+        miss += m; a += (uintptr_t)k * VKFB_PG;
+    }
+    return miss;
+}
 // The raw system calls (vka_mem.c defines mmap / mremap over them for its protection snapshot: the swap's own calls are not marked)
 static inline void *vkfb_mremap_to(void *from, size_t n, uintptr_t to) { long r = syscall(__NR_mremap, from, n, n, MREMAP_MAYMOVE | MREMAP_FIXED, to); return r == -1 ? MAP_FAILED : (void *)r; }
 static inline void *vkfb_mmap(void *a, size_t n, int flags, int fd, uint64_t off) {
@@ -103,7 +137,8 @@ static inline void vkfb_drop(int fd, uint64_t off, uint8_t *t, uint64_t a, uint6
 // 0 = the range is the file's now; else -errno and the range holds its bytes (anonymous, its old pages unless *lost_map)
 // The copies go to flash and out of RAM every VKFB_DROP bytes of the range (vkfb_drop): held until the move, they doubled the pool's RAM for the length of the copy, and a
 // 2.9 GB shader-code pool (Kirby and the Forgotten Land - Nintendo Switch 2 Edition) took the process from 5.7 GB to 7.4 GB, where Android's low-memory killer stopped it
-static inline int vkfb_to_file(int fd, uint64_t off, uintptr_t lo, size_t n, const vkfb_run *runs, int nruns, int pm, uint64_t *copied, int *lost_map) {
+// keep: what is left after the last whole VKFB_DROP bytes stays in the page cache and is not waited for (a pool its reader reads next: DM_MEM_FILEBACK_SHORT)
+static inline int vkfb_to_file(int fd, uint64_t off, uintptr_t lo, size_t n, const vkfb_run *runs, int nruns, int pm, int keep, uint64_t *copied, int *lost_map) {
     *copied = 0; *lost_map = 0;
     uint8_t *t = vkfb_mmap(NULL, n, MAP_SHARED, fd, off);
     if (t == MAP_FAILED) return -errno;
@@ -119,12 +154,13 @@ static inline int vkfb_to_file(int fd, uint64_t off, uintptr_t lo, size_t n, con
             if (held >= VKFB_DROP) { vkfb_drop(fd, off, t, from, at); from = at; held = 0; }
         }
     }
-    if (held) vkfb_drop(fd, off, t, from, at);
+    if (held && !keep) vkfb_drop(fd, off, t, from, at);
     return vkfb_move(t, lo, n, lost_map);
 }
 // The file's [off, off + n), mapped at [lo, lo + n), back to anonymous pages: the data extents' pages that are readable and not all zero. *copied: bytes copied.
-// 0 = anonymous now (the file's range is still allocated: the caller punches it); else -errno and the range stays the file's (unless *lost_map: anonymous with the bytes)
-static inline int vkfb_to_anon(int fd, uint64_t off, uintptr_t lo, size_t n, const vkfb_run *runs, int nruns, uint64_t *copied, int *lost_map) {
+// 0 = anonymous now (the file's range is still allocated: the caller punches it); else -errno and the range stays the file's (unless *lost_map: anonymous with the bytes).
+// ahead: each data extent is read ahead before it is copied (vkfb_ahead; a failure there changes nothing)
+static inline int vkfb_to_anon(int fd, uint64_t off, uintptr_t lo, size_t n, const vkfb_run *runs, int nruns, int ahead, uint64_t *copied, int *lost_map) {
     *copied = 0; *lost_map = 0;
     uint8_t *t = vkfb_mmap(NULL, n, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (t == MAP_FAILED) return -errno;
@@ -132,6 +168,7 @@ static inline int vkfb_to_anon(int fd, uint64_t off, uintptr_t lo, size_t n, con
         off_t d = lseek(fd, (off_t)o, SEEK_DATA);
         if (d < 0 || (uint64_t)d >= off + n) break;   // (ENXIO: no data past o)
         off_t h = lseek(fd, d, SEEK_HOLE); uint64_t he = h < 0 || (uint64_t)h > off + n ? off + n : (uint64_t)h;
+        if (ahead) { int e; (void)vkfb_ahead(lo + (uintptr_t)((uint64_t)d - off), lo + (uintptr_t)(he - off), &e); }
         for (uint64_t p = (uint64_t)d & ~(uint64_t)(VKFB_PG - 1); p < he; p += VKFB_PG) {
             uintptr_t a = lo + (p - off); int rd = 0;
             for (int i = 0; i < nruns && !rd; i++) rd = a >= runs[i].lo && a + VKFB_PG <= runs[i].hi;

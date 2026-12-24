@@ -2715,7 +2715,20 @@ static void upload(vka_img *im, const tex_t *t, VkCommandBuffer cb) {   // (call
     uint64_t t0 = now_ns(), nb = 0; upload_(im, t, cb, &nb);
     atomic_fetch_add_explicit(&g_up_ns, now_ns() - t0, memory_order_relaxed); atomic_fetch_add_explicit(&g_up_bytes, nb, memory_order_relaxed);
 }
+// The storage an upload is about to read, told to the kernel first (vka_mem.c vka_fb_ahead, DM_MEM_FILEBACK_AHEAD): the image's levels in each layer, without the finer ones a soft
+// texture leaves out (they are most of its bytes). Under 64 KiB one fault's own window covers it. Only a pool in a file is asked about; a copy of the storage never is one
+static void upload_ahead(const vka_img *im, const tex_t *t) {
+    const nvn_texdesc *d = &t->d; uint64_t ls = t->L.layer_size; uint32_t end = im->base + im->levels, nl = im->layers < t->L.layers ? im->layers : t->L.layers;
+    if (!t->mem || im->vpool || im->is_video || (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) || !nl) return;
+    uint64_t from = im->base ? nvn_tex_level_offset(d, im->base) : 0, to = end < (d->levels ? d->levels : 1) ? nvn_tex_level_offset(d, end) : ls;
+    if (to > ls) to = ls;
+    if (from >= to || (to - from) * nl < 65536) return;
+    uintptr_t a = (uintptr_t)t->mem;
+    if (nl == 1 || (!from && to == ls)) { vka_fb_ahead(a + from, a + ls * (nl - 1) + to); return; }
+    for (uint32_t ly = 0; ly < nl; ly++) vka_fb_ahead(a + ls * ly + from, a + ls * ly + to);
+}
 static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *nbytes) {
+    upload_ahead(im, t);
     if (!im->vpool && upload_async(im, t, cb, nbytes)) return;   // (DM_VK_UPLOAD_ASYNC: deswizzled on helper threads before the batch goes; 0 = not taken)
     if (!im->vpool && upload_mt(im, t, cb, nbytes)) return;   // (a sparse pool's storage is read through its page table below, never at its address)
     const nvn_texdesc *d = &t->d; const vka_fmt *f = &im->f;

@@ -2,7 +2,7 @@
 // File-backed guest ranges (dm/gfx/vk_android/vka_fileback.h; vka_mem.c "File-backed pools", DM_MEM_FILEBACK) on a real file in TMPDIR: an anonymous range moves to a
 // MAP_SHARED mapping of an unlinked sparse file with its bytes (untouched and all-zero pages stay holes), a writer that faults on the read-only range during the move
 // waits in the fault handler and its write lands in the new mapping, a write-protected page of the shared mapping (the dirty tracker's mprotect) faults and is written
-// after the handler opens it, a part taken by a placement is cut out and its file blocks punched, and the rest goes back to anonymous memory with its bytes;
+// after the handler opens it, a read ahead (vkfb_ahead) changes no byte, a part taken by a placement is cut out and its file blocks punched, and the rest goes back to anonymous memory with its bytes;
 // and the texture kind's smallest pool from MemTotal (vkfb_tex_floor_mb)
 #define _GNU_SOURCE 1
 #include "../../gfx/vk_android/vka_fileback.h"
@@ -39,9 +39,12 @@ int main(void) {
     int pm = open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC);
     g_lo = mmap(NULL, NP * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     CHECK(g_lo != MAP_FAILED, "map"); if (g_lo == MAP_FAILED) return 1;
+    CHECK(vkfb_count(-1, (uintptr_t)g_lo, NP) == -1, "no pagemap: not known");
     // pages: data in 0-9 and 20-29 and 40-49, a written page of zeros at 30, the rest never touched
     for (int p = 0; p < NP; p++) if (p < 10 || (p >= 20 && p < 30) || (p >= 40 && p < 50)) for (int i = 0; i < PG; i++) g_lo[p * PG + i] = pat(p, i);
     memset(g_lo + 30 * PG, 0, PG);
+    // (31 pages touched, the zeroed one among them; a kernel with transparent huge pages may give more)
+    if (pm >= 0) { int64_t c = vkfb_count(pm, (uintptr_t)g_lo, NP); CHECK(c >= 31 && c <= NP, "pages with data: %lld", (long long)c); }
     int err = 0, fd = vkfb_open(dir, &err);
     CHECK(fd >= 0, "unlinked file in %s: %s", dir, strerror(err)); if (fd < 0) return 1;
     uint64_t next = 0; int64_t off0 = vkfb_alloc(fd, &next, 3 * PG), off = vkfb_alloc(fd, &next, NP * PG);   // (a piece before it: offsets are the file's)
@@ -54,7 +57,7 @@ int main(void) {
     for (int i = 0; i < 2000 && !atomic_load(&g_faults); i++) usleep(100);   // (the writer is held in the handler)
     vkfb_run run = {(uintptr_t)g_lo, (uintptr_t)g_lo + NP * PG};
     uint64_t copied = 0; int lost = 0;
-    int r = vkfb_to_file(fd, (uint64_t)off, (uintptr_t)g_lo, NP * PG, &run, 1, pm, &copied, &lost);
+    int r = vkfb_to_file(fd, (uint64_t)off, (uintptr_t)g_lo, NP * PG, &run, 1, pm, 0, &copied, &lost);
     CHECK(r == 0 && !lost, "to file: %d lost %d", r, lost);
     CHECK(copied == 30 * PG, "copied %llu bytes, want 30 pages (zero and untouched pages skipped)", (unsigned long long)copied);
     mprotect(g_lo, NP * PG, PROT_READ | PROT_WRITE);   // (the moved mapping is read-write already; the caller puts the range's protections back)
@@ -91,11 +94,22 @@ int main(void) {
     CHECK(vkfb_tab_bytes(&tab) == (NP - 10) * PG, "pieces' bytes");
     disk = vkfb_disk(fd); CHECK(disk >= 21 * PG && disk <= disk1, "file blocks %lld after the punch (20 data pages + page 60; %lld before)", (long long)disk, (long long)disk1);
 
+    // read ahead (vkfb_ahead): a range written out and dropped from RAM is asked for; its bytes are the same and, once read, nothing is missing (how much was missing depends on the
+    // file system: tmpfs keeps its pages). A range with an unmapped page says ENOMEM
+    int ae = -1; msync(g_lo, NP * PG, MS_SYNC); madvise(g_lo, 20 * PG, MADV_DONTNEED); posix_fadvise(fd, off, 20 * PG, POSIX_FADV_DONTNEED);
+    uint64_t am = vkfb_ahead((uintptr_t)g_lo + 100, (uintptr_t)g_lo + 10 * PG - 5, &ae);
+    CHECK(ae == 0 && am <= 10, "read ahead: %llu pages, errno %d", (unsigned long long)am, ae);
+    same = 1; for (int p = 0; p < 10; p++) for (int i = 0; i < PG; i++) if (g_lo[p * PG + i] != (p == 5 && i == 100 ? 0xAB : pat(p, i))) same = 0;
+    CHECK(same, "bytes after the read ahead");
+    am = vkfb_ahead((uintptr_t)g_lo, (uintptr_t)g_lo + 10 * PG, &ae); CHECK(ae == 0 && am == 0, "all in RAM: %llu, errno %d", (unsigned long long)am, ae);
+    {   uint8_t *hole = mmap(NULL, 2 * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); munmap(hole + PG, PG);
+        (void)vkfb_ahead((uintptr_t)hole, (uintptr_t)hole + 2 * PG, &ae); CHECK(ae == ENOMEM, "a hole: errno %d", ae); munmap(hole, PG); }
+
     // back to anonymous memory, piece by piece (Finalize)
     uint64_t back = 0;
     for (int i = 0; i < tab.n; i++) {
         vkfb_run rr = {tab.p[i].lo, tab.p[i].hi}; uint64_t c = 0; int l = 0;
-        int rb = vkfb_to_anon(fd, tab.p[i].off, tab.p[i].lo, tab.p[i].hi - tab.p[i].lo, &rr, 1, &c, &l);
+        int rb = vkfb_to_anon(fd, tab.p[i].off, tab.p[i].lo, tab.p[i].hi - tab.p[i].lo, &rr, 1, 1, &c, &l);
         CHECK(rb == 0 && !l, "to anonymous: %d", rb); back += c;
         CHECK(vkfb_punch(fd, tab.p[i].off, tab.p[i].hi - tab.p[i].lo) == 0, "punch after");
     }

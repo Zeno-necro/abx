@@ -113,6 +113,7 @@ run: $(B)/t_language $(B)/t_motion $(B)/t_heap_size $(B)/t_touch $(B)/t_gesture 
 	$(B)/t_android_lessoften
 	$(B)/t_android_prime
 	$(B)/t_guest_bg
+	$(B)/t_android_fbrule
 	$(B)/t_mkw_detail
 	$(B)/t_dirty_hint
 	$(B)/t_android_auto
@@ -591,6 +592,10 @@ $(B)/t_android_prime: t_android_prime.c $(VKA)/vka_prime.h | $(B)
 run: $(B)/t_guest_bg
 $(B)/t_guest_bg: t_guest_bg.c ../guest_bg.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_guest_bg.c
+# File-backed pools: which pools stay in RAM and which chunks are read ahead (vka_fbrule.h; DM_MEM_FILEBACK_SHORT, DM_MEM_FILEBACK_AHEAD)
+run: $(B)/t_android_fbrule
+$(B)/t_android_fbrule: t_android_fbrule.c $(VKA)/vka_fbrule.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_fbrule.c
 # Mario Kart World's detail distance (../mkw_detail.h): the BYML floats of a SARC scaled in place, the stored zstd frame read back by the vendored decoder
 run: $(B)/t_mkw_detail
 $(B)/t_mkw_detail: t_mkw_detail.c ../mkw_detail.h | $(B)
@@ -626,7 +631,7 @@ fileback: $(B)/t_android_fileback
 ifeq ($(shell uname -s),Linux)
 run: fileback
 endif
-$(B)/t_android_fileback: t_android_fileback.c $(VKA)/vka_fileback.h | $(B)
+$(B)/t_android_fileback: t_android_fileback.c $(VKA)/vka_fileback.h $(VKA)/vka_fbrule.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_fileback.c -lpthread
 # Fixed maps in the guest block merge with their neighbours again (plat_guestmap.h; hle_svc.c guest_release, vka_mem.c sw_mmap_fixed). Linux only (the kernel's merge rules,
 # counted in /proc/self/maps): make guestmap, in `run` on a Linux host
@@ -660,6 +665,7 @@ $(B)/t_lsfg_order: t_lsfg_order.c $(VKA)/lsfg/lsfg_order.h | $(B)
 # The host tests above that build on Linux with clang alone and need no game (.github/workflows/build-apk.yml runs them for every APK; tests.yml runs all of them on macOS)
 LINUX_APK_T = t_android_gputag t_android_presentwait t_android_viewmemo t_android_keepdesc t_android_nice t_android_lessoften t_dirty_hint t_lsfg_pacer t_lsfg_order t_mkw_detail
 LINUX_APK_T = t_android_gputag t_android_presentwait t_android_viewmemo t_android_keepdesc t_android_nice t_android_prime t_guest_bg t_dirty_hint t_lsfg_pacer t_lsfg_order t_mkw_detail
+LINUX_APK_T = t_android_gputag t_android_presentwait t_android_viewmemo t_android_keepdesc t_android_nice t_android_fbrule t_dirty_hint t_lsfg_pacer t_lsfg_order t_mkw_detail
 .PHONY: apk-host-tests
 apk-host-tests: $(addprefix $(B)/,$(LINUX_APK_T))
 	for t in $(LINUX_APK_T); do $(B)/$$t || exit 1; done
