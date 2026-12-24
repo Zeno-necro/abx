@@ -481,8 +481,10 @@ static Result err_res(const char *op, const char *path) {
 // ---------- Mount ----------
 HLE_FORCE("_ZN2nn2fs22QueryMountRomCacheSizeEPm", "fsp-srv; rom reads the host directory directly, the cache gets only the minimum size", Result, h_fs_QueryRomCache, size_t *out) { *out = 0x1000; return RES_OK; }
 // DM_MKW_DETAIL (at start; Mario Kart World; mkw_detail.h): the game's own model and grass detail distances at a percent of theirs, for fewer triangles and draws. Unset: 100, or
-// with DM_PERF_EXP 50 (25 with the 480p preset). The file the game would read (a 480p overlay's, else the dump's) is rewritten at mount into <TMPDIR>/romfs_detail, which then comes
-// first among the overlay folders; nothing of the dump or the pack changes, and no new Prepare is needed. Any failure leaves the game its own file, with a line in the log
+// with DM_PERF_EXP 50 (25 with the 480p preset). DM_MKW_SUBVIEW: the models' distances in the small second view at a percent of the game's (100, or 50 with DM_PERF_EXP).
+// DM_MKW_LOAD=1: the models use the game's own steps for its heaviest courses everywhere (DM_PERF_EXP). DM_MKW_LIGHTS: the most point and spot lights, a percent (100).
+// The file the game would read (a 480p overlay's, else the dump's) is rewritten at every mount into <TMPDIR>/romfs_detail, so it always holds this start's settings; that folder then
+// comes first among the overlay folders. Nothing of the dump or the pack changes, and no new Prepare is needed. Any failure leaves the game its own file, with a line in the log
 #ifdef DM_NUP_ZSTD
 unsigned long long ZSTD_getFrameContentSize(const void *src, size_t n);
 #define MKW_DETAIL_FILE "System/GymlArchive/general_format.Product_180.sarc.zs"
@@ -519,22 +521,38 @@ static int detail_write(char *root, size_t rn, const uint8_t *d, size_t n) {
     if (!ok) unlink(t);
     return ok;
 }
+static void detail_say(const char *what, const char *s) {   // in pieces a log line holds, cut after a comma or a semicolon
+    while (*s) {
+        size_t k = strlen(s);
+        if (k > 900) { k = 900; while (k > 1 && s[k - 1] != ',' && s[k - 1] != ';') k--; if (k <= 1) k = 900; }
+        LOG("%s: %.*s", what, (int)k, s);
+        s += k; while (*s == ' ') s++;
+    }
+}
 static void detail_mount(const char *name) {
-    const char *ov = getenv("DM_ROMFS_OVERLAY"), *e = getenv("DM_MKW_DETAIL"), *x = getenv("DM_PERF_EXP"); size_t on = ov ? strlen(ov) : 0;
+    const char *ov = getenv("DM_ROMFS_OVERLAY"), *e = getenv("DM_MKW_DETAIL"), *x = getenv("DM_PERF_EXP"); size_t on = ov ? strlen(ov) : 0; int exp = x && atoi(x);
     // DM_MKW_LINES (the launcher, for the 480p preset when the pack has no overlay for it): the scene's height in lines, set in the same file
-    const char *le = getenv("DM_MKW_LINES"); int lines = le ? atoi(le) : 0; if (lines < 240 || lines > 1440) lines = 0;
-    int pct = mkw_detail_pick(e ? atoi(e) : 0, x && atoi(x), (lines && lines <= 480) || (on >= 4 && !strcmp(ov + on - 4, "/low")));
+    const char *le = getenv("DM_MKW_LINES"), *se = getenv("DM_MKW_SUBVIEW"), *oe = getenv("DM_MKW_LOAD"), *ge = getenv("DM_MKW_LIGHTS");
+    int lines = le ? atoi(le) : 0; if (lines < 240 || lines > 1440) lines = 0;
+    int pct = mkw_detail_pick(e ? atoi(e) : 0, exp, (lines && lines <= 480) || (on >= 4 && !strcmp(ov + on - 4, "/low")));
+    // The light counts keep the game's number under DM_PERF_EXP too: what they save is not known, and scenes with more lights than that would look different
+    mkw_want w = {.pct = pct, .lines = lines, .sub = mkw_lower_pick(se ? atoi(se) : 0, exp ? 50 : 100), .load = mkw_load_pick(oe, exp), .lights = mkw_lower_pick(ge ? atoi(ge) : 0, 100)};
     PATH_LOCK();
     mount_t *m = NULL; for (int i = 0; i < g_nmnt; i++) if (!strcmp(g_mnt[i].name, name)) { m = &g_mnt[i]; break; }
     if (!m || strstr(m->overlay, "/romfs_detail")) return;
-    size_t zn = 0; if (pct == 100 && !lines) return;
+    size_t zn = 0; if (w.pct == 100 && !w.lines && w.sub == 100 && !w.load && w.lights == 100) return;
     uint8_t *z = detail_read(m, &zn);
-    if (!z) { if (e || lines) LOG("[RED] detail distance / scene height (DM_MKW_DETAIL, DM_MKW_LINES) not applied: no %s in this game", MKW_DETAIL_FILE); return; }
-    unsigned long long n = ZSTD_getFrameContentSize(z, zn); uint8_t *d = NULL, *out = NULL; size_t sayn = 24 << 10; char *say = malloc(sayn), root[700], all[sizeof m->overlay]; int lod = 0, grass = 0, bad = 0, res = 0;
-    const char *why = NULL; if (say) say[0] = 0;
+    if (!z) {
+        if (e || lines || se || oe || ge) LOG("[RED] detail settings (DM_MKW_DETAIL, DM_MKW_LINES, DM_MKW_SUBVIEW, DM_MKW_LOAD, DM_MKW_LIGHTS) not applied: no %s in this game", MKW_DETAIL_FILE);
+        return;
+    }
+    unsigned long long n = ZSTD_getFrameContentSize(z, zn); uint8_t *d = NULL, *out = NULL; char root[700], all[sizeof m->overlay]; mkw_got g = {0};
+    mkw_text say[MKW_SAYS] = {[MKW_SAY_ALL] = {.n = 24 << 10}, [MKW_SAY_ONE] = {.n = 16 << 10}, [MKW_SAY_NAMES] = {.n = 4 << 10}};
+    for (int i = 0; i < MKW_SAYS; i++) if ((say[i].b = malloc(say[i].n))) say[i].b[0] = 0;
+    const char *why = NULL;
     if (!n || n > (128u << 20) || !(d = malloc((size_t)n))) why = "its frame names no usable size";
     else { size_t r = ZSTD_decompress(d, (size_t)n, z, zn); if (ZSTD_isError(r) || r != n) why = "it does not decompress"; }
-    if (!why && !mkw_detail_patch(d, (size_t)n, pct, lines, &lod, &grass, &bad, &res, say, say ? sayn : 0)) why = "it has none of the values this knows";
+    if (!why && !mkw_detail_patch(d, (size_t)n, &w, &g, say)) why = "it has none of the values this knows, or none that these settings change";
     if (!why && !(out = malloc(mkw_store_size((size_t)n)))) why = "out of memory";
     if (!why) {
         mkw_store(d, (size_t)n, out);
@@ -542,18 +560,27 @@ static void detail_mount(const char *name) {
         else if ((size_t)snprintf(all, sizeof all, "%s%s%s", root, m->overlay[0] ? ":" : "", m->overlay) >= sizeof all) why = "the overlay list is too long";
         else strlcpy(m->overlay, all, sizeof m->overlay);
     }
-    if (why) LOG("[RED] detail distance (DM_MKW_DETAIL) %d %%, scene height (DM_MKW_LINES) %d not applied: %s: %s", pct, lines, MKW_DETAIL_FILE, why);
+    if (why) LOG("[RED] detail distance (DM_MKW_DETAIL) %d %%, scene height (DM_MKW_LINES) %d, second view (DM_MKW_SUBVIEW) %d %%, load level (DM_MKW_LOAD) %d, lights (DM_MKW_LIGHTS) %d %% not applied: %s: %s",
+                 w.pct, w.lines, w.sub, w.load, w.lights, MKW_DETAIL_FILE, why);
     else {
-        LOG("detail distance (DM_MKW_DETAIL): models and grass at %d %% of the game's distances (%d model, %d grass values changed, %d left)", pct, lod, grass, bad);
-        if (lines) LOG("%sscene height (DM_MKW_LINES) %d lines: %s", res ? "" : "[RED] ", lines, res ? "set for this start, the pack has no overlay for it" : "not applied, the file's own heights are not the ones this knows");
-        for (const char *s = say ? say : ""; *s;) {   // in pieces a log line holds, cut after a comma or a semicolon
-            size_t k = strlen(s);
-            if (k > 900) { k = 900; while (k > 1 && s[k - 1] != ',' && s[k - 1] != ';') k--; if (k <= 1) k = 900; }
-            LOG("graphics config as the game has it: %.*s", (int)k, s);
-            s += k; while (*s == ' ') s++;
-        }
+        LOG("detail distance (DM_MKW_DETAIL): models and grass at %d %% of the game's distances (%d model, %d grass values changed, %d left)", w.pct, g.lod, g.grass, g.bad);
+        if (lines) LOG("%sscene height (DM_MKW_LINES) %d lines: %s", g.res ? "" : "[RED] ", lines, g.res ? "set for this start, the pack has no overlay for it" : "not applied, the file's own heights are not the ones this knows");
+        if (w.sub != 100) LOG("%ssecond view (DM_MKW_SUBVIEW): model distances at %d %% of the game's in the small second view (%d values in %d of %d LodInfo2GParam members changed, %d left)%s%s",
+                              g.sub ? "" : "[RED] ", w.sub, g.sub, g.sub_models, g.models, g.sub_left, g.sub ? ", such as " : "", g.sub_eg);
+        if (w.load) LOG("%sload level (DM_MKW_LOAD): models at the game's UltraHeavy step everywhere (%d values in %d tables of %d of %d LodInfo2GParam members changed, %d tables left)%s%s",
+                        g.load ? "" : "[RED] ", g.load, g.load_dicts, g.load_models, g.models, g.load_left, g.load ? ", such as " : "", g.load_eg);
+        if (w.lights != 100) LOG("%slights (DM_MKW_LIGHTS): the most point and spot lights at %d %% of the game's (%d values changed, %d left)%s%s",
+                                 g.lights ? "" : "[RED] ", w.lights, g.lights, g.lights_left, g.lights ? ", such as " : "", g.lights_eg);
     }
-    free(z); free(d); free(out); free(say);
+    // What the file holds, also when nothing was changed: the next setting is found in it
+    if (g.cut) LOG("[RED] detail settings: %d members of the file have more than %d tables, the rest of them was not read", g.cut, MKW_BUDGET);
+    if (say[MKW_SAY_ALL].b) detail_say("graphics config as the game has it", say[MKW_SAY_ALL].b);
+    if (say[MKW_SAY_ONE].b) detail_say("one ordinary model's LodInfo2GParam as the game has it", say[MKW_SAY_ONE].b);
+    if (say[MKW_SAY_NAMES].b && g.models) {
+        LOG("LodInfo2GParam members in the file: %d, the first %d named below", g.models, g.models < MKW_NAMES ? g.models : MKW_NAMES);
+        detail_say("LodInfo2GParam members", say[MKW_SAY_NAMES].b);
+    }
+    free(z); free(d); free(out); for (int i = 0; i < MKW_SAYS; i++) free(say[i].b);
 }
 #else
 static void detail_mount(const char *name) { (void)name; }
