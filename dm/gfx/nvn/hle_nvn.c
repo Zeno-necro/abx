@@ -1905,7 +1905,8 @@ NVN(nvnWindowInitialize, NVNboolean, NVNwindow *w, const NVNwindowBuilder *b) {
 }
 NVN(nvnWindowGetPresentInterval, int, const NVNwindow *w) { return ((const win_t *)w)->interval; }   // Link's Awakening reads it back every frame
 static _Atomic uintptr_t g_itv_thr;   // the thread that last set the present interval
-int nvn_itv_thread(void);
+int nvn_itv_thread(void); int nvn_itv_known(void);
+int nvn_itv_known(void) { return atomic_load_explicit(&g_itv_thr, memory_order_relaxed) != 0; }
 int nvn_itv_thread(void) { return atomic_load_explicit(&g_itv_thr, memory_order_relaxed) == (uintptr_t)pthread_self(); }   // hle_fpslock.c dm_fps_tick_read
 NVN(nvnWindowSetPresentInterval, void, NVNwindow *w, int v) {
     atomic_store_explicit(&g_itv_thr, (uintptr_t)pthread_self(), memory_order_relaxed);

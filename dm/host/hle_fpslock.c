@@ -796,6 +796,8 @@ static int steps_owed(double v, int ran, int base, int most, double *owed) {
 static _Atomic int g_catch_itv;   // the most vsyncs a frame is held while the catch-up is on (0: off)
 int dm_fps_steps_itv(int itv) { int m = atomic_load_explicit(&g_catch_itv, memory_order_relaxed); return m && itv > m ? m : itv; }
 __attribute__((weak)) int nvn_itv_thread(void) { return 1; }   // hle_nvn.c: 1 = this thread is the one that last set the present interval (the unit tests have no window)
+__attribute__((weak)) int nvn_itv_known(void) { return 1; }   // whether any thread has set it yet
+static pthread_mutex_t g_steps_mu = PTHREAD_MUTEX_INITIALIZER;   // reading the mode, deciding and writing it: steps_tick (the presenting thread) and steps_frame (the framework's)
 // Published by steps_tick at each present: the framework, its fields, and the steps the cap runs (0: no catch-up now). g_catch_held: the mode in is steps_frame's
 static _Atomic uint64_t g_catch_fw; static _Atomic uint32_t g_catch_mode, g_catch_count; static _Atomic int g_catch_base, g_catch_held;
 enum { SITE_LEARN, SITE_FOUND, SITE_NONE }; static _Atomic int g_catch_site;
@@ -808,6 +810,8 @@ static void steps_frame(uint64_t fw) {   // between two frames of the framework:
     double v = last ? (double)(now - last) * 60e-9 : 0; int first = !last, most = catch_most(), base = atomic_load(&g_catch_base), held = atomic_load(&g_catch_held), n = 0; last = now;
     if (!base || first) owed = 0; else n = steps_owed(v, cnt, base, most, &owed);
     int32_t *mode = (int32_t *)(uintptr_t)(fw + mo), *count = (int32_t *)(uintptr_t)(fw + co);
+    pthread_mutex_lock(&g_steps_mu);
+    if (!rd(fw + mo, &cur, sizeof cur)) n = 0;   // (steps_tick may have written it since)
     if (n) {
         if (!held || cur != STEPS_HOLD) saved = cur;   // the mode to give back: the one before, or one the game set meanwhile
         atomic_store(&g_catch_held, 1);
@@ -820,6 +824,7 @@ static void steps_frame(uint64_t fw) {   // between two frames of the framework:
         }
         atomic_store(&g_catch_held, 0);
     }
+    pthread_mutex_unlock(&g_steps_mu);
     if (first || v > 15) { since = now; frames = steps = extra = 0; return; }   // a load is not the game's speed
     frames++; steps += (uint32_t)(cnt > 0 && cnt <= CATCH_MAX ? cnt : 0); extra += n != 0;
     if (frames >= 600) {
@@ -844,7 +849,7 @@ void dm_fps_tick_read(uint64_t t, const uint64_t *regs) {
             for (int i = 0; i < g_nmod; i++) if (site.k[0] >= (uint64_t)(uintptr_t)g_mod[i].base && (!m || g_mod[i].base > m->base)) m = &g_mod[i];
             LOG("main: the frame function's own read of the system counter found (%s+%#llx): time owed is run between frames (DM_FPS_CATCHUP)", m ? m->name : "?", m ? (unsigned long long)(site.k[0] - (uint64_t)(uintptr_t)m->base) : 0ull);
         }
-    } else if (st == SITE_FOUND && was_site && !hit && ++miss >= 3) { atomic_store(&g_catch_site, SITE_NONE); LOG("main: the counter read is not the frame's start any more (DM_FPS_CATCHUP)"); return; }
+    } else if (st == SITE_FOUND && was_site && (miss = hit ? 0 : miss + 1) >= 3) { atomic_store(&g_catch_site, SITE_NONE); LOG("main: the counter read is not the frame's start any more (DM_FPS_CATCHUP)"); return; }
     uint64_t f[2] = {0}; was.t = t; was.k[0] = was.k[1] = was.k[2] = 0; was_site = 0;
     if (!rd(regs[99], f, sizeof f)) return;
     was.k[0] = f[1];
@@ -859,7 +864,7 @@ static void steps_publish(const lock_t *L, uint64_t obj, int n, int own) {   // 
     atomic_store(&g_catch_mode, L->scale); atomic_store(&g_catch_count, L->field); atomic_store(&g_catch_base, base); atomic_store(&g_catch_fw, obj);
     static int direct = -1; if (direct < 0) { const char *x = getenv("DM_PERF_EXP"); direct = x && atoi(x) > 0; }
     int e = SITE_LEARN;
-    if (atomic_load(&g_catch_site) == SITE_LEARN && ++tries >= 900 && atomic_compare_exchange_strong(&g_catch_site, &e, SITE_NONE))
+    if (atomic_load(&g_catch_site) == SITE_LEARN && nvn_itv_known() && ++tries >= 900 && atomic_compare_exchange_strong(&g_catch_site, &e, SITE_NONE))
         LOG("main: the frame function's own read of the system counter not found in 900 frames: %s (DM_FPS_CATCHUP)", direct ? "time owed is run from the present" : "time owed is not run, late frames slow the game");
     int st = atomic_load(&g_catch_site), on = base && (st == SITE_FOUND || (st == SITE_NONE && direct));
     atomic_store_explicit(&g_catch_itv, on ? (base > 2 ? base : 2) : 0, memory_order_relaxed);
@@ -868,12 +873,9 @@ static void steps_publish(const lock_t *L, uint64_t obj, int n, int own) {   // 
         else if (atomic_load(&g_catch_held)) { atomic_store(&g_catch_base, 0); steps_frame(obj); }   // give the mode back
     }
 }
-static void steps_tick(const lock_t *L, int r, int target, const char *src) {
-    uint64_t obj = row_obj(L); int32_t cur, cnt; int held = atomic_load(&g_catch_held);
-    if (!obj || !rd(obj + L->scale, &cur, sizeof cur) || !rd(obj + L->field, &cnt, sizeof cnt)) return;   // not made yet
-    int c = steps_cap(target), n = c ? 60 / c : 1, want = n == 2 ? 2 : STEPS_HOLD;
+static void steps_apply(const lock_t *L, int r, uint64_t obj, int32_t cur, int32_t cnt, int c, int n, int target, const char *src) {   // under g_steps_mu
+    int want = n == 2 ? 2 : STEPS_HOLD;
     int32_t *mode = (int32_t *)(uintptr_t)(obj + L->scale), *count = (int32_t *)(uintptr_t)(obj + L->field);
-    if ((held || atomic_load(&g_catch_held)) && cur == STEPS_HOLD) { steps_publish(L, obj, n, g_st[r].game); return; }   // a frame running time owed: steps_frame gives the mode back
     if (g_st[r].ours && cur != g_st[r].mine) g_st[r].ours = 0;   // the game set its own since (a scene's setup): that is the one to give back
     if (!g_st[r].ours) g_st[r].game = cur;
     if (n <= 1) want = hold60_on() && g_st[r].game == 0 ? 1 : -1;   // 60 or no cap: the game's own mode, or one step a frame where its own is 0 (Hold 60 fps)
@@ -887,7 +889,14 @@ static void steps_tick(const lock_t *L, int r, int target, const char *src) {
         dm_guest_write_prepare(mode, sizeof *mode); __atomic_store_n(mode, g_st[r].game, __ATOMIC_RELAXED); g_st[r].ours = 0;
         if (g_st[r].nlog < 16) { g_st[r].nlog++; LOG("main: %s back to the game's own mode %d (%s)", L->what, g_st[r].game, src); }
     }
-    steps_publish(L, obj, n, g_st[r].game);
+}
+static void steps_tick(const lock_t *L, int r, int target, const char *src) {
+    uint64_t obj = row_obj(L); int32_t cur, cnt; int c = steps_cap(target), n = c ? 60 / c : 1;
+    pthread_mutex_lock(&g_steps_mu);
+    int ok = obj && rd(obj + L->scale, &cur, sizeof cur) && rd(obj + L->field, &cnt, sizeof cnt);   // not made yet otherwise
+    if (ok && !(atomic_load(&g_catch_held) && cur == STEPS_HOLD)) steps_apply(L, r, obj, cur, cnt, c, n, target, src);   // (held: a frame running time owed, steps_frame gives the mode back)
+    pthread_mutex_unlock(&g_steps_mu);
+    if (ok) steps_publish(L, obj, n, g_st[r].game);
 }
 
 void dm_fps_lock_tick(void) {
