@@ -363,7 +363,64 @@ static void steps_check(int which) {
     munmap(base, len);
 }
 
+// The time a frame owes (steps_owed): game time follows the wall time from the cap down to the most steps, a steady cap runs no extra step, a pause is not owed
+static double run_owed(double v, int base, int most, int frames, int *extras) {   // the share of full speed at v steps of wall time a frame
+    double owed = 0, ran = 0; int next = base; *extras = 0;
+    for (int i = 0; i < frames; i++) { ran += next; int s = steps_owed(v, next, base, most, &owed); *extras += s != 0; next = s ? s : base; }
+    return ran / (v * frames);
+}
+static void owed_check(void) {
+    int x; double o = 0;
+    assert(fabs(run_owed(2.0, 2, 4, 600, &x) - 1) < 1e-9 && x == 0);            // a steady 30: no extra step
+    assert(fabs(run_owed(60 / 27.0, 2, 3, 600, &x) - 1) < 0.01 && x > 0);       // 27 fps at a 30 cap: full speed
+    assert(fabs(run_owed(60 / 17.0, 2, 4, 600, &x) - 1) < 0.01);                // 17 fps with up to 4 steps: full speed
+    assert(fabs(run_owed(60 / 17.0, 2, 3, 600, &x) - 0.85) < 0.01);             // and 85 % with 3
+    assert(fabs(run_owed(60 / 10.0, 2, 4, 600, &x) - 4 / 6.0) < 0.01);          // slower than the most steps: slow, as before
+    for (int i = 0; i < 600; i++) assert(!steps_owed(i & 1 ? 2.4 : 1.6, 2, 2, 4, &o));   // uneven frames at the cap's rate
+    o = 0; assert(!steps_owed(60, 2, 2, 4, &o) && o == 0);                      // a load
+    o = 0; assert(steps_owed(3.2, 2, 2, 4, &o) == 3 && !steps_owed(2, 3, 2, 4, &o));   // one late frame: one frame of 3 steps, then the cap's 2
+    o = 0; for (int i = 0; i < 60; i++) assert(!steps_owed(1.4, 1, 1, 4, &o)); assert(o <= 1);   // no cap, above 30 fps: the game's own pick
+    o = 0; assert(!steps_owed(2.6, 2, 1, 4, &o) && steps_owed(2.6, 2, 1, 4, &o) == 3);           // no cap, below 30
+    o = 0; assert(!steps_owed(3, 9, 2, 4, &o));                                 // a count that is not one of ours
+    assert(dm_fps_steps_itv(3) == 3);                                           // off: the game's interval
+}
+// The same through the framework's fields: the frame function's counter read is found by its value, and a frame that came late runs 3 or 4 steps through the mode that keeps the count
+static uint64_t g_now = 1000;
+static void tick_from(uint64_t lr, uint64_t up, uint64_t *keep) {   // a counter read from lr, called from up; keep: where the guest stores the value
+    uint64_t chain[4] = {0, 0x3000, 0, 0}, frame[2] = {(uint64_t)(uintptr_t)chain, up}, pushed[2] = {(uint64_t)(uintptr_t)frame, lr}, regs[100] = {0};
+    regs[99] = (uint64_t)(uintptr_t)pushed; g_now += 7; dm_fps_tick_read(g_now, regs); if (keep) *keep = g_now;
+}
+static void catch_check(int which) {   // 0: found, 1: never found, 2: never found with DM_PERF_EXP, 3: found, the 20 fps cap
+    size_t len = 0x200000; uint8_t *base = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0); assert(base != MAP_FAILED);
+    g_nmod = 1; strcpy(g_mod[0].name, "main"); g_mod[0].base = base; strcpy(g_mod[0].build_id, "5eb5eb5eb5eb5eb5eb5eb5eb5eb5eb5e");
+    static uint8_t holder[0x10]; static _Alignas(8) uint8_t fw[0x300]; int32_t *mode = (int32_t *)(fw + 0x210), *count = (int32_t *)(fw + 0x214); uint64_t *f0 = (uint64_t *)(fw + 0xf0), other = 0;
+    int n = which == 3 ? 3 : 2, m = which == 3 ? STEPS_HOLD : 2;
+    unsetenv("DM_FPS_LIMIT"); setenv("DM_FPS_TARGET", which == 3 ? "20" : "30", 1); setenv("DM_FPS_CATCHUP", "4", 1); if (which == 2) setenv("DM_PERF_EXP", "1", 1); else unsetenv("DM_PERF_EXP");
+    *(uintptr_t *)(base + 0x100000) = (uintptr_t)holder; *(uintptr_t *)(holder + 8) = (uintptr_t)fw; *mode = 0; *count = n;
+    if (which == 1 || which == 2) {
+        for (int i = 0; i < 899; i++) { dm_fps_lock_tick(); tick_from(0x1000, 0x2000, &other); }
+        assert(g_catch_site == SITE_LEARN && dm_fps_steps_itv(4) == 4); dm_fps_lock_tick(); assert(g_catch_site == SITE_NONE);
+        dm_fps_lock_tick(); usleep(120000); dm_fps_lock_tick(); assert(which == 1 ? *mode == 2 && *count == 2 : *mode == STEPS_HOLD && *count >= 3);
+        *f0 = 1; dm_fps_lock_tick(); dm_fps_lock_tick(); assert(*mode == 2); munmap(base, len); return;
+    }
+    dm_fps_lock_tick(); assert(*mode == m && *count == n);
+    for (int i = 0; i < 20; i++) { tick_from(0x1000, 0x2000, f0); tick_from(0x1000, 0x2100, &other); tick_from(0x1100, 0x2000, NULL); *count = n; dm_fps_lock_tick(); }   // the same helper from another caller is not the frame's
+    assert(g_catch_site == SITE_FOUND && *mode == m && *count == n && dm_fps_steps_itv(4) == n && dm_fps_steps_itv(1) == 1);
+    usleep(120000); tick_from(0x1000, 0x2100, &other); assert(*count == n && *mode == m);   // not between frames: nothing written
+    tick_from(0x1000, 0x2000, f0); assert(*mode == STEPS_HOLD && *count > n && *count <= 4);   // 120 ms: 7.2 steps passed, n ran
+    dm_fps_lock_tick(); assert(*mode == STEPS_HOLD && *count > n);   // the present leaves it
+    tick_from(0x1000, 0x2000, f0); tick_from(0x1000, 0x2000, f0); assert(*mode == m && (which != 3 || *count == 3));   // nothing owed any more
+    *count = n; dm_fps_lock_tick(); assert(*mode == m && *count == n);
+    dm_fps_target_set(60, "test"); dm_fps_lock_tick(); assert(*mode == 0);   // the game's own mode still comes back
+    for (int i = 0; i < 3; i++) { tick_from(0x1000, 0x2000, &other); tick_from(0x1100, 0x2000, NULL); }
+    assert(g_catch_site == SITE_NONE);   // the value is not kept there any more: off
+    munmap(base, len);
+}
+
 int main(void) {
+    owed_check();
+    for (int i = 0; i < 4; i++) { pid_t p = fork(); assert(p >= 0); if (!p) { catch_check(i); _exit(0); } int status; assert(waitpid(p, &status, 0) == p); assert(WIFEXITED(status) && WEXITSTATUS(status) == 0); }
+    setenv("DM_FPS_CATCHUP", "0", 1);   // the checks below count writes, however long a tick takes
     for (int i = 0; i < 3; i++) { pid_t p = fork(); assert(p >= 0); if (!p) { steps_check(i); _exit(0); } int status; assert(waitpid(p, &status, 0) == p); assert(WIFEXITED(status) && WEXITSTATUS(status) == 0); }
     sead_rate_check();
     { pid_t p = fork(); assert(p >= 0); if (!p) { step_check(); _exit(0); } int status; assert(waitpid(p, &status, 0) == p); assert(WIFEXITED(status) && WEXITSTATUS(status) == 0); }

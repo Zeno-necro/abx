@@ -119,7 +119,7 @@ static void report(void) {
             typeof(p[0]) x = p[a]; p[a] = p[top]; p[top] = x;
             VLOG("pass census: %s: %d passes, %u draws (%u of at most 192 vertices or indices), %.2f ms", p[a].d, p[a].n, p[a].dr, p[a].tiny, p[a].ms);
         }
-        if (g_cen_n == 1 && g_frame == g_cen_arm)   // once: the passes and dispatches in order
+        if (g_frame == g_cen_arm)   // each census frame (three a run): the passes and dispatches in order
             for (int k = 0; k < ns; k++) { const gp_mark *m = &g_m[s[k].i]; if (m->desc[0] || m->w.nc)
                 VLOG("pass order: #%d %s, %u draws, %u dispatches, %.3f ms", s[k].i, m->desc[0] ? m->desc : "(no pass)", m->w.nv + m->w.nm, m->w.nc, s[k].ms); }
     }

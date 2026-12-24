@@ -110,6 +110,8 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr);   // hle_svc
 // The suspend gate is hle_os.c's (dm_guest_suspend); units linked without it (host unit tests) take this one, which never suspends
 __attribute__((weak)) void dm_guest_suspend_wait(void) {}
 
+__attribute__((weak)) void dm_fps_tick_read(uint64_t t, const uint64_t *regs) { (void)t; (void)regs; }   // hle_fpslock.c: a framework's frame start (time owed)
+
 uint64_t gate_dispatch(uint64_t ret_addr, uint64_t *regs) {
     for (unsigned i = gate_h(ret_addr);; i = (i + 1) & ((1u << GATE_BITS) - 1)) {
         const gate_t *g = &g_gate[i];
@@ -117,6 +119,7 @@ uint64_t gate_dispatch(uint64_t ret_addr, uint64_t *regs) {
             case G_CNTPCT: case G_CNTVCT: {
                 guest_clock_read_wait();
                 uint64_t t = guest_ticks();    // the system counter (19.2 / 31.25 MHz); original instruction mrs xN, cntpct_el0, arg = N
+                dm_fps_tick_read(t, regs);
                 regs[g->arg] = t;
                 return t;
             }

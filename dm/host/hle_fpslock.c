@@ -762,11 +762,118 @@ static int hold60_on(void) {
 int dm_fps_hold60(void) { return PLAT_ANDROID && hold60_on(); }
 static struct { int32_t game, mine; uint8_t ours; int nlog; } g_st[NROWS];   // ours: the mode in is the host's (mine); game: the game's own, given back
 static int steps_cap(int target) { int c = limit_step(target), l = limit_step(limit_raw()); return l && (!c || l < c) ? l : c; }
+// The time a frame owes (DM_FPS_CATCHUP, Android). The steps a frame are right only while the frames keep the cap: at 2 steps a frame Mario Kart World ran at 26-30 fps on an AYN Thor
+// (88-100 % of its speed) and at 15-18 fps on a Galaxy S10 (50-60 %), and frame generation, which shows more frames of the same game time, cannot bring it back. So the wall time
+// between presents is counted in 1/60 s, less the steps the frame ran, and a whole step owed is run with the next frame, through the mode that keeps the host's count (STEPS_HOLD).
+// Every step stays 1/60 s. The game sets its present interval to the count, which would hold the longer frame longer and never catch up: presentation keeps the cap's interval
+// (dm_fps_steps_itv). A pause (a load, over 0.25 s) is not owed. The value is the most steps a frame: 3 (full speed down to 20 fps, a count the 20 fps cap runs all the time), or 4
+// with DM_PERF_EXP (down to 15 fps).
+// Where: every update loops over the count, on the framework's main thread, while another thread presents the frame before (Mario Kart World's log: the presenting thread waits for
+// the main thread each frame), so a count written at a present could change in the middle of a frame's updates. The frame function reads the system counter once after its waits and
+// keeps the value as the frame's start (+0xf0): the updates are done and the next pick has not run. That read reaches the host (hle.c gate_dispatch), and is found by its value: the
+// counter read whose value the field then holds, by its return addresses, eight frames in a row. Not found, or no longer right: with DM_PERF_EXP the present writes the count after
+// all, otherwise the catch-up is off; the log says which
+#define CATCH_MAX 4
+static int catch_most(void) {
+    static int m = -1;
+    if (m < 0) { const char *e = getenv("DM_FPS_CATCHUP"), *x = getenv("DM_PERF_EXP"); m = !(PLAT_ANDROID || DM_TEST_PIN) ? 0 : e ? atoi(e) : x && atoi(x) > 0 ? CATCH_MAX : 3; m = m < 2 ? 0 : m > CATCH_MAX ? CATCH_MAX : m; }
+    return m;
+}
+// v: the time since the last present in steps; ran: the steps that frame ran; base: the steps a frame the cap (or the game's own 30 fps form) runs, 1 where the game picks 1 or 2
+// itself. The steps of the next frame when it is more than the base (or than the game's own 2), else 0. owed: carried from frame to frame
+static int steps_owed(double v, int ran, int base, int most, double *owed) {
+    if (v > 15 || ran < 1 || ran > CATCH_MAX) { *owed = 0; return 0; }
+    *owed += v - ran;
+    if (*owed < -1) *owed = -1; else if (*owed > 3) *owed = 3;
+    if (base == 1) {   // the game's own pick runs 2 steps by itself: only a frame that took longer than those is caught up, and an older debt is not kept for it
+        if (v < 2.1) { if (*owed > 1) *owed = 1; return 0; }
+        base = 2;
+    }
+    int n = base + (*owed >= 1 ? (int)*owed : 0);
+    if (n > most) n = most;
+    return n > base ? n : 0;
+}
+static _Atomic int g_catch_itv;   // the most vsyncs a frame is held while the catch-up is on (0: off)
+int dm_fps_steps_itv(int itv) { int m = atomic_load_explicit(&g_catch_itv, memory_order_relaxed); return m && itv > m ? m : itv; }
+__attribute__((weak)) int nvn_itv_thread(void) { return 1; }   // hle_nvn.c: 1 = this thread is the one that last set the present interval (the unit tests have no window)
+// Published by steps_tick at each present: the framework, its fields, and the steps the cap runs (0: no catch-up now). g_catch_held: the mode in is steps_frame's
+static _Atomic uint64_t g_catch_fw; static _Atomic uint32_t g_catch_mode, g_catch_count; static _Atomic int g_catch_base, g_catch_held;
+enum { SITE_LEARN, SITE_FOUND, SITE_NONE }; static _Atomic int g_catch_site;
+#define FRAME_START(mode) ((mode) - 0x120)   // Mario Kart World 1.8.0: the mode at +0x210, the frame's start at +0xf0
+static void steps_frame(uint64_t fw) {   // between two frames of the framework: the steps of the next one
+    static uint64_t last, since; static double owed; static uint32_t frames, steps, extra; static int32_t saved;
+    uint32_t mo = atomic_load(&g_catch_mode), co = atomic_load(&g_catch_count); int32_t cur, cnt;
+    if (!rd(fw + mo, &cur, sizeof cur) || !rd(fw + co, &cnt, sizeof cnt)) return;
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); uint64_t now = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+    double v = last ? (double)(now - last) * 60e-9 : 0; int first = !last, most = catch_most(), base = atomic_load(&g_catch_base), held = atomic_load(&g_catch_held), n = 0; last = now;
+    if (!base || first) owed = 0; else n = steps_owed(v, cnt, base, most, &owed);
+    int32_t *mode = (int32_t *)(uintptr_t)(fw + mo), *count = (int32_t *)(uintptr_t)(fw + co);
+    if (n) {
+        if (!held || cur != STEPS_HOLD) saved = cur;   // the mode to give back: the one before, or one the game set meanwhile
+        atomic_store(&g_catch_held, 1);
+        dm_guest_write_prepare(count, sizeof *count); __atomic_store_n(count, n, __ATOMIC_RELAXED);   // the count before the mode that keeps it
+        dm_guest_write_prepare(mode, sizeof *mode); __atomic_store_n(mode, STEPS_HOLD, __ATOMIC_RELEASE);
+    } else if (held) {
+        if (cur == STEPS_HOLD) {
+            if (saved == STEPS_HOLD) { dm_guest_write_prepare(count, sizeof *count); __atomic_store_n(count, STEPS_MAX, __ATOMIC_RELAXED); }   // the 20 fps cap's own 3
+            else { dm_guest_write_prepare(mode, sizeof *mode); __atomic_store_n(mode, saved, __ATOMIC_RELAXED); }
+        }
+        atomic_store(&g_catch_held, 0);
+    }
+    if (first || v > 15) { since = now; frames = steps = extra = 0; return; }   // a load is not the game's speed
+    frames++; steps += (uint32_t)(cnt > 0 && cnt <= CATCH_MAX ? cnt : 0); extra += n != 0;
+    if (frames >= 600) {
+        double t = (double)(now - since) * 1e-9;
+        LOG("main: game speed %.0f %% over %u frames (%.1f fps, %.2f steps of 1/60 s a frame); %u frames ran more steps for time owed (DM_FPS_CATCHUP, at most %d a frame%s)", t > 0 ? steps / 60.0 / t * 100 : 0, frames,
+            t > 0 ? frames / t : 0, (double)steps / frames, extra, most, base ? "" : "; off now");
+        since = now; frames = steps = extra = 0;
+    }
+}
+// A guest read of the system counter that returned t (hle.c gate_dispatch; regs: the gate's frame, entry.S: the guest's sp at the gate at +792, its x29 and x30 pushed there)
+void dm_fps_tick_read(uint64_t t, const uint64_t *regs) {
+    uint64_t fw = atomic_load_explicit(&g_catch_fw, memory_order_relaxed), f0;
+    if (!fw || atomic_load_explicit(&g_catch_site, memory_order_relaxed) == SITE_NONE || !nvn_itv_thread()) return;
+    static struct { uint64_t t, k[3]; } was, site; static int hits, miss, was_site;   // the framework's thread only
+    if (!rd(fw + FRAME_START(atomic_load(&g_catch_mode)), &f0, sizeof f0)) return;
+    int st = atomic_load(&g_catch_site), hit = was.t && f0 == was.t;
+    if (st == SITE_LEARN && hit) {
+        if (hits && !memcmp(site.k, was.k, sizeof site.k)) hits++; else { site = was; hits = 1; }
+        int e = SITE_LEARN;
+        if (hits >= 8 && atomic_compare_exchange_strong(&g_catch_site, &e, SITE_FOUND)) {
+            st = SITE_FOUND; const module_t *m = NULL;
+            for (int i = 0; i < g_nmod; i++) if (site.k[0] >= (uint64_t)(uintptr_t)g_mod[i].base && (!m || g_mod[i].base > m->base)) m = &g_mod[i];
+            LOG("main: the frame function's own read of the system counter found (%s+%#llx): time owed is run between frames (DM_FPS_CATCHUP)", m ? m->name : "?", m ? (unsigned long long)(site.k[0] - (uint64_t)(uintptr_t)m->base) : 0ull);
+        }
+    } else if (st == SITE_FOUND && was_site && !hit && ++miss >= 3) { atomic_store(&g_catch_site, SITE_NONE); LOG("main: the counter read is not the frame's start any more (DM_FPS_CATCHUP)"); return; }
+    uint64_t f[2] = {0}; was.t = t; was.k[0] = was.k[1] = was.k[2] = 0; was_site = 0;
+    if (!rd(regs[99], f, sizeof f)) return;
+    was.k[0] = f[1];
+    if (st == SITE_FOUND && f[1] != site.k[0]) return;
+    for (int i = 1; i < 3; i++) { if ((f[0] & 7) || !rd(f[0], f, sizeof f)) break; was.k[i] = f[1]; }   // the frames above it: a tick helper has many callers
+    if (st == SITE_FOUND && !memcmp(site.k, was.k, sizeof site.k)) { was_site = 1; steps_frame(fw); }
+}
+static void steps_publish(const lock_t *L, uint64_t obj, int n, int own) {   // at each present
+    static uint32_t tries; int most = catch_most(), base = n == 1 && own == 2 ? 2 : n;
+    if (!most) return;
+    if (n == 1 && own == 0 && hold60_on()) base = 0;   // Hold 60 fps: one step a frame is what the player asked for
+    atomic_store(&g_catch_mode, L->scale); atomic_store(&g_catch_count, L->field); atomic_store(&g_catch_base, base); atomic_store(&g_catch_fw, obj);
+    static int direct = -1; if (direct < 0) { const char *x = getenv("DM_PERF_EXP"); direct = x && atoi(x) > 0; }
+    int e = SITE_LEARN;
+    if (atomic_load(&g_catch_site) == SITE_LEARN && ++tries >= 900 && atomic_compare_exchange_strong(&g_catch_site, &e, SITE_NONE))
+        LOG("main: the frame function's own read of the system counter not found in 900 frames: %s (DM_FPS_CATCHUP)", direct ? "time owed is run from the present" : "time owed is not run, late frames slow the game");
+    int st = atomic_load(&g_catch_site), on = base && (st == SITE_FOUND || (st == SITE_NONE && direct));
+    atomic_store_explicit(&g_catch_itv, on ? (base > 2 ? base : 2) : 0, memory_order_relaxed);
+    if (st == SITE_NONE) {
+        if (direct) steps_frame(obj);
+        else if (atomic_load(&g_catch_held)) { atomic_store(&g_catch_base, 0); steps_frame(obj); }   // give the mode back
+    }
+}
 static void steps_tick(const lock_t *L, int r, int target, const char *src) {
-    uint64_t obj = row_obj(L); int32_t cur, cnt;
+    uint64_t obj = row_obj(L); int32_t cur, cnt; int held = atomic_load(&g_catch_held);
     if (!obj || !rd(obj + L->scale, &cur, sizeof cur) || !rd(obj + L->field, &cnt, sizeof cnt)) return;   // not made yet
     int c = steps_cap(target), n = c ? 60 / c : 1, want = n == 2 ? 2 : STEPS_HOLD;
     int32_t *mode = (int32_t *)(uintptr_t)(obj + L->scale), *count = (int32_t *)(uintptr_t)(obj + L->field);
+    if ((held || atomic_load(&g_catch_held)) && cur == STEPS_HOLD) { steps_publish(L, obj, n, g_st[r].game); return; }   // a frame running time owed: steps_frame gives the mode back
     if (g_st[r].ours && cur != g_st[r].mine) g_st[r].ours = 0;   // the game set its own since (a scene's setup): that is the one to give back
     if (!g_st[r].ours) g_st[r].game = cur;
     if (n <= 1) want = hold60_on() && g_st[r].game == 0 ? 1 : -1;   // 60 or no cap: the game's own mode, or one step a frame where its own is 0 (Hold 60 fps)
@@ -780,6 +887,7 @@ static void steps_tick(const lock_t *L, int r, int target, const char *src) {
         dm_guest_write_prepare(mode, sizeof *mode); __atomic_store_n(mode, g_st[r].game, __ATOMIC_RELAXED); g_st[r].ours = 0;
         if (g_st[r].nlog < 16) { g_st[r].nlog++; LOG("main: %s back to the game's own mode %d (%s)", L->what, g_st[r].game, src); }
     }
+    steps_publish(L, obj, n, g_st[r].game);
 }
 
 void dm_fps_lock_tick(void) {

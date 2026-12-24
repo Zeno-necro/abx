@@ -75,6 +75,7 @@ DM_FIXED_TIME	developer	Game			text			both
 DM_FONT_DIR	developer	Diagnostics			text			both							
 DM_FORCE_STRICT	developer	Diagnostics			text			both							
 DM_FPS	developer	Performance			text			both							
+DM_FPS_CATCHUP	developer	Performance			text			both							
 DM_FPS_DECOUPLE	developer	Performance			text			both							
 DM_FPS_HOLD	developer	Performance			text			both							
 DM_FPS_HOLD60	developer	Performance			text			both							
