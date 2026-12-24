@@ -19,6 +19,11 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <stdatomic.h>
+#if PLAT_ANDROID
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include "guest_bg.h"   // DM_GUEST_BG's rules (pure)
+#endif
 
 #define R_TIMEOUT     0xEA01u   // Kernel module 1, description 117
 #define R_CANCELLED   0xEC01u   // 118
@@ -91,6 +96,10 @@ typedef struct thr {
     pthread_cond_t pcv;
     uint32_t woke_by;          // the guest thread whose wake() ended the current wait (its handle; 0 = a host thread or a timeout)
     uint64_t gw_ns, gw_max_ns; uint32_t gw_max_by; int gw_max_kind;
+#if PLAT_ANDROID
+    int gb_frm, gb_back, gb_nice, gb_undone;   // DM_GUEST_BG: part in the frame (2 presenting / main thread, 1 ends their waits, 0 none), moved to the background now, its nice before, times it was needed there
+    int gb_root, gb_frame, gb_root0; uint64_t gb_cpu;   // waits of the roots and of the frame's other threads it ended this window (gb_root0: of the roots, the last window), its CPU time (us) at the window's start
+#endif
     uint64_t gsl_ns, gnat_ns, gnat_t0;   // time in SleepThread's sleeps and in native HLE waits (dm_thread_native_wait) since the last dm_guest_wait_take   // time blocked in guest waits since the last dm_guest_wait_take, and the longest one (who ended it, its kind)
 } thr_t;
 static thr_t *g_all;
@@ -308,6 +317,35 @@ static void wake(thr_t *t, int64_t res) {
     wait_unlink(t); t->wkind = 0; t->woke = 1; t->wres = res; pthread_cond_signal(&t->cv);
     note_runnable(t);
 }
+#if PLAT_ANDROID
+// ---------- The game's background threads behind the frame's (DM_GUEST_BG) ----------
+// DM_GUEST_BG=1 (experimental, live; default DM_PERF_EXP, 0): every guest thread runs at nice -4 whatever its Switch priority (plat_android.c qos_nice), so the game's
+// loaders and builders share the middle cores evenly with its main thread and its workers; on Horizon a thread of lower priority runs only while its core has nothing better
+// to do. In Mario Kart World's frames over 100 ms on a Galaxy S10 its loaders were 16-24 % of the process's CPU time (about 7 % on an AYN Thor), and the command encoder waits
+// 8-16 ms a frame there for one of the three middle cores. Every 2 s, on the presenting thread, the threads that work in the background are picked (guest_bg.h gbg_pick: below
+// the main thread in the game's own priorities, busy, and no wait of the presenting or the main thread ended by them, which the wakes themselves tell: woke_by) and go to
+// nice 5, and with DM_VK_PRIME or Use fast cores to the middle and small cores (nxlaunch.c). One the frame needs is back at its old priority and cores at once: when a thread of the frame asks for a lock it holds, or a
+// wait of 1 ms or more of the roots ended with it; three times, and it stays. No thread is moved while fewer than 10 frames a second come (a loading screen wants its loaders).
+// The check (gbg_step): now and then they are put back for 6 s and the frame's threads' waits for a core compared; no better three times in a row ends it for the run, and
+// so does a refused setpriority. One line per check. Not with DM_QOS_MAP (fixed bands of priorities, no small cores, no check): that one places every thread already
+static struct { int dead, nback, frames, named, left, windows, npick; uint64_t t0, mid, back; gbg_state st; int nt; struct { int tid; uint64_t run, wait; } seen[24]; } g_gb;   // under G, but t0, frames, seen and st: the presenting thread
+static void gbg_cores(const thr_t *t, uint64_t mask) {   // (no cores known: the placement is off, only the priority changes)
+    if (mask) syscall(SYS_sched_setaffinity, (pid_t)t->mport, sizeof mask, &mask);
+}
+static void gbg_undo(thr_t *t, int needed) {   // holding G: back where it was
+    if (!t->gb_back) return;
+    t->gb_back = 0; g_gb.nback--; if (needed) t->gb_undone++;
+    if (t->exited) return;
+    setpriority(PRIO_PROCESS, (id_t)t->mport, t->gb_nice); gbg_cores(t, g_gb.mid);
+}
+static void gbg_undo_all(void) { for (thr_t *t = g_all; t && g_gb.nback; t = t->all) gbg_undo(t, 0); }
+static void gbg_stop(void) { gbg_undo_all(); g_gb.dead = 1; for (thr_t *t = g_all; t; t = t->all) t->gb_frm = 0; }   // holding G: off for the rest of the run
+static void gbg_note(thr_t *t, uint64_t d) {   // holding G: a wait of a frame's thread, d ns, ended by t->woke_by
+    thr_t *w = h_peek(t->woke_by, O_THREAD); if (!w || w == t) return;
+    if (t->gb_frm == 2) w->gb_root++; else w->gb_frame++;
+    if (t->gb_frm == 2 && d >= 1000000) gbg_undo(w, 1);
+}
+#endif
 // Suspend until woken or timed out (ns<0 infinite, 0 immediate timeout); returns wres or R_TIMEOUT
 static int64_t block_wait(thr_t *t, int kind, int64_t ns);
 static int64_t block(thr_t *t, int kind, int64_t ns) {
@@ -318,6 +356,9 @@ static int64_t block(thr_t *t, int kind, int64_t ns) {
     int64_t r = block_wait(t, kind, ns);
     uint64_t d = now_ns() - t0; t->gw_ns += d;
     if (d > t->gw_max_ns) { t->gw_max_ns = d; t->gw_max_by = t->woke ? t->woke_by : 0; t->gw_max_kind = kind; }
+#if PLAT_ANDROID
+    if (t->gb_frm && t->woke && t->woke_by && d >= 200000) gbg_note(t, d);   // (a wait shorter than 0.2 ms held nothing up)
+#endif
     return r;
 }
 static int64_t block_wait(thr_t *t, int kind, int64_t ns) {
@@ -421,11 +462,17 @@ static void thr_free(thr_t *t) {   // Holding G; unlink from the all-threads cha
     pthread_cond_destroy(&t->cv); pthread_cond_destroy(&t->pcv); if (t->hcv_init) pthread_cond_destroy(&t->hcv); free(t);
 }
 static void wake_sync_waiters(const void *obj);
+#if PLAT_ANDROID
+static void gbg_gone(thr_t *t) { if (t->gb_back) { t->gb_back = 0; g_gb.nback--; } }   // holding G: a background thread ends
+#endif
 static void thread_exit(thr_t *t) {
     t->exit_ns = now_ns(); t->exit_tick = dm_thread_tick_fn ? dm_thread_tick_fn() : 0;
     // No logging here: the exit happens on the guest thread's own stack (some are only a dozen or so KiB), and a printf with floating point would blow the stack (real-device smoke test: SIGBUS when LibcurlResolver exits, backtrace fprintf → __dtoa). Only the time is recorded, and it is printed later in the state dump
     pthread_mutex_lock(&G);
     t->exited = 1;
+#if PLAT_ANDROID
+    gbg_gone(t);
+#endif
     hand_signal(t);         // a handoff it held ends here
     wake_sync_waiters(t);   // Complete synchronization waits on this thread
     pthread_setspecific(g_keythr, NULL);
@@ -656,6 +703,85 @@ static const char *thr_name(thr_t *t, char *nb, size_t n) {   // SDK ThreadType+
 // The calling thread's time in guest waits since its last call (hle_nvn.c's [longframe] attribution): in all, the longest one, its kind and the name of the thread
 // that ended it ("host" for a host thread's signal, "timeout" when none did); SleepThread's sleeps; native HLE waits (a service's blocking call). 0 = not a guest thread
 static const char *const g_wkname[] = {"", "mutex", "condvar", "address", "sync"};
+#if PLAT_ANDROID
+static int gbg_wanted(void) {   // read once a window
+    const char *e = getenv("DM_GUEST_BG"), *x = getenv("DM_PERF_EXP");
+    return !g_qos_map && (e && *e ? atoi(e) != 0 : x && *x && atoi(x) != 0);
+}
+// The placement (nxlaunch.c pl_guest_back, every 5 s): the threads that belong on the middle and small cores now, and the two sets of cores as bit masks
+__attribute__((visibility("default"))) int nxhost_threads_back(int *tids, int n, uint64_t mid, uint64_t back) {
+    int k = 0;
+    pthread_mutex_lock(&G);
+    g_gb.mid = mid; g_gb.back = back;
+    if (g_gb.nback) for (thr_t *t = g_all; t && k < n; t = t->all) if (t->gb_back && !t->exited) tids[k++] = (int)t->mport;
+    pthread_mutex_unlock(&G);
+    return k;
+}
+static int gbg_times(int tid, uint64_t *run, uint64_t *wait) {
+    char p[64]; snprintf(p, sizeof p, "/proc/self/task/%d/schedstat", tid);
+    FILE *f = fopen(p, "re"); if (!f) return 0;
+    unsigned long long r = 0, w = 0; int ok = fscanf(f, "%llu %llu", &r, &w) == 2; fclose(f);
+    *run = r; *wait = w; return ok;
+}
+// Every frame on the presenting thread (dm_guest_wait_take); a window of 2 s ends here
+static void gbg_frame(thr_t *me) {
+    uint64_t now = now_ns(); g_gb.frames++;
+    if (!g_gb.t0) { g_gb.t0 = now; g_gb.frames = 0; return; }
+    if (now - g_gb.t0 < 2000000000ull) return;
+    uint64_t dt = now - g_gb.t0; int frames = g_gb.frames; g_gb.t0 = now; g_gb.frames = 0;
+    if (g_gb.dead) return;
+    if (!g_gb.st.len) gbg_init(&g_gb.st);
+    int want = gbg_wanted(), quick = dt < 10000000000ull && (uint64_t)frames * 1000000000ull >= 10 * dt;   // (10 frames a second or more, and no long break)
+    int tids[24], nt = 0, refused = 0, nmoved; char names[420] = "", busy[300] = ""; size_t o = 0, bo = 0; char nb[48];
+    pthread_mutex_lock(&G);
+    nmoved = g_gb.nback;   // moved during the window that ends now
+    if (!want || !quick) gbg_undo_all();
+    thr_t *mt = h_peek(0x1001, O_THREAD); int mprio = mt ? mt->prio : 44;
+    for (thr_t *t = g_all; t; t = t->all) {
+        if (t->exited || !t->started || !t->mport) continue;
+        int64_t us = want ? plat_thread_cpu_us(t->mport) : -1;
+        int pm = us > 0 && t->gb_cpu && (uint64_t)us > t->gb_cpu ? (int)(((uint64_t)us - t->gb_cpu) * 1000000ull / dt) : 0;   // per mille of a core; a thread's first window only takes its baseline
+        int root = t == me || t == mt;
+        t->gb_frm = !want ? 0 : root ? 2 : gbg_on_frame(t->gb_root, frames) ? 1 : 0;
+        if (t->gb_frm && nt < 24) tids[nt++] = (int)t->mport;
+        if (t->gb_back && (root || !gbg_pick(t->prio, mprio, t->gb_root, t->gb_frame, frames, GBG_CPU_MIN, t->gb_undone))) gbg_undo(t, 1);   // it works on the frame now
+        if (want && quick && g_gb.st.moved && !root && !t->host_owned && !t->gb_back && !refused && gbg_pick(t->prio, mprio, t->gb_root + t->gb_root0, t->gb_frame, frames, pm, t->gb_undone)) {
+            errno = 0; int was = getpriority(PRIO_PROCESS, (id_t)t->mport);
+            if (!errno && was >= 0 && was < GBG_NICE) refused = -1;   // (every guest thread is at -4 or below: this phone refused it, and would refuse the way back)
+            else if (!errno && was < 0) {
+                if (setpriority(PRIO_PROCESS, (id_t)t->mport, GBG_NICE)) refused = errno;
+                else { t->gb_nice = was; t->gb_back = 1; g_gb.nback++; g_gb.npick++; gbg_cores(t, g_gb.back); }
+            }
+        }
+        // For the log: the threads moved, and the busy ones the rules leave alone (2 % of a core or more)
+        if (t->gb_back && o < sizeof names - 80) o += (size_t)snprintf(names + o, sizeof names - o, "%s%#x '%.24s' priority %d %.0f ms/s", o ? ", " : "", t->handle, thr_name(t, nb, sizeof nb), t->prio, (double)pm);
+        else if (!t->gb_back && !t->gb_frm && pm >= 20 && bo < sizeof busy - 80) bo += (size_t)snprintf(busy + bo, sizeof busy - bo, "%s%#x '%.24s' priority %d %.0f ms/s", bo ? ", " : "", t->handle, thr_name(t, nb, sizeof nb), t->prio, (double)pm);
+        t->gb_root0 = t->gb_root; t->gb_root = t->gb_frame = 0; t->gb_cpu = us > 0 ? (uint64_t)us : 0;
+    }
+    if (refused) gbg_stop();
+    pthread_mutex_unlock(&G);
+    if (refused) { LOG("DM_GUEST_BG: off, %s (errno %d)", refused < 0 ? "this phone lets no thread have a negative nice value, so one moved could not come back" : "a thread's priority was refused", refused < 0 ? 0 : refused); return; }
+    if (!want || !quick) { gbg_break(&g_gb.st); g_gb.nt = 0; return; }
+    // The frame's threads' time on a core and waiting for one in this window (a thread seen for the first time only gives its baseline)
+    uint64_t run = 0, wait = 0; int read_ok = 0;
+    for (int i = 0; i < nt; i++) {
+        uint64_t r, w; if (!gbg_times(tids[i], &r, &w)) continue;
+        read_ok = 1; int k = 0; while (k < g_gb.nt && g_gb.seen[k].tid != tids[i]) k++;
+        if (k < g_gb.nt) { if (r >= g_gb.seen[k].run && w >= g_gb.seen[k].wait) { run += r - g_gb.seen[k].run; wait += w - g_gb.seen[k].wait; } }
+        else if (g_gb.nt < 24) g_gb.nt++; else k = (int)(now / 1000 % 24);   // (full: an old one makes room)
+        g_gb.seen[k].tid = tids[i]; g_gb.seen[k].run = r; g_gb.seen[k].wait = w;
+    }
+    if (!read_ok) { pthread_mutex_lock(&G); gbg_stop(); pthread_mutex_unlock(&G); LOG("DM_GUEST_BG: off, the threads' waits for a core cannot be read (/proc schedstat)"); return; }
+    int res = gbg_step(&g_gb.st, nmoved, run / 1000, wait / 1000, (uint32_t)frames);
+    if (!g_gb.st.moved) { pthread_mutex_lock(&G); if (g_gb.st.dead) gbg_stop(); else gbg_undo_all(); pthread_mutex_unlock(&G); }   // a check begins, or the last one ended it
+    if (o && !g_gb.named) { g_gb.named = 1; LOG("DM_GUEST_BG=1: background threads of the game at nice %d%s: %s; %d threads on the frame (main thread priority %d)", GBG_NICE, g_gb.back ? ", on the middle and small cores" : "", names, nt, mprio); }
+    if (g_gb.windows < 1000) g_gb.windows++;
+    if (bo && !g_gb.left && (g_gb.named || g_gb.windows >= 60)) { g_gb.left = 1; LOG("DM_GUEST_BG: busy threads left as they are (the main thread's priority or above, or the frame waits for them)%s: %s", g_gb.named ? "" : "; nothing moved in 2 minutes of play", busy); }
+    if (res) LOG("DM_GUEST_BG check: the frame's threads waited for a core %.2f ms a frame (%.1f %% of their time) with the background threads moved, %.2f ms (%.1f %%) with them back: %s; %d moves so far%s%s",
+                 g_gb.st.us[1] / 1e3, g_gb.st.pm[1] / 10.0, g_gb.st.us[0] / 1e3, g_gb.st.pm[0] / 10.0, res == GBG_HELPED ? "it helps" : res == GBG_IDLE ? "nothing waits here" : g_gb.dead ? "no better 3 times in a row, off for the rest of the run" : "no better",
+                 g_gb.npick, names[0] ? "; now: " : "", names);
+}
+#endif
 int dm_guest_wait_take(uint64_t *total_ns, uint64_t *max_ns, uint64_t *sleep_ns, uint64_t *native_ns, char *what, size_t n) {
     thr_t *t = pthread_getspecific(g_keythr); if (!t) return 0;
     pthread_mutex_lock(&G);
@@ -669,6 +795,9 @@ int dm_guest_wait_take(uint64_t *total_ns, uint64_t *max_ns, uint64_t *sleep_ns,
     }
     t->gw_ns = t->gw_max_ns = 0; t->gw_max_by = 0; t->gw_max_kind = 0;
     pthread_mutex_unlock(&G);
+#if PLAT_ANDROID
+    gbg_frame(t);   // DM_GUEST_BG
+#endif
     return 1;
 }
 // All live guest threads (used by the sampler DM_SAMPLE=ms:*): fill the pthreads into out, return the count
@@ -1204,6 +1333,9 @@ static int svc_thread_impl(int num, uint64_t *regs) {
             // Under DM_QOS_MAP the owner runs at least at this thread's class until the lock is handed over (the Horizon kernel lends the waiter's priority the same way): a user-interactive
             // waiter is never held up by a utility-class owner on a slow core
             thr_t *o = g_qos_map ? h_peek((uint32_t)regs[0], O_THREAD) : NULL;
+#if PLAT_ANDROID
+            if (g_gb.nback && !t->gb_back) { thr_t *bo = h_peek((uint32_t)regs[0], O_THREAD); if (bo) gbg_undo(bo, 1); }   // DM_GUEST_BG: its owner is in the background no longer
+#endif
             void *ov = o && o->pt && !o->exited && t->qos > o->qos ? plat_qos_override_start(o->pt, (plat_qos_t)t->qos) : NULL;
             r = block(t, 1, -1);
             if (ov) plat_qos_override_end(ov); }

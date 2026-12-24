@@ -31,6 +31,7 @@ int nxhost_main(int argc, char **argv);
 // ---- The host's launcher interface: the headers are the host's own, so a signature change there fails here at compile time; every entry point is weak ----
 #include "input_android.h"
 #include "vk_android.h"
+#include "vka_prime.h"   // DM_VK_PRIME_AUTO's decisions (pure)
 #pragma weak nxhost_env_changed
 void nxhost_env_changed(void);
 #pragma weak nxhost_set_window
@@ -72,6 +73,8 @@ void nxhost_fps_limit_set(int fps);   // hle_fpslock.c: the frame limiter, live 
 void nxhost_fps_decouple_set(int on);
 #pragma weak nxhost_fps_hold60_set
 void nxhost_fps_hold60_set(int on);   // hle_fpslock.c: a steps framework held at one step a frame at the cap of 60, live from the in-game panel   // hle_fpslock.c: sead's controller at the measured rate, live from the in-game panel
+#pragma weak nxhost_threads_back
+int nxhost_threads_back(int *tids, int n, uint64_t mid, uint64_t back);   // hle_thread.c: DM_GUEST_BG's background threads of the game, and the cores for them
 #pragma weak nxhost_text_input_callback
 #pragma weak nxhost_user_select_callback
 #pragma weak nxhost_ctrl_callback
@@ -606,18 +609,135 @@ static int replay_widen(uint64_t now) {
     }
     return widen;
 }
+// DM_GUEST_BG (hle_thread.c): the game's threads that work in the background now go to the middle and small cores; the host gets both sets, so that a thread the frame
+// waits for is back on the middle cluster at once, not at the next placement
+static int g_pl_gb[64], g_pl_ngb;
+static uint64_t pl_mask(const cpu_set_t *s) { uint64_t m = 0; for (int c = 0; c < 64 && c < CPU_SETSIZE; c++) if (CPU_ISSET(c, s)) m |= 1ull << c; return m; }
+static void pl_guest_back(const cpu_set_t *mid) {
+    g_pl_ngb = nxhost_threads_back ? nxhost_threads_back(g_pl_gb, (int)(sizeof g_pl_gb / sizeof *g_pl_gb), pl_mask(mid), pl_mask(&g_pl_back)) : 0;
+}
+static int pl_is_back(int tid) { for (int i = 0; i < g_pl_ngb; i++) if (g_pl_gb[i] == tid) return 1; return 0; }
 static void pl_seen_replay(int rt) { if (rt != g_pl_rtid) { g_pl_rtid = rt; g_pl_rt_ns = 0; } }   // a new replay thread: its wait from the next placement
+// DM_VK_PRIME_AUTO=1 (experimental, live; default DM_PERF_EXP, 0; with DM_VK_PRIME=1): the prime core goes to whichever of the replay thread and the game's main thread
+// needs it now, decided twice a second by a thread of its own (vk-place; vka_prime.h has the rules) instead of being the replay's for good; the other one is on the middle
+// cluster. In Mario Kart World's races on an AYN Thor most long frames wait for the game's main thread or its workers while the replay is done after half of the frame, and
+// the prime core is 1.68 times a middle core there (cpu_capacity; 1.17 on a Snapdragon 855). It also ends the widening that keeps itself going: DM_VK_PRIME alone lets the
+// replay onto the middle cluster while it waits for a core, and there it waits for the game's threads. Not used without a middle cluster; off for the run when the
+// threads' times cannot be read or giving the main thread the core did not make its frames cheaper three times in a row. Every 30 s one line with both threads' time a
+// frame on and off the prime core. While it is on, the host's own watchers (g_pl_bgx) also stay off the prime core
+static const char *const g_pl_bgx[] = {"vk-place", "dm-lfthreads", "nxlog", NULL};
+static pthread_mutex_t g_pa_mu = PTHREAD_MUTEX_INITIALIZER;   // everything g_pa_* below
+static vka_prime g_pa; static cpu_set_t g_pa_fast, g_pa_mid;
+static int g_pa_started, g_pa_dead, g_pa_on, g_pa_capped, g_pa_rt, g_pa_mt;   // the thread runs, off for the run, in use by the last placement, prime core capped, tids
+static int pa_wanted(void) { int x = env_int("DM_PERF_EXP", 0); return env_int("DM_VK_PRIME", x) == 1 && env_int("DM_VK_PRIME_AUTO", x) != 0; }
+static long pa_capacity(int c) {
+    char path[96]; snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpu_capacity", c);
+    FILE *f = fopen(path, "r"); long v = 0; if (f) { if (fscanf(f, "%ld", &v) != 1) v = 0; fclose(f); }
+    return v;
+}
+static const cpu_set_t *pa_set(int who) {   // g_pa_mu held: a thread's cores
+    return who != g_pa.owner ? &g_pa_mid : g_pa.wide || g_pa_capped ? &g_pl_wide : &g_pa_fast;
+}
+static int pa_times(int tid, unsigned long long *run, unsigned long long *wait) {
+    char path[64]; snprintf(path, sizeof path, "/proc/self/task/%d/schedstat", tid);
+    FILE *f = fopen(path, "r"); if (!f) return 0;
+    int ok = fscanf(f, "%llu %llu", run, wait) == 2; fclose(f);
+    return ok;
+}
+static int pa_share(unsigned long long ns, uint64_t dt) { uint64_t v = ns * 1000 / dt; return v > 1000 ? 1000 : (int)v; }
+typedef struct { double run, wait, frames; } pa_acc;
+static void pa_cost(char *b, size_t n, const pa_acc *a) { if (a->frames >= 10) snprintf(b, n, "%.1f + %.1f ms", a->run / a->frames, a->wait / a->frames); else snprintf(b, n, "not seen"); }
+static void *pa_main(void *arg) {
+    (void)arg; prctl(PR_SET_NAME, "vk-place");
+    unsigned long long last[2][2] = {{0}}; int tid0[2] = {0}, miss = 0, changes = 0; unsigned tick = 0;
+    uint64_t t0 = 0, tlog = pl_now(); double had[2] = {0};   // seconds each had the prime core
+    pa_acc acc[2][2]; memset(acc, 0, sizeof acc);   // [thread][0 on the middle cluster, 1 on the prime core]
+    for (;;) {
+        struct timespec ts = {0, 500000000}; if (!t0) ts.tv_sec = 1;
+        nanosleep(&ts, NULL);
+        pthread_mutex_lock(&g_pa_mu);
+        int on = g_pa_on && !g_pa_dead && pa_wanted(), tid[2] = {g_pa_rt, g_pa_mt};
+        pthread_mutex_unlock(&g_pa_mu);
+        float fps[3] = {0};
+        if (!on || tid[0] <= 0 || tid[1] <= 0 || !nxhost_fps || !nxhost_fps(fps, 3) || fps[0] < 1) { t0 = 0; continue; }   // (no frames: a loading screen, the app away)
+        unsigned long long v[2][2]; uint64_t now = pl_now();
+        if (!pa_times(tid[0], &v[0][0], &v[0][1]) || !pa_times(tid[1], &v[1][0], &v[1][1])) {   // (a thread that ended: the next placement finds the new one)
+            t0 = 0; if (++miss < 20) continue;
+            pthread_mutex_lock(&g_pa_mu); g_pa_dead = 1; pthread_mutex_unlock(&g_pa_mu);
+            fprintf(stderr, "[nxlaunch] DM_VK_PRIME_AUTO: off, the threads' times cannot be read (/proc schedstat): DM_VK_PRIME's own placement\n");
+            continue;
+        }
+        miss = 0;
+        int fresh = !t0 || tid[0] != tid0[0] || tid[1] != tid0[1] || now <= t0;
+        for (int i = 0; i < 2; i++) for (int k = 0; k < 2; k++) if (v[i][k] < last[i][k]) fresh = 1;
+        uint64_t dt = fresh ? 1 : now - t0; unsigned long long d[2][2];
+        for (int i = 0; i < 2; i++) { for (int k = 0; k < 2; k++) { d[i][k] = v[i][k] - last[i][k]; last[i][k] = v[i][k]; } tid0[i] = tid[i]; }
+        t0 = now;
+        if (fresh || dt > 3000000000ull) continue;
+        double frames = fps[0] * (double)dt / 1e9;
+        int run[2], wait[2]; for (int i = 0; i < 2; i++) { run[i] = pa_share(d[i][0], dt); wait[i] = pa_share(d[i][1], dt); }
+        int capped = -1;
+        if (tick++ % 10 == 0) {   // the prime core's clock cap below the middle cluster's (heat): its owner may use both
+            int pc = first_cpu(&g_pa_fast), mc = first_cpu(&g_pa_mid);   // (the two sets are written once, before this thread starts)
+            long pmax = pc >= 0 ? cpu_khz_of(pc, "scaling_max_freq") : 0, mmax = mc >= 0 ? cpu_khz_of(mc, "scaling_max_freq") : 0;
+            capped = pmax > 0 && mmax > 0 && pmax < mmax;
+        }
+        pthread_mutex_lock(&g_pa_mu);
+        int owner = g_pa.owner, wide = g_pa.wide, c0 = g_pa_capped;
+        if (!wide && !c0) for (int i = 0; i < 2; i++) { pa_acc *a = &acc[i][owner == i]; a->run += (double)d[i][0] / 1e6; a->wait += (double)d[i][1] / 1e6; a->frames += frames; }
+        had[owner] += (double)dt / 1e9;
+        if (capped >= 0) g_pa_capped = capped;
+        int moved = vka_prime_step(&g_pa, run, wait, (int)((double)(d[1][0] + d[1][1]) / 1e3 / frames)) | (g_pa_capped != c0), now_owner = g_pa.owner, now_wide = g_pa.wide, off = g_pa.off;
+        if (moved && g_pa_on) for (int i = 0; i < 2; i++) { const cpu_set_t *to = pa_set(i); sched_setaffinity(tid[i], sizeof *to, to); }   // (refused while a core is parked: the next placement does it)
+        if (off) g_pa_dead = 1;
+        pthread_mutex_unlock(&g_pa_mu);
+        if (now_owner != owner && ++changes <= 4)
+            fprintf(stderr, "[nxlaunch] DM_VK_PRIME_AUTO: the prime core to the %s (of the time: main thread %.0f %% running, %.0f %% waiting for a core; replay %.0f %%, %.0f %%)%s\n",
+                    now_owner == VKP_MAIN ? "game's main thread" : "replay thread", run[1] / 10.0, wait[1] / 10.0, run[0] / 10.0, wait[0] / 10.0, changes == 4 ? "; further changes only in the 30 s line" : "");
+        if (now_wide != wide) { static int nw; if (nw++ < 4) fprintf(stderr, "[nxlaunch] DM_VK_PRIME_AUTO: the prime core's thread %s\n", now_wide ? "may use the middle cluster too (it waited for the prime core)" : "on the prime core alone again"); }
+        if (off || now - tlog >= 30000000000ull) {
+            char m1[48], m0[48], r1[48], r0[48]; pa_cost(m1, sizeof m1, &acc[1][1]); pa_cost(m0, sizeof m0, &acc[1][0]); pa_cost(r1, sizeof r1, &acc[0][1]); pa_cost(r0, sizeof r0, &acc[0][0]);
+            fprintf(stderr, "[nxlaunch] DM_VK_PRIME_AUTO over %.0f s: the prime core with the main thread %.0f s, with the replay %.0f s, %d changes so far; a frame, running + waiting for a core: "
+                            "main thread on the prime core %s, on the middle ones %s; replay on the prime core %s, on the middle ones %s\n", had[0] + had[1], had[1], had[0], changes, m1, m0, r1, r0);
+            if (off) fprintf(stderr, "[nxlaunch] DM_VK_PRIME_AUTO: off, the prime core did not make the main thread's frames cheaper %d times in a row: DM_VK_PRIME's own placement for the rest of the run\n", (int)VKP_BAD);
+            tlog = now; had[0] = had[1] = 0; memset(acc, 0, sizeof acc);
+        }
+    }
+    return NULL;
+}
+// At each placement with DM_VK_PRIME=1, g_pa_mu held: whether the sampler decides (it starts here, once)
+static int pa_use(const cpu_set_t *fast, const cpu_set_t *mid) {
+    g_pa_on = 0;
+    if (g_pa_dead || !pa_wanted()) return 0;
+    if (CPU_COUNT(fast) != 1) { g_pa_dead = 1; fprintf(stderr, "[nxlaunch] DM_VK_PRIME_AUTO: off, this phone has %d cores at the top clock and the rules are for one\n", CPU_COUNT(fast)); return 0; }
+    if (!g_pa_started) {
+        int pc = first_cpu(fast), mc = first_cpu(mid);
+        long p = pc >= 0 ? pa_capacity(pc) : 0, m = mc >= 0 ? pa_capacity(mc) : 0; const char *by = "cpu_capacity";
+        if (p <= 0 || m <= 0) { p = pc >= 0 ? cpu_max_khz(pc) : 0; m = mc >= 0 ? cpu_max_khz(mc) : 0; by = "top clocks"; }
+        int ratio = p > 0 && m > 0 ? (int)(p * 1000 / m) : 1000;
+        g_pa_fast = *fast; g_pa_mid = *mid; vka_prime_init(&g_pa, ratio, CPU_COUNT(mid));
+        g_pa_started = 1; pthread_t t;
+        if (!nxhost_fps || pthread_create(&t, NULL, pa_main, NULL)) { g_pa_dead = 1; fprintf(stderr, "[nxlaunch] DM_VK_PRIME_AUTO: off, %s\n", nxhost_fps ? "its thread did not start" : "this host tells no frame rate"); return 0; }
+        pthread_detach(t);
+        fprintf(stderr, "[nxlaunch] DM_VK_PRIME_AUTO=1: the prime core to the replay or the game's main thread, by their load (the prime core is %.2f times a middle one by its %s)\n", g_pa.ratio / 1000.0, by);
+    }
+    return g_pa_on = 1;
+}
 static int prime_place(int mode, const cpu_set_t *fast, const cpu_set_t *mid) {
     static int uc_logged, wlog;
-    pl_sets(fast, mid);
+    pl_sets(fast, mid); pl_guest_back(mid);
+    pthread_mutex_lock(&g_pa_mu);
+    int au = mode == 1 && pa_use(fast, mid);   // DM_VK_PRIME_AUTO: the sampler decides for the replay and the main thread
+    if (!au) g_pa_on = 0;
     // Widen: the replay waited for its core(s), or the prime core is capped below the middle cluster
     int widen = replay_widen(pl_now());
     int pc = first_cpu(fast), mc = first_cpu(mid);
     long pmax = pc >= 0 ? cpu_khz_of(pc, "scaling_max_freq") : 0, mmax = mc >= 0 ? cpu_khz_of(mc, "scaling_max_freq") : 0;
     if (pmax > 0 && mmax > 0 && pmax < mmax) widen |= 2;
+    if (au) widen = wlog = 0;
     if (mode == 1 && widen != wlog) { wlog = widen; fprintf(stderr, "[nxlaunch] DM_VK_PRIME: the replay thread %s\n", !widen ? "on the prime core(s) again" : widen & 2 ? "widened to prime plus middle (the prime core's clock is capped below the middle cluster's)" : "widened to prime plus middle (it waited for a core)"); }
-    DIR *d = opendir("/proc/self/task"); if (!d) return 0;
-    int placed = 0, rt = 0; struct dirent *e;
+    DIR *d = opendir("/proc/self/task"); if (!d) { pthread_mutex_unlock(&g_pa_mu); return 0; }
+    int placed = 0, rt = 0, mt = 0; struct dirent *e;
     while ((e = readdir(d))) {
         int tid = atoi(e->d_name); if (tid <= 0) continue;
         char path[64], name[32] = ""; snprintf(path, sizeof path, "/proc/self/task/%d/comm", tid);
@@ -635,9 +755,11 @@ static int prime_place(int mode, const cpu_set_t *fast, const cpu_set_t *mid) {
                 }
                 continue;
             }
-            to = widen ? &g_pl_wide : fast;
-        } else if (!strncmp(name, "0x", 2)) to = mid;
+            to = au ? pa_set(VKP_REPLAY) : widen ? &g_pl_wide : fast;
+        } else if (!strncmp(name, "0x1001 ", 7)) { mt = tid; to = au ? pa_set(VKP_MAIN) : mid; }   // (the game's main thread: hle_thread.c names it)
+        else if (!strncmp(name, "0x", 2)) to = pl_is_back(tid) ? &g_pl_back : mid;
         else {
+            for (int k = 0; au && g_pl_bgx[k] && !to; k++) if (!strcmp(name, g_pl_bgx[k])) to = &g_pl_back;
             for (int k = 0; g_pl_fg[k] && !to; k++) if (!strcmp(name, g_pl_fg[k])) to = mid;
             for (int k = 0; g_pl_bg[k] && !to; k++) if (!strcmp(name, g_pl_bg[k])) to = &g_pl_back;
         }
@@ -647,7 +769,8 @@ static int prime_place(int mode, const cpu_set_t *fast, const cpu_set_t *mid) {
         if (!sched_setaffinity(tid, sizeof *to, to)) placed++;
     }
     closedir(d);
-    pl_seen_replay(rt);
+    pl_seen_replay(rt); g_pa_rt = rt; g_pa_mt = mt;
+    pthread_mutex_unlock(&g_pa_mu);
     return placed;
 }
 // DM_VK_PIN_BG (default 1; read at each placement; 0: the Use fast cores placement below as it was): with a middle cluster, Use fast cores also places the threads it left on
@@ -662,7 +785,7 @@ static void pl_note(char *buf, size_t cap, const char *name) {   // a name once 
 }
 static int pin_bg_place(const cpu_set_t *fast, const cpu_set_t *mid) {
     static int wlog, logged;
-    pl_sets(fast, mid);
+    pl_sets(fast, mid); pl_guest_back(mid);
     int widen = replay_widen(pl_now());
     if (widen != wlog) { wlog = widen; fprintf(stderr, "[nxlaunch] DM_VK_PIN_BG: the replay thread %s\n", widen ? "widened to fast plus middle (it waited for a core)" : "on the fast core(s) again"); }
     DIR *d = opendir("/proc/self/task"); if (!d) return 0;
@@ -677,7 +800,7 @@ static int pin_bg_place(const cpu_set_t *fast, const cpu_set_t *mid) {
         const cpu_set_t *to = NULL;
         if (!strcmp(name, "vk-replay")) { rt = tid; to = widen ? &g_pl_wide : fast; pl_note(lf, sizeof lf, name); }
         else if (!strcmp(name, "vk-enc")) { to = mid; pl_note(lm, sizeof lm, name); }
-        else if (!strncmp(name, "0x", 2)) { to = mid; games++; }
+        else if (!strncmp(name, "0x", 2)) { to = pl_is_back(tid) ? &g_pl_back : mid; games++; }
         else {
             for (int k = 0; g_pl_fg[k] && !to; k++) if (!strcmp(name, g_pl_fg[k])) { to = mid; pl_note(lm, sizeof lm, name); }
             for (int k = 0; g_pl_bg[k] && !to; k++) if (!strcmp(name, g_pl_bg[k])) { to = &g_pl_back; pl_note(lb, sizeof lb, name); }
@@ -723,6 +846,8 @@ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_pinThreads(JNIEnv *env, 
                                                                         : want ? "not used (more than 2 cores at the top clock, no middle cluster or an unknown mode): the placement of Use fast cores" : "the placement of Use fast cores");
         last = mode;
         if (g_uc_tid && mode != 2) { uclamp_min_set(g_uc_tid, 0); g_uc_tid = 0; }   // (left mode 2: the clamp back to none)
+        if (!mode && pa_wanted()) { static int n; if (!n++) fprintf(stderr, "[nxlaunch] DM_VK_PRIME_AUTO: not used, DM_VK_PRIME is 0 or this phone has no prime core beside a middle cluster\n"); }
+        if (mode != 1) { pthread_mutex_lock(&g_pa_mu); g_pa_on = 0; pthread_mutex_unlock(&g_pa_mu); }   // (the sampler rests)
         if (mode) return prime_place(mode, &fast, &mid);
     }
     {   // DM_VK_PIN_BG (above): 0, or no middle cluster, is the placement below, unchanged

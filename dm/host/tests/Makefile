@@ -111,6 +111,8 @@ run: $(B)/t_language $(B)/t_motion $(B)/t_heap_size $(B)/t_touch $(B)/t_gesture 
 	$(B)/t_android_keepdesc
 	$(B)/t_android_nice
 	$(B)/t_android_lessoften
+	$(B)/t_android_prime
+	$(B)/t_guest_bg
 	$(B)/t_mkw_detail
 	$(B)/t_dirty_hint
 	$(B)/t_android_auto
@@ -583,6 +585,12 @@ $(B)/t_android_nice: t_android_nice.c $(VKA)/vka_nice.h | $(B)
 run: $(B)/t_android_lessoften
 $(B)/t_android_lessoften: t_android_lessoften.c $(VKA)/vka_lessoften.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_lessoften.c
+run: $(B)/t_android_prime
+$(B)/t_android_prime: t_android_prime.c $(VKA)/vka_prime.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_prime.c
+run: $(B)/t_guest_bg
+$(B)/t_guest_bg: t_guest_bg.c ../guest_bg.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_guest_bg.c
 # Mario Kart World's detail distance (../mkw_detail.h): the BYML floats of a SARC scaled in place, the stored zstd frame read back by the vendored decoder
 run: $(B)/t_mkw_detail
 $(B)/t_mkw_detail: t_mkw_detail.c ../mkw_detail.h | $(B)
@@ -651,6 +659,7 @@ $(B)/t_lsfg_order: t_lsfg_order.c $(VKA)/lsfg/lsfg_order.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_lsfg_order.c
 # The host tests above that build on Linux with clang alone and need no game (.github/workflows/build-apk.yml runs them for every APK; tests.yml runs all of them on macOS)
 LINUX_APK_T = t_android_gputag t_android_presentwait t_android_viewmemo t_android_keepdesc t_android_nice t_android_lessoften t_dirty_hint t_lsfg_pacer t_lsfg_order t_mkw_detail
+LINUX_APK_T = t_android_gputag t_android_presentwait t_android_viewmemo t_android_keepdesc t_android_nice t_android_prime t_guest_bg t_dirty_hint t_lsfg_pacer t_lsfg_order t_mkw_detail
 .PHONY: apk-host-tests
 apk-host-tests: $(addprefix $(B)/,$(LINUX_APK_T))
 	for t in $(LINUX_APK_T); do $(B)/$$t || exit 1; done
