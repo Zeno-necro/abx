@@ -14,20 +14,97 @@
 #include "vka.h"
 #include "vka_extents.h"
 #include "vka_zshare.h"
+#include "vka_imspare.h"
 #include <stdlib.h>
+#include <sys/resource.h>
 
 #define UNIT 256ull
 #define BLOCK (64ull << 20)
-#define VKA_IMEM_MAX (4ull << 20)            // images of at least 4 MiB keep their own allocation
-typedef struct iblock { struct iblock *next; VkDeviceMemory dm; uint32_t type; vke_list free; } iblock;
+#define VKA_IMEM_MAX (4ull << 20)            // images of at least 4 MiB keep their own allocation (DM_VK_IMGMEM_BIG: of at least that)
+typedef struct iblock { struct iblock *next; VkDeviceMemory dm; uint32_t type; int ahead; vke_list free; } iblock;   // ahead: made by the helper below, no image in it yet
 static iblock *g_blocks[VK_MAX_MEMORY_TYPES];
 static pthread_mutex_t g_imu = PTHREAD_MUTEX_INITIALIZER;
 // Stats (under g_imu): blocks, images in blocks (count, units' bytes, the images' own sizes), dedicated allocations (count, bytes), blocks freed, block allocations that failed
 static struct { uint64_t blocks, runs, run_bytes, req_bytes, ded, ded_bytes, freed, fail; } S;
 
+// ---------- Blocks made ahead ----------
+// DM_VK_IMG_SPARE (live; default DM_PERF_EXP, 0): a block of 64 MiB is allocated by a helper thread (vk-imgspare) when no block of the memory type has SPARE_LOW free any more,
+// instead of by the thread that records the frame when an image no longer fits. The kernel zeroes a GPU allocation's pages before it hands them out, so the call takes time by its size:
+// Mario Kart World on an Adreno 640 phone spent 18 ms of this thread's CPU on frames with one new image and nothing uploaded, and new images often cost far more than their
+// uploads ("new images 5, 29.0 ms" with 0.0 MB; "3, 35.0 ms" on the AYN Thor). Which part of that is the allocation the log line below says. The spare block goes to the end of the list, so it is used when no other block has room (first fit as before). Its cost is up to 64 MiB taken before
+// they are needed: none is made while MemAvailable would fall under SPARE_KEEP. Off for the run when the allocation fails or takes under 1 ms (nothing to gain)
+// DM_VK_IMGMEM_BIG=<MiB> (live; default 16 with DM_PERF_EXP, else 0 = off; 32 at most): with blocks made ahead, images from 4 MiB up to that size take room in a block when one has it, instead
+// of an allocation each on the recording thread. One that finds no room gets its own as before, never a new block. Off for the run when an allocation of their own takes under 0.3 ms here
+#define SPARE_LOW (16ull << 20)
+#define SPARE_KEEP (192ull << 20)   // MemAvailable left after the block
+static struct {   // under g_imu
+    vkis_time ahead, own, ded;   // allocations: blocks by the helper, blocks by a thread that needed one, memory of its own for an image of 4 MiB or more
+    uint64_t used, nomem, big, tell, retry; int off, bigoff, up, want; uint32_t type;
+} SP = {.tell = 1};
+static pthread_cond_t g_spcv = PTHREAD_COND_INITIALIZER;
+static double big_mib(void) { return VKA_ENVF("DM_VK_IMGMEM_BIG", VKA_ENV("DM_PERF_EXP", 0) ? 16.0 : 0.0); }
+static int spare_on(void) { return VKA_ENV("DM_VK_IMG_SPARE", VKA_ENV("DM_PERF_EXP", 0)) != 0; }
+static uint64_t spare_low(void) { double b = big_mib() * 1048576.0; return b > (double)SPARE_LOW ? (b < (double)(BLOCK / 2) ? (uint64_t)b : BLOCK / 2) : SPARE_LOW; }   // room for the largest image that may ask
+static uint64_t spare_room(uint32_t type) {   // the most free bytes in one block of the type (caller holds g_imu)
+    uint64_t m = 0; for (iblock *b = g_blocks[type]; b; b = b->next) { uint64_t f = (uint64_t)(b->free.units - b->free.used) * UNIT; if (f > m) m = f; }
+    return m;
+}
+static void *spare_main(void *a) {
+    (void)a; pthread_setname_np(pthread_self(), "vk-imgspare"); setpriority(PRIO_PROCESS, 0, 5);   // (it inherits its creator's nice otherwise, the replay's)
+    pthread_mutex_lock(&g_imu);
+    for (;;) {
+        while (!SP.want) pthread_cond_wait(&g_spcv, &g_imu);
+        uint32_t type = SP.type; uint64_t room = spare_room(type);
+        pthread_mutex_unlock(&g_imu);
+        int go = vkis_make(room, spare_low(), BLOCK, vka_mem_avail_mb() << 20, SPARE_KEEP), ok = 0; uint64_t ns = 0;
+        iblock *nb = go > 0 ? calloc(1, sizeof *nb) : NULL;
+        if (nb) {
+            VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = BLOCK, .memoryTypeIndex = type};
+            uint64_t t0 = now_ns();
+            ok = vke_init(&nb->free, (uint32_t)(BLOCK / UNIT)) && !vk.vkAllocateMemory(V.dev, &ai, NULL, &nb->dm);
+            ns = now_ns() - t0;
+        }
+        int failed = 0, quick = 0;
+        pthread_mutex_lock(&g_imu);
+        if (ok) {
+            nb->type = type; nb->ahead = 1; iblock **p = &g_blocks[type]; while (*p) p = &(*p)->next;
+            *p = nb; nb = NULL; S.blocks++; vkis_add(&SP.ahead, ns);
+            if (vkis_quick(&SP.ahead, 4, 1.0)) SP.off = quick = 1;
+        } else if (go > 0) SP.off = failed = 1;
+        else if (go < 0) { SP.nomem++; SP.retry = now_ns() + 2000000000ull; }   // (little RAM: asked again in 2 s at the earliest)
+        SP.want = 0;
+        pthread_mutex_unlock(&g_imu);
+        if (nb) { vke_fini(&nb->free); free(nb); }
+        if (failed) VLOG("image memory ahead (DM_VK_IMG_SPARE): a block of 64 MiB was not allocated, off for this run");
+        if (quick) VLOG("image memory ahead (DM_VK_IMG_SPARE): a block of 64 MiB takes under 1 ms here, nothing to gain, off for this run");
+        pthread_mutex_lock(&g_imu);
+    }
+    return NULL;
+}
+// After an image took room in a block of the type, or found none (caller holds g_imu)
+static void spare_ask(uint32_t type) {
+    if (SP.off || SP.want || type >= VK_MAX_MEMORY_TYPES || !spare_on() || !VKA_ENV("DM_VK_IMGMEM", 1) || BLOCK > V.max_alloc || spare_room(type) >= spare_low() || now_ns() < SP.retry) return;
+    if (!SP.up) { pthread_t th; if (pthread_create(&th, NULL, spare_main, NULL)) { SP.off = 1; return; } pthread_detach(th); SP.up = 1; }
+    SP.type = type; SP.want = 1; pthread_cond_signal(&g_spcv);
+}
+static void spare_line(void) {   // the log line, each time what it counts has doubled
+    char b[640]; b[0] = 0;
+    if (!spare_on()) return;
+    pthread_mutex_lock(&g_imu);
+    uint64_t ev = SP.used + SP.own.n + SP.big;
+    if (ev >= SP.tell) { SP.tell = 2 * ev;
+        snprintf(b, sizeof b, "image memory ahead: %llu blocks of 64 MiB made by the helper thread (%.1f ms each, %.1f at most), %llu used; %llu made where they were needed (%.1f ms, %.1f at most), %llu times too little RAM; "
+                              "images of 4 MiB and more: %llu in blocks (DM_VK_IMGMEM_BIG), %llu with memory of their own (%.1f ms, %.1f at most)",
+                 (unsigned long long)SP.ahead.n, vkis_ms(&SP.ahead), (double)SP.ahead.most / 1e6, (unsigned long long)SP.used, (unsigned long long)SP.own.n, vkis_ms(&SP.own), (double)SP.own.most / 1e6,
+                 (unsigned long long)SP.nomem, (unsigned long long)SP.big, (unsigned long long)SP.ded.n, vkis_ms(&SP.ded), (double)SP.ded.most / 1e6); }
+    pthread_mutex_unlock(&g_imu);
+    if (b[0]) VLOG("%s", b);
+}
+static int spare_up(void) { pthread_mutex_lock(&g_imu); int r = SP.up && !SP.off && !SP.bigoff; pthread_mutex_unlock(&g_imu); return r && spare_on(); }
+
 // Shared memory for the image (it fits a block): 1, or 0 (a dedicated allocation)
 static int sharable(VkImage img, uint32_t type, const VkMemoryRequirements *mr) {
-    if (!VKA_ENV("DM_VK_IMGMEM", 1) || mr->size >= VKA_IMEM_MAX || mr->alignment > VKA_IMEM_MAX || type >= VK_MAX_MEMORY_TYPES || BLOCK > V.max_alloc
+    if (!VKA_ENV("DM_VK_IMGMEM", 1) || (mr->size >= VKA_IMEM_MAX && mr->size >= vkis_own_from(VKA_IMEM_MAX, BLOCK, spare_up(), big_mib())) || mr->alignment > VKA_IMEM_MAX || type >= VK_MAX_MEMORY_TYPES || BLOCK > V.max_alloc
         || !vk.vkGetImageMemoryRequirements2) return 0;
     VkMemoryDedicatedRequirements dr = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
     VkMemoryRequirements2 r2 = {VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, &dr};
@@ -38,16 +115,21 @@ static int sharable(VkImage img, uint32_t type, const VkMemoryRequirements *mr) 
 static VkResult dedicated(VkImage img, uint32_t type, const VkMemoryRequirements *mr, vka_imem *m) {   // as before: one allocation for the image
     VkMemoryDedicatedAllocateInfo dai = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, .image = img};
     VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &dai, .allocationSize = mr->size, .memoryTypeIndex = type};
-    VkResult r;
+    VkResult r; uint64_t t0 = now_ns();
     if ((r = vk.vkAllocateMemory(V.dev, &ai, NULL, &m->dm))) { m->dm = VK_NULL_HANDLE; return r; }
     if ((r = vk.vkBindImageMemory(V.dev, img, m->dm, 0))) { vk.vkFreeMemory(V.dev, m->dm, NULL); m->dm = VK_NULL_HANDLE; return r; }
+    uint64_t ns = now_ns() - t0; int quick = 0;
     m->size = mr->size;
-    pthread_mutex_lock(&g_imu); S.ded++; S.ded_bytes += mr->size; pthread_mutex_unlock(&g_imu);
+    pthread_mutex_lock(&g_imu); S.ded++; S.ded_bytes += mr->size;
+    if (mr->size >= VKA_IMEM_MAX) { vkis_add(&SP.ded, ns); if (!SP.bigoff && vkis_quick(&SP.ded, 16, 0.3)) SP.bigoff = quick = 1; }
+    pthread_mutex_unlock(&g_imu);
+    if (quick && spare_on() && big_mib() > 0) VLOG("images of 4 MiB and more in blocks (DM_VK_IMGMEM_BIG): memory of their own takes under 0.3 ms here, nothing to gain, off for this run");
     return VK_SUCCESS;
 }
 static int take(iblock *b, uint32_t n, uint32_t al, const VkMemoryRequirements *mr, vka_imem *m) {   // n units of b (caller holds g_imu): 1, or 0 when they do not fit
     int64_t u = vke_alloc(&b->free, n, al);
     if (u < 0) return 0;
+    if (b->ahead) { b->ahead = 0; SP.used++; }
     S.runs++; S.run_bytes += n * UNIT; S.req_bytes += mr->size;
     m->dm = b->dm; m->off = (uint64_t)u * UNIT; m->blk = b; m->units = n; m->size = mr->size;
     return 1;
@@ -63,13 +145,20 @@ VkResult vka_imem_bind(VkImage img, uint32_t type, const VkMemoryRequirements *m
     pthread_mutex_lock(&g_imu);
     int got = 0;
     for (iblock *b = g_blocks[type]; b && !got; b = b->next) got = take(b, n, al, mr, m);
+    int big = mr->size >= VKA_IMEM_MAX;
+    if (got && big) SP.big++;
+    if (got || big) spare_ask(type);   // (a small image with no room makes the block itself, below, and asks at the next one)
     pthread_mutex_unlock(&g_imu);
+    if (!got && big) return dedicated(img, type, mr, m);   // (DM_VK_IMGMEM_BIG: room that is there only)
     if (!got) {   // a new block, allocated without the lock; another thread may have added one meanwhile, which is tried first
         iblock *nb = calloc(1, sizeof *nb);
         VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = BLOCK, .memoryTypeIndex = type};
+        uint64_t t0 = now_ns();
         int ok = nb && vke_init(&nb->free, (uint32_t)(BLOCK / UNIT)) && !vk.vkAllocateMemory(V.dev, &ai, NULL, &nb->dm);
+        uint64_t ns = now_ns() - t0;
         if (nb && !ok) nb->dm = VK_NULL_HANDLE;
         pthread_mutex_lock(&g_imu);
+        if (ok) vkis_add(&SP.own, ns);
         for (iblock *b = g_blocks[type]; b && !got; b = b->next) got = take(b, n, al, mr, m);
         if (!got && ok) { nb->type = type; nb->next = g_blocks[type]; g_blocks[type] = nb; S.blocks++; got = take(nb, n, al, mr, m); nb = NULL; }
         if (!ok) S.fail++;
@@ -79,6 +168,7 @@ VkResult vka_imem_bind(VkImage img, uint32_t type, const VkMemoryRequirements *m
     }
     VkResult r;
     if ((r = vk.vkBindImageMemory(V.dev, img, m->dm, m->off))) { vka_imem_free(m); return r; }
+    spare_line();
     return VK_SUCCESS;
 }
 

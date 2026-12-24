@@ -273,6 +273,7 @@ void vka_imem_zowned(int stand);   // a zero-shared (stand: stand-in) image got 
 void vka_imem_sstats(uint64_t *images, uint64_t *allocs, uint64_t *bytes, uint64_t *owned);   // the stand-in images' allocations now, and how many stand-ins got memory of their own
 void vka_imem_free(vka_imem *m);   // after vkDestroyImage, once the GPU is done with the image
 void vka_imem_stats(char *b, size_t n);
+uint64_t vka_mem_avail_mb(void);   // vka_pso.c: MemAvailable in MiB, 0 = not known
 uint64_t vka_imem_allocations(void);   // VkDeviceMemory objects the images hold (blocks + dedicated)
 typedef struct vka_img {
     uint64_t serial; const uint8_t *mem; nvn_texdesc d; nvn_texlayout L;
@@ -698,5 +699,6 @@ enum { VKA_FG_MAX = 3 };
 int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence, int format, vka_img **gen, double *hold, double *out_period);
 void vka_present_picture_size(int cw, int ch, int *pw, int *ph);   // the size a picture of cw x ch is shown at (frame generation's chain size, DM_LSFG_FIT)
 struct vkpw_out vka_present_lock_ready(uint64_t *fence, uint64_t ticket);   // vka_present.c (vka_present_wait.h): V.qmu taken for a submission that waits for *fence, after the waits that must not hold it (present thread; ticket 0: frame generation)
+int vka_present_room(int ng, double interval, uint64_t fence);   // vka_present.c: how many of a game frame's ng generated images the display queue has room for (DM_LSFG_ROOM; present thread)
 double vka_present_ahead(double hold);   // vka_present.c: seconds from now to the time an image shown hold seconds after the last one would get (0 or less: none waits; present thread)
 uint64_t vka_refresh_ns(void);   // vka_present.c: the panel's refresh period in ns from display timing, 0 when not known (present thread)

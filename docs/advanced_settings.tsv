@@ -140,6 +140,7 @@ DM_LSFG_FLOW	developer	Performance			text			both
 DM_LSFG_MIN_FPS	advanced	Performance	Frame generation floor	generated frames look bad when the game runs slowly (raise it); 0 always generates	number	0..120 fps|0,30,45,60	30 fps	game							
 DM_LSFG_MULT	developer	Performance			text			both							
 DM_LSFG_PAR	developer	Performance			text			both							
+DM_LSFG_ROOM	developer	Performance			text			both							
 DM_LSFG_TARGET	developer	Performance			text			both							
 DM_MARK_DRAWS	developer	Diagnostics			text			both							
 DM_MARK_KEYS_STOP	developer	Input			text			both							
@@ -593,6 +594,7 @@ DM_VK_HANG_EXIT	developer	Graphics			text			both
 DM_VK_HANG_S	developer	Graphics			text			both							
 DM_VK_HOOKDIR	developer	Diagnostics			text			both							
 DM_VK_IMGMEM	developer	Memory			text			both							
+DM_VK_IMGMEM_BIG	developer	Memory			text			both							
 DM_VK_IMG_DIAG	developer	Diagnostics			text			both							
 DM_VK_IMG_LIMIT_MB	advanced	Memory	Texture cache limit	the game is killed for memory (lower it) or textures keep reloading (raise it)	number	512..8192 MiB|1024,2048,3072,4096	Measured from free memory	both	Too high a limit lets Android kill the game.						
 DM_VK_IMG_PSI	advanced	Memory	Memory pressure guard	textures reload and stutter although the phone has free memory (Off gives the older behaviour)	toggle	Off=0;On=1	On: the texture cache shrinks when Android stalls on memory	both							
@@ -601,6 +603,7 @@ DM_VK_IMG_PSI_HOLD	developer	Diagnostics			text			both
 DM_VK_IMG_PSI_SHRINK	developer	Diagnostics			text			both							
 DM_VK_IMG_RESERVE_MB	developer	Memory			text			both							
 DM_VK_IMG_RETYPE	developer	Memory			text			both							
+DM_VK_IMG_SPARE	developer	Memory			text			both							
 DM_VK_IMG_SPV	internal	Diagnostics			text			both						test harness	
 DM_VK_IMG_UPGRADE	developer	Memory			text			both							
 DM_VK_IND_PEEK	developer	Diagnostics			text			both							

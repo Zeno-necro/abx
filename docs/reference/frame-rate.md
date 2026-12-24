@@ -455,6 +455,14 @@ Frame pacing: the host's frame step, engine frame limiters, present intervals an
 - **Check:** `dm/host/tests/t_lsfg_pacer.c`. Not run on a phone.
 - **Found on:** no game yet (code reading of `vka_framegen.c`).
 
+### Frame generation held the game at a full display queue (experimental switch)
+
+- **Symptom:** (Android, frame generation x2 at 60 Hz) 128 of 399 frames over 45 ms wait in `vkAcquireNextImageKHR`, 22 ms in the middle and 32 at the 90th percentile.
+- **Cause:** every game frame hands over two images and FIFO shows one a refresh. After a late frame the game catches up, the four swapchain images fill, and the acquire waits up to two refreshes for the oldest; the present thread, and the game in `mtl_present_wait`, stand still. An image cannot be shown for less than a refresh, so `DM_LSFG_CATCHUP` cannot drain that queue, and its length stays as delay.
+- **Fix:** `DM_LSFG_ROOM` (default `DM_PERF_EXP`): `vka_present.c` `vka_present_room` leaves the generated image out when the acquire would wait over 1.25 refreshes and shows the game's frame for one refresh. A fifth swapchain image was not chosen: in the simulation it makes the waits rarer but adds 3 to 15 ms of delay.
+- **Check:** `dm/host/tests/t_android_fgroom.c`. In a simulation of the race 0.2 to 0.8 more game frames a second, 0 to 10 % of the generated images left out. Not run on a phone: the `generated frames and the display queue` line gives the waits before and after.
+- **Found on:** [Mario Kart World](../../dm/games/0400C3F00006E000/README.md) (AYN Thor).
+
 ### What frame generation costs the GPU
 
 - **What the host reports:** three timestamps around frame generation's work give the time of its shared passes and of each generated frame, as running averages: the in-game panel's "Now:" line (`generating, 3.1 ms GPU a frame`) and the 15 s `[vk] fps:` line (`frame generation on, its GPU time … ms a game frame: … shared, … a generated frame`). It does not count in the game's own GPU time. On a GPU whose queue has no timestamps nothing is shown.
