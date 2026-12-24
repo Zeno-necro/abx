@@ -3,6 +3,18 @@
 #define DM_FPS_STEPS_ROWS {{"5eb5eb5eb5eb5eb5eb5eb5eb5eb5eb5e", 0x100000, 0x210, 0x214, 1, {0x8}}}
 #define DM_FPS_NSTEPS_ROWS 1
 #define DM_TEST_PIN 1   // sead_pin runs on the Mac here, so the start-up path of the pin is tested, not only sead_pin_wanted
+#if defined(__linux__)   // arm64 Linux with -D__ANDROID__ (make fpslock-linux): the three platform calls the limiters make; what is expected is the Mac's, so the Android-only defaults are off
+#include "../hle.h"
+#include <sys/uio.h>
+#include <unistd.h>
+#undef PLAT_ANDROID
+#define PLAT_ANDROID 0
+int plat_mem_read(uint64_t addr, void *out, size_t len) {
+    struct iovec to = {out, len}, from = {(void *)(uintptr_t)addr, len}; return process_vm_readv(getpid(), &to, 1, &from, 1, 0) == (ssize_t)len ? 0 : -1;
+}
+uint64_t plat_abs_time(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec; }
+void plat_wait_until(uint64_t abs) { struct timespec ts = {(time_t)(abs / 1000000000ull), (long)(abs % 1000000000ull)}; while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR) {} }
+#endif
 #include "../hle_fpslock.c"
 #include <assert.h>
 #include <math.h>
