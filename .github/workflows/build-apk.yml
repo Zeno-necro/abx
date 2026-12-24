@@ -44,6 +44,20 @@ jobs:
             echo "::error title=$(basename "$l" .log)::$m"
           done
           exit 1
+  # The frame rate limiters' unit test needs a Mac (the host's platform layer has no Linux form): the game speed at a frame rate cap (hle_fpslock.c)
+  frame-limit-test:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Frame limits and time owed (t_fpslock, t_mkw_detail)
+        run: |
+          for t in t_fpslock t_mkw_detail; do
+            if ! { make -C dm/host/tests GAME=0400C3F00006E000 build/$t && dm/host/tests/build/$t; } > $t.log 2>&1; then
+              tail -40 $t.log; echo "::error title=$t::$(grep -E 'rror|ssert|FAIL' $t.log | cut -c1-400 | tail -12 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"; exit 1
+            fi
+            tail -3 $t.log
+          done
   apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
