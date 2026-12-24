@@ -673,10 +673,7 @@ run: $(B)/t_lsfg_order
 $(B)/t_lsfg_order: t_lsfg_order.c $(VKA)/lsfg/lsfg_order.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_lsfg_order.c
 # The host tests above that build on Linux with clang alone and need no game (.github/workflows/build-apk.yml runs them for every APK; tests.yml runs all of them on macOS)
-LINUX_APK_T = t_android_gputag t_android_presentwait t_android_viewmemo t_android_keepdesc t_android_nice t_android_lessoften t_dirty_hint t_lsfg_pacer t_lsfg_order t_mkw_detail
-LINUX_APK_T = t_android_gputag t_android_presentwait t_android_viewmemo t_android_keepdesc t_android_nice t_android_prime t_guest_bg t_dirty_hint t_lsfg_pacer t_lsfg_order t_mkw_detail
-LINUX_APK_T = t_android_gputag t_android_presentwait t_android_viewmemo t_android_keepdesc t_android_nice t_android_fbrule t_dirty_hint t_lsfg_pacer t_lsfg_order t_mkw_detail
-LINUX_APK_T = t_android_gputag t_android_presentwait t_android_viewmemo t_android_keepdesc t_android_nice t_android_fgroom t_android_imspare t_dirty_hint t_lsfg_pacer t_lsfg_order t_mkw_detail
+LINUX_APK_T = t_android_gputag t_android_presentwait t_android_viewmemo t_android_keepdesc t_android_nice t_android_lessoften t_android_prime t_guest_bg t_android_fbrule t_android_fgroom t_android_imspare t_dirty_hint t_lsfg_pacer t_lsfg_order t_mkw_detail
 .PHONY: apk-host-tests
 apk-host-tests: $(addprefix $(B)/,$(LINUX_APK_T))
 	for t in $(LINUX_APK_T); do $(B)/$$t || exit 1; done
