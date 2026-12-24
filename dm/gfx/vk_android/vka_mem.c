@@ -1593,6 +1593,7 @@ static void rss_log(const char *why, int full) {
     vkrs_format(line, sizeof line, &st, roll, mi);
     LOG("[mem] rss: %s; read in %.0f ms (%s, DM_MEM_RSSLOG, smaps)", line, ms, why);
 }
+static void fb_help_line(void);   // File-backed pools (below)
 static void *rss_main(void *arg) {
     (void)arg; pthread_setname_np(pthread_self(), "vk-rss");
     const char *e = getenv("DM_MEM_RSSLOG"); int period = e && *e ? atoi(e) : 60;
@@ -1603,7 +1604,7 @@ static void *rss_main(void *arg) {
         sleep(1);
         uint64_t now = mono_ns();
         if (!first && vka_frame() > 0) { first = 1; last = now; rss_log("first frame", full); }
-        else if (now - last >= (uint64_t)period * 1000000000ull) { last = now; rss_log("periodic", full); }
+        else if (now - last >= (uint64_t)period * 1000000000ull) { last = now; rss_log("periodic", full); fb_help_line(); }
     }
     return NULL;
 }
@@ -1640,7 +1641,77 @@ int vka_mod_off(uint64_t addr, const char **name, uint64_t *off) {
 static pthread_mutex_t g_fbmu = PTHREAD_MUTEX_INITIALIZER;   // the table and the file's size; lock order g_pl, then g_fbmu (never held across a swap)
 static vkfb_tab g_fb; static _Atomic int g_fb_n;            // pieces still mapped from the file (g_fb_n: their count, read without the lock)
 static int g_fb_fd = -2, g_fb_pm = -2, g_fb_err; static uint64_t g_fb_next;
-static struct { uint64_t pools, moved, back, cut, fails, back_fails, gone; int64_t wb0; } g_fbs;
+static struct { uint64_t pools, moved, back, cut, fails, back_fails, gone, move_ns, back_ns; int64_t wb0; } g_fbs;   // move_ns, back_ns: the time the calling threads spent in the moves
+// DM_MEM_FILEBACK_SHORT (live; default DM_PERF_EXP, 0; experimental): a texture pool that already holds its data at Initialize and will be finalized within a minute stays anonymous
+// memory (vka_fbrule.h: learnt from the last two such pools). Moving it cost the game's thread the copy and the wait for flash, the replay the read back from flash for its images,
+// and Finalize a second one, for a pool that lives a second. The first two are moved as before, but their copy stays in the page cache (up to VKFB_DROP bytes, vkfb_to_file keep), so
+// their images are made from RAM. Needs /proc/self/pagemap (whether a page holds data); not readable: off, logged once. 0: every pool is moved, as before
+static vkfr g_fbr; static _Atomic int g_fbr_n; static int g_fbr_pm = -2;   // under g_fbmu (g_fbr_n: the pools it knows, read without the lock)
+static _Atomic int g_fbr_off;
+static int fb_short_on(void) { return !atomic_load_explicit(&g_fbr_off, memory_order_relaxed) && VKA_ENV("DM_MEM_FILEBACK_SHORT", VKA_ENV("DM_PERF_EXP", 0)) != 0; }
+// The texture pool [lo, lo + size) is made: 0 = moved as before (not full, or too large for the rule), 1 = full, moved, its copy kept in RAM, 2 = full, left in RAM
+static int fb_short_ask(uintptr_t lo, uint64_t size) {
+    if (size > VKFR_LEFT_MAX) return 0;
+    pthread_mutex_lock(&g_fbmu);
+    if (g_fbr_pm == -2) g_fbr_pm = open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC);
+    int pm = g_fbr_pm, nofile = g_fb_fd == -1;   // (no file could be made: nothing is moved, nothing to keep back)
+    pthread_mutex_unlock(&g_fbmu);
+    if (nofile) return 0;
+    int64_t data = vkfb_count(pm, lo, (size_t)(size / VKFB_PG));
+    if (data < 0) { if (!atomic_exchange(&g_fbr_off, 1)) VLOG("short-lived pools (DM_MEM_FILEBACK_SHORT): /proc/self/pagemap cannot be read: off, every pool is moved to the file as before"); return 0; }
+    if (!vkfr_full((uint64_t)data, size / VKFB_PG)) return 0;
+    pthread_mutex_lock(&g_fbmu);
+    int left = vkfr_add(&g_fbr, lo, size, mono_ns()), first = left && g_fbr.left_n == 1, cap = !left && g_fbr.cap_n == 1; atomic_store(&g_fbr_n, g_fbr.n);
+    pthread_mutex_unlock(&g_fbmu);
+    if (first) VLOG("short-lived pools (DM_MEM_FILEBACK_SHORT): the last %d texture pools made with their data in them were finalized within %d s: such pools stay in RAM from now on (this one %.1f MiB; at most %llu MiB together)",
+                    VKFR_STREAK, (int)(VKFR_YOUNG_NS / 1000000000ull), size / 1048576.0, (unsigned long long)(VKFR_LEFT_MAX >> 20));
+    if (cap) { static _Atomic int n; if (!atomic_exchange(&n, 1)) VLOG("short-lived pools (DM_MEM_FILEBACK_SHORT): %llu MiB of them are in RAM already: a pool of %.1f MiB is moved to the file as before", (unsigned long long)(VKFR_LEFT_MAX >> 20), size / 1048576.0); }
+    return left ? 2 : 1;
+}
+// [lo, hi) is finalized (back) or released: the rule learns how long it lived
+static void fb_short_end(uintptr_t lo, uintptr_t hi, int back) {
+    if (!atomic_load_explicit(&g_fbr_n, memory_order_relaxed)) return;
+    pthread_mutex_lock(&g_fbmu);
+    if (back) (void)vkfr_end(&g_fbr, lo, mono_ns()); else vkfr_release(&g_fbr, lo, hi);
+    uint64_t late = g_fbr.late_n; atomic_store(&g_fbr_n, g_fbr.n);
+    pthread_mutex_unlock(&g_fbmu);
+    if (late) { static _Atomic int n; if (!atomic_exchange(&n, 1)) VLOG("short-lived pools (DM_MEM_FILEBACK_SHORT): a pool left in RAM lived longer than %d s: the next ones are moved to the file until two in a row are short-lived again", (int)(VKFR_YOUNG_NS / 1000000000ull)); }
+}
+// DM_MEM_FILEBACK_AHEAD (live; default DM_PERF_EXP, 0; experimental): what a texture upload is about to read from a file-backed pool, and what Finalize is about to copy back, is
+// read ahead (vka_fileback.h vkfb_ahead): the parts the kernel has dropped are asked for in one go instead of one fault after another, each of which waits for its own read.
+// The ask is one mincore a 2 MiB (some microseconds) and one madvise a missing 128 KiB; nothing else changes. A call the kernel refuses turns it off, logged once
+static _Atomic int g_fba_off; static _Atomic uint64_t g_fba_n, g_fba_miss_n, g_fba_miss, g_fba_ns;   // uploads that asked, those with pages missing, the pages, the time in the calls
+static int fb_ahead_on(void) { return !atomic_load_explicit(&g_fba_off, memory_order_relaxed) && VKA_ENV("DM_MEM_FILEBACK_AHEAD", VKA_ENV("DM_PERF_EXP", 0)) != 0; }
+void vka_fb_ahead(uintptr_t lo, uintptr_t hi) {   // [lo, hi): guest storage about to be read (vka_tex.c upload_ahead); any thread
+    if (hi <= lo || !atomic_load_explicit(&g_fb_n, memory_order_relaxed) || !fb_ahead_on()) return;
+    vkfb_run r[8]; int k = 0;
+    if (pthread_mutex_trylock(&g_fbmu)) return;   // (a pool is being recorded: no wait for a hint)
+    for (int i = 0; i < g_fb.n && k < 8; i++) { const vkfb_piece *p = &g_fb.p[i]; if (p->lo < hi && lo < p->hi) r[k++] = (vkfb_run){p->lo > lo ? p->lo : lo, p->hi < hi ? p->hi : hi}; }
+    pthread_mutex_unlock(&g_fbmu);
+    if (!k) return;
+    // (A piece placed or given back meanwhile: the calls then ask about other memory of the range, which changes nothing)
+    uint64_t t0 = mono_ns(), miss = 0; int err = 0;
+    for (int i = 0; i < k && !err; i++) miss += vkfb_ahead(r[i].lo, r[i].hi, &err);
+    atomic_fetch_add_explicit(&g_fba_n, 1, memory_order_relaxed); atomic_fetch_add_explicit(&g_fba_ns, mono_ns() - t0, memory_order_relaxed);
+    if (miss) { atomic_fetch_add_explicit(&g_fba_miss_n, 1, memory_order_relaxed); atomic_fetch_add_explicit(&g_fba_miss, miss, memory_order_relaxed); }
+    if (err && err != ENOMEM && err != EAGAIN && !atomic_exchange(&g_fba_off, 1)) VLOG("read ahead of file-backed pools (DM_MEM_FILEBACK_AHEAD): the kernel refuses it (%s): off, pages are read as they are touched", strerror(err));
+}
+// What the two did so far, after the periodic `[mem] rss:` line when anything moved since the last one
+static void fb_help_line(void) {
+    static uint64_t last; static int none;
+    int sh = fb_short_on(), ah = fb_ahead_on();
+    pthread_mutex_lock(&g_fbmu);
+    uint64_t pools = g_fbs.pools, moved = g_fbs.moved, back = g_fbs.back, mns = g_fbs.move_ns, bns = g_fbs.back_ns, ln = g_fbr.left_n, lb = g_fbr.left_b, sn = g_fbr.short_n, sb = g_fbr.short_b, late = g_fbr.late_n, now = g_fbr.left_now;
+    pthread_mutex_unlock(&g_fbmu);
+    uint64_t an = atomic_load(&g_fba_n), amn = atomic_load(&g_fba_miss_n), am = atomic_load(&g_fba_miss), ans = atomic_load(&g_fba_ns), key = pools + back + ln + sn + late + am;
+    if (!pools && !ln) { if ((sh || ah) && !none++) VLOG("file-backed pools: none so far: DM_MEM_FILEBACK_SHORT and DM_MEM_FILEBACK_AHEAD have nothing to do (they follow DM_MEM_FILEBACK_KINDS, RAM saver)"); return; }
+    if (key == last) return;
+    last = key;
+    VLOG("file-backed pools' cost: %llu moved, %.1f MiB in %.0f ms; %.1f MiB read back in %.0f ms; short-lived pools (DM_MEM_FILEBACK_SHORT %s): %llu left in RAM (%.1f MiB; %.1f MiB now), %llu of them gone within %d s = %.1f MiB neither written to flash nor read back, %llu lived longer; "
+         "read ahead (DM_MEM_FILEBACK_AHEAD %s): %llu uploads asked, %llu had pages out of RAM, %.1f MiB, %.1f ms in the calls",
+         (unsigned long long)pools, moved / 1048576.0, mns / 1e6, back / 1048576.0, bns / 1e6, sh ? "on" : "off", (unsigned long long)ln, lb / 1048576.0, now / 1048576.0, (unsigned long long)sn, (int)(VKFR_YOUNG_NS / 1000000000ull), sb / 1048576.0,
+         (unsigned long long)late, ah ? "on" : "off", (unsigned long long)an, (unsigned long long)amn, am * (double)VKFB_PG / 1048576.0, ans / 1e6);
+}
 static int fb_kinds(void) {   // bit 1 shader, bit 2 texture; 0 off
     static int v = -1;
     if (v >= 0) return v;
@@ -1701,6 +1772,8 @@ void dm_gfx_pool_fileback(const void *mem, uint64_t size, int kind) {   // hle_n
     if (kind == 2) { int64_t mb = fb_tex_mb(); if (mb > 0 && size < (uint64_t)mb << 20) return; }
     uintptr_t lo = (uintptr_t)mem, hi = lo + size; const char *what = kind == 1 ? "shader code" : "texture";
     if ((lo | size) & (VKFB_PG - 1)) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VLOG("file-backed pools: pool %#lx+%#llx is not page aligned: stays anonymous", (unsigned long)lo, (unsigned long long)size); return; }
+    int keep = 0;   // (its copy stays in the page cache: DM_MEM_FILEBACK_SHORT)
+    if (kind == 2 && fb_short_on()) { int s = fb_short_ask(lo, size); if (s == 2) return; keep = s == 1; }
     uint64_t t0 = mono_ns();
     pthread_mutex_lock(&g_pl);   // no placement over it meanwhile
     int si = sg_find(hi - 1), placed = si >= 0 && g_sg[si].hi > lo;   // (the last segment starting below hi: segments are disjoint and sorted)
@@ -1727,7 +1800,7 @@ void dm_gfx_pool_fileback(const void *mem, uint64_t size, int kind) {   // hle_n
     if (known) {
         swap_begin(lo, hi);
         prot_readonly(pr, npr);   // writers wait in the fault hook from here
-        r = vkfb_to_file(g_fb_fd, (uint64_t)off, lo, size, rr, nrr, g_fb_pm, &copied, &lost);
+        r = vkfb_to_file(g_fb_fd, (uint64_t)off, lo, size, rr, nrr, g_fb_pm, keep, &copied, &lost);
         if (lost) plat_mem_name_guest((void *)lo, size);   // (mapped again as anonymous memory from the copy)
         if (!r || lost) prot_apply(pr, npr);   // the new mapping is read-write: the protections the range had
         else for (int i = 0; i < npr; i++) sw_mprotect(pr[i].lo, pr[i].hi - pr[i].lo, pr[i].prot);   // not moved: the old pages, their protections back
@@ -1739,13 +1812,13 @@ void dm_gfx_pool_fileback(const void *mem, uint64_t size, int kind) {   // hle_n
     char st[400];
     pthread_mutex_lock(&g_fbmu);
     if (!r && !vkfb_tab_add(&g_fb, lo, hi, (uint64_t)off)) r = -ENOMEM;   // (not in the table: it would never go back; a table that cannot grow is a failure, the pool is moved back below)
-    int nlog = 0; if (!r) { g_fbs.pools++; g_fbs.moved += copied; atomic_store(&g_fb_n, g_fb.n); nlog = g_fbs.pools <= 8 || !(g_fbs.pools & 63); } else g_fbs.fails++;
+    int nlog = 0; if (!r) { g_fbs.pools++; g_fbs.moved += copied; g_fbs.move_ns += mono_ns() - t0; atomic_store(&g_fb_n, g_fb.n); nlog = g_fbs.pools <= 8 || !(g_fbs.pools & 63); } else g_fbs.fails++;
     if (r && r != -ENOMEM) vkfb_punch(g_fb_fd, (uint64_t)off, size);
     fb_line(st, sizeof st);
     pthread_mutex_unlock(&g_fbmu);
     if (r == -ENOMEM && known) {   // moved, but not recorded: back to anonymous memory now
         pthread_mutex_lock(&g_pl); swap_begin(lo, hi); prot_readonly(pr, npr); uint64_t c2; int l2;
-        int r2 = vkfb_to_anon(g_fb_fd, (uint64_t)off, lo, size, rr, nrr, &c2, &l2); if (!r2 || l2) plat_mem_name_guest((void *)lo, size); prot_apply(pr, npr); swap_end_ok(0); swap_end(); pthread_mutex_unlock(&g_pl);
+        int r2 = vkfb_to_anon(g_fb_fd, (uint64_t)off, lo, size, rr, nrr, 0, &c2, &l2); if (!r2 || l2) plat_mem_name_guest((void *)lo, size); prot_apply(pr, npr); swap_end_ok(0); swap_end(); pthread_mutex_unlock(&g_pl);
         if (!r2 || l2) { pthread_mutex_lock(&g_fbmu); vkfb_punch(g_fb_fd, (uint64_t)off, size); pthread_mutex_unlock(&g_fbmu); }
         VRED("file-backed pools: pool %#lx+%#llx (%s): no room in the table: %s", (unsigned long)lo, (unsigned long long)size, what, !r2 || l2 ? "moved back to anonymous memory" : "STAYS FILE-BACKED, not in the table");
     } else if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8)
@@ -1767,8 +1840,10 @@ static void fb_placed(uintptr_t lo, uintptr_t hi) {
 }
 // [lo, hi) finalized (back: its pieces go back to anonymous memory, with their bytes) or released by the host (back 0: dropped, the host maps fresh pages there)
 static void fb_gone(uintptr_t lo, uintptr_t hi, int back) {
-    if (!atomic_load_explicit(&g_fb_n, memory_order_relaxed) || hi <= lo) return;
-    uint64_t t0 = mono_ns();
+    if (hi <= lo) return;
+    fb_short_end(lo, hi, back);
+    if (!atomic_load_explicit(&g_fb_n, memory_order_relaxed)) return;
+    uint64_t t0 = mono_ns(); int ahead = back && fb_ahead_on();
     if (back) pthread_mutex_lock(&g_pl);   // (no placement over it meanwhile; a release runs with the range going away)
     pthread_mutex_lock(&g_fbmu);
     int cap = g_fb.n + 1; vkfb_piece *cut = malloc((size_t)cap * sizeof *cut);
@@ -1783,7 +1858,7 @@ static void fb_gone(uintptr_t lo, uintptr_t hi, int back) {
         int known = fb_runs(a, e, pr, &npr, rr, &nrr);
         if (known) {
             swap_begin(a, e); prot_readonly(pr, npr);
-            r = vkfb_to_anon(g_fb_fd, cut[i].off, a, e - a, rr, nrr, &c, &l);
+            r = vkfb_to_anon(g_fb_fd, cut[i].off, a, e - a, rr, nrr, ahead, &c, &l);
             if (!r || l) plat_mem_name_guest((void *)a, e - a);   // (named as the guest block again, as sw_mmap_fixed does: it merges with its neighbours)
             if (!r || l) prot_apply(pr, npr); else for (int j = 0; j < npr; j++) sw_mprotect(pr[j].lo, pr[j].hi - pr[j].lo, pr[j].prot);
             swap_end_ok(!r && !l); swap_end();
@@ -1796,7 +1871,7 @@ static void fb_gone(uintptr_t lo, uintptr_t hi, int back) {
     if (back) pthread_mutex_unlock(&g_pl);
     free(cut);
     if (!k) return;
-    char st[400]; pthread_mutex_lock(&g_fbmu); g_fbs.back += rb; g_fbs.back_fails += (uint64_t)failed; g_fbs.gone++; uint64_t ng = g_fbs.gone; fb_line(st, sizeof st); pthread_mutex_unlock(&g_fbmu);
+    char st[400]; pthread_mutex_lock(&g_fbmu); g_fbs.back += rb; g_fbs.back_ns += back ? mono_ns() - t0 : 0; g_fbs.back_fails += (uint64_t)failed; g_fbs.gone++; uint64_t ng = g_fbs.gone; fb_line(st, sizeof st); pthread_mutex_unlock(&g_fbmu);
     if (failed) VRED("file-backed pools: %#lx-%#lx: %d of %d pieces did not go back to anonymous memory (a mapping or the protections failed): they stay file-backed with their bytes. %s", (unsigned long)lo, (unsigned long)hi, failed, k, st);
     else if (ng <= 8 || !(ng & 63) || lostn) VLOG("file-backed pools: %#lx-%#lx %s: %d piece%s, %.1f MiB read back (%.1f ms)%s; %s", (unsigned long)lo, (unsigned long)hi, back ? "finalized, back to anonymous memory" : "released (dropped)",
                                                   k, k == 1 ? "" : "s", rb / 1048576.0, (mono_ns() - t0) / 1e6, lostn ? " (a failed mremap took a range down: mapped again from the copy)" : "", st);
