@@ -16,6 +16,7 @@
 #include "vka_present_fsr.h"
 #include "vka_present_scale.h"
 #include "vka_present_wait.h"
+#include "vka_fgroom.h"
 #if __has_include("game_profile.h")
 #include "game_profile.h"
 #endif
@@ -65,6 +66,7 @@ static VkImage g_simg[MAXIMG]; static VkSemaphore g_sdone[MAXIMG]; static uint32
 static struct { VkCommandBuffer cb; VkFence fence; VkSemaphore acq; vka_img *held; int used; } g_fr[NFRAME];
 static VkCommandPool g_ppool; static unsigned g_fi;
 static uint64_t g_refresh_ns, g_last_desired, g_drawable_ns;
+static fgr g_room; static uint64_t g_room_wait; static int g_room_want, g_room_cut;   // DM_LSFG_ROOM (vka_present_room): the display queue, this game frame's acquire waits, whether it wanted generated images, how many were left out (present thread)
 static int g_recreate;
 static struct { uint64_t n; double t; } g_pres[PRING];
 static VkSurfaceTransformFlagBitsKHR g_pre = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;   // the swapchain's preTransform
@@ -738,7 +740,7 @@ static int swap_create(void) {
     }
     g_refresh_ns = 0;
     if (V.display_timing && vk.vkGetRefreshCycleDurationGOOGLE) { VkRefreshCycleDurationGOOGLE rc; if (!vk.vkGetRefreshCycleDurationGOOGLE(V.dev, sw, &rc)) g_refresh_ns = rc.refreshDuration; }
-    g_last_desired = 0; g_recreate = 0;
+    g_last_desired = 0; g_recreate = 0; fgr_queue_new(&g_room);
     g_refresh_n = 0;
     VLOG("swapchain %ux%u, %u images, format %d, FIFO, transform %#x (surface %#x%s), refresh %.2f Hz%s", ext.width, ext.height, g_nimg, pick.format, pre, caps.currentTransform,
          rot_rotates(pre) ? ": pre-rotated" : rot_rotates(caps.currentTransform) ? ": the compositor rotates" : "", g_refresh_ns ? 1e9 / g_refresh_ns : 0.0,
@@ -886,7 +888,8 @@ static int present_one(const pq_item *it) {
     if (g_fsr.mid[k] && !fsr_wanted()) fsr_free(k);   // FSR switched off live: frame k's fence is signalled, so its intermediate image is no longer read
     uint32_t idx; uint64_t t0 = now_ns();
     VkResult r = vk.vkAcquireNextImageKHR(V.dev, g_swap, 1000000000ull, g_fr[k].acq, VK_NULL_HANDLE, &idx);
-    g_drawable_ns += now_ns() - t0;
+    uint64_t t1 = now_ns(); g_drawable_ns += t1 - t0; g_room_wait += t1 - t0;
+    if (!r || r == VK_SUBOPTIMAL_KHR) fgr_acquired(&g_room, g_nimg, t0, t1);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) { g_recreate = 1; vka_tex_drop(im); return 0; }
     if (r == VK_SUBOPTIMAL_KHR) suboptimal();   // presented this once; the next present recreates when the size or the rotation changed
     if (r && r != VK_SUBOPTIMAL_KHR) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("vkAcquireNextImageKHR %d", r); vka_tex_drop(im); return 0; }
@@ -991,6 +994,7 @@ static int present_one(const pq_item *it) {
         if (want < now) want = now;
         g_last_desired = want; want -= g_refresh_ns / 2;
     } else g_last_desired = 0;
+    fgr_present(&g_room, g_last_desired);
     VkPresentTimeGOOGLE pt = {(uint32_t)it->ticket, want};
     VkPresentTimesInfoGOOGLE ptv = {VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE, .swapchainCount = 1, .pTimes = &pt};
     VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .pNext = V.display_timing ? &ptv : NULL, .waitSemaphoreCount = 1, .pWaitSemaphores = &g_sdone[idx], .swapchainCount = 1, .pSwapchains = &g_swap, .pImageIndices = &idx};
@@ -1023,6 +1027,41 @@ static int present_one(const pq_item *it) {
     return 1;
 }
 
+// DM_LSFG_ROOM (live; default DM_PERF_EXP, 0): how many of the ng images generated for a game frame go to the display (the frame generation asks before it records them; interval:
+// the game frame's time, fence: its timeline value). Fewer, down to none, when the swapchain has no image free for them in time: the acquire would hold this thread, and the
+// game in mtl_present_wait, for up to two refreshes (22 ms in the middle, 32 at the 90th percentile, in 128 of 399 long frames of a Mario Kart World race on the AYN Thor at 60 Hz with x2). The
+// game's frame is then shown for one refresh, so the queue gets shorter by a refresh for each image left out, and with it the time from a button to the screen.
+// vka_fgroom.h has the model and the rule. An acquire may wait 1.25 refreshes: less left out many more images for no more game frames in a simulation of that race (1.25: 0.2 to
+// 0.8 more game frames a second and 4 to 48 ms less from the game's frame to the screen, 0 to 10 % of the generated images left out; 0.35: up to 22 % left out for the same game frames).
+// Only where an image already has the shortest time there is: with refreshes to spare (30 fps x2 at 120 Hz) DM_LSFG_CATCHUP shortens the times instead
+int vka_present_room(int ng, double interval, uint64_t fence) {
+    g_room_want = g_room_cut = 0;
+    if (!VKA_ENV("DM_LSFG_ROOM", VKA_ENV("DM_PERF_EXP", 0))) { if (g_room.phase || g_room.frames) memset(&g_room, 0, sizeof g_room); return ng; }   // (on again: watched anew)
+    if (ng <= 0) return ng;
+    if (!g_refresh_ns) { static int told; if (!told++) VLOG("generated frames and the display queue (DM_LSFG_ROOM): off, the display's refresh time is not known (no display timing)"); return ng; }
+    if (interval / (ng + 1) * 1e9 >= (double)g_refresh_ns * 1.5) return ng;
+    g_room_want = 1;
+    uint64_t lim = g_refresh_ns + g_refresh_ns / 4;
+    int g = fgr_room(&g_room, g_nimg, ng, g_refresh_ns, now_ns(), lim);
+    if (g == ng || g_room.phase != 1) return ng;
+    // The images are acquired once the game's frame is done on the GPU (vka_present_lock_ready waits for that): waited for here instead, and asked again with what is left then
+    if (fence && VKA_ENV("DM_VK_PRESENT_PREWAIT", 1) && !vka_hung() && fence <= vka_fence_queued()) {
+        pw_fence_wait(fence); g = fgr_room(&g_room, g_nimg, ng, g_refresh_ns, now_ns(), lim);
+    }
+    g_room_cut = ng - g;
+    return g;
+}
+static void room_frame(void) {   // the game frame's images are all handed over
+    uint64_t w = g_room_wait; int want = g_room_want; g_room_wait = 0; g_room_want = 0;
+    if (!want) return;
+    int e = fgr_frame(&g_room, w, g_room_cut, g_refresh_ns + g_refresh_ns / 4);
+    if (e == FGR_IDLE) VLOG("generated frames and the display queue (DM_LSFG_ROOM): no acquire waited in %d game frames, nothing to leave out so far", FGR_WATCH);
+    else if (e == FGR_START) VLOG("generated frames and the display queue (DM_LSFG_ROOM): acquires waited %.1f ms a game frame, %.1f at most, over %d game frames; from here generated images the queue has no room for are left out",
+                                  g_room.before, g_room.before_most, FGR_WATCH);
+    else if (e == FGR_REPORT || e == FGR_OFF)
+        VLOG("generated frames and the display queue (DM_LSFG_ROOM): %u of %u game frames without all their generated images, acquires waited %.1f ms a game frame, %.1f at most (before: %.1f, %.1f)%s",
+             g_room.last.cut, g_room.last.frames, g_room.last.wait, g_room.last.most, g_room.before, g_room.before_most, e == FGR_OFF ? "; the queue does not follow on this device: off for this run" : "");
+}
 void vka_perf_thread(int nice); void vka_perf_frame(double period_s);   // vka_perf.c
 static void *present_main(void *arg) {
     (void)arg; pthread_setname_np(pthread_self(), "vk-present"); vka_fp_host("vk-present"); vka_perf_thread(-8);
@@ -1039,11 +1078,12 @@ static void *present_main(void *arg) {
         g_fg_on = out_period > 0;
         if (out_period > 0) it.period = out_period;
         for (int g = 0; g < ng; g++) { pq_item gi = it; gi.src = gen[g]; gi.has_crop = 0; gi.ticket = 0; gi.fence = 0; gi.hold = hold; vka_fps_note(present_one(&gi), 1); }
-        it.hold = ng ? hold : game_period;
+        it.hold = hold > 0 ? hold : game_period;   // (hold without a generated image: they were left out, vka_present_room)
         int shown = present_one(&it);
         if (shown) dm_guest_frame_tick();
         if (!shown || !V.display_timing) pres_note(it.ticket, shown ? now_ns() / 1e9 : -1);
         vka_fps_note(shown, 0);
+        room_frame();
         pthread_mutex_lock(&g_pmu);
         if (it.ticket > g_pq_done) g_pq_done = it.ticket;
         pthread_cond_broadcast(&g_pcv);

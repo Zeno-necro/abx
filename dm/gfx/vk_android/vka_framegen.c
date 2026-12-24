@@ -365,6 +365,10 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     double gp = F.pacer.smoothed_interval > period ? F.pacer.smoothed_interval : period;
     size_t ng = lsfg_warmup_step(&F.wu, plan, lsfg_room(period > 0 ? gp : 0, (double)rns / 1e9, LSFG_MAX_GENERATIONS), &warm, &capped);
     if (capped) F.pacer.issued = ng;   // the pacer counts what was generated (its unloaded rate is measured on frames without)
+    // DM_LSFG_ROOM: images the swapchain has no room for are left out before they are recorded. The shared passes still run (warm), so the next game frame can generate again;
+    // the pacer keeps the plan as issued: such a frame follows a full display queue and says nothing of the game's rate without generation
+    int left = 0;
+    { int room = vka_present_room((int)ng, gp, fence); if (room < (int)ng) { ng = (size_t)room; left = 1; } }
 
     unsigned k = F.fi++ % NFG;
     if (!F.fr[k].cb) {
@@ -422,7 +426,8 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     if (interval < period) interval = period;
     // DM_LSFG_CATCHUP=0 (live): each image held for its full share of the measured interval, however many wait for the panel. On the AYN Thor that kept Mario Kart World at
     // 23.3 fps for 50 s after a heavy scene (43 ms measured, two images of 21.5 ms: 43 ms again) with 16 ms of GPU work a frame
-    if (ng) {
+    if (left) *hold = r ? 0 : (double)vka_refresh_ns() / 1e9;   // the shortest time there is, or the queue would stay as long as it was
+    else if (ng) {
         double share = interval / (double)(ng + 1), ahead = VKA_ENV("DM_LSFG_CATCHUP", 1) ? vka_present_ahead(share) : 0;
         *hold = lsfg_hold(interval, (double)rns / 1e9, ng, ahead);
         static unsigned n, cut; static double most;   // (present thread)
