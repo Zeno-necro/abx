@@ -16,7 +16,7 @@ on:
     branches: [mkw-8gb, thor-perf, codex/android12-mkw-ci, perf-30fps, release-2.6, fix/s10-movie-wait]
 env:
   # The two editions are the same app (dev.nxnative.android.mkw8gb: an update keeps the saves). versionCode stays 1, so an older test APK can still be installed over a newer one
-  NX_VERSION: '0.3.6'
+  NX_VERSION: '0.3.7'
 jobs:
   # The launcher's and the tools' tests that need no Mac (tests.yml runs everything, on macOS): the pure Java classes on the JVM, the game profiles, the switch tables
   android-tests:
@@ -97,13 +97,18 @@ jobs:
           fi
       - name: On-device packer stage (android/ondevice/build.sh)
         run: zsh android/ondevice/build.sh "$RUNNER_TEMP/ondev" || { for f in "$RUNNER_TEMP"/ondev/*.log "$RUNNER_TEMP"/ondev/build/*.log; do [ -f "$f" ] && { echo "== $f"; tail -40 "$f"; }; done; exit 1; }
+      # Alpine's Turnip for the Thor's Adreno 740, checked by SHA-256 (android/drivers/alpine-turnip/README.md)
+      - name: The AYN edition's GPU driver
+        run: |
+          zip=$(python3 scripts/fetch_alpine_driver.py "$RUNNER_TEMP/driver")
+          echo "NX_DRIVER_ZIP=$zip" >> "$GITHUB_ENV"
       - name: AYN edition (Android 13 and newer)
         working-directory: android/app
         env:
           NX_LOG_RELAY: ${{ vars.NX_LOG_RELAY }}
         run: |
           mkdir -p "$RUNNER_TEMP/apks"
-          ./gradlew --no-daemon --stacktrace -PnxPackStage="$RUNNER_TEMP/ondev/stage" -PnxApp=mkw8gb '-PnxLabel=Banana Native AYN' -PnxVersion="$NX_VERSION-ayn" -PnxMinSdk=33 apk
+          ./gradlew --no-daemon --stacktrace -PnxPackStage="$RUNNER_TEMP/ondev/stage" -PnxApp=mkw8gb '-PnxLabel=Banana Native AYN' -PnxVersion="$NX_VERSION-ayn" -PnxMinSdk=33 -PnxBundleDriver="$NX_DRIVER_ZIP" apk
           # (the file names stay: the in-app updater of v0.2.1 and v0.2.2 looks for them; the release shows them under the editions' names)
           cp out/nxnative-android-mkw8gb.apk "$RUNNER_TEMP/apks/banana-native-api33-test.apk"
       - name: Android 12 edition (Vulkan 1.1 and newer)
@@ -114,6 +119,12 @@ jobs:
           rm -f out/nxnative-android-mkw8gb.apk
           ./gradlew --no-daemon --stacktrace -PnxPackStage="$RUNNER_TEMP/ondev/stage" -PnxApp=mkw8gb '-PnxLabel=Banana Native Android 12' -PnxVersion="$NX_VERSION-android12" -PnxMinSdk=31 apk
           cp out/nxnative-android-mkw8gb.apk "$RUNNER_TEMP/apks/banana-native-android12-api31-test.apk"
+      - name: The driver is in the AYN edition only
+        run: |
+          cd "$RUNNER_TEMP/apks"
+          n=$(basename "$NX_DRIVER_ZIP"); unzip -p banana-native-api33-test.apk "assets/drivers/$n" | cmp - "$NX_DRIVER_ZIP"
+          unzip -p banana-native-api33-test.apk assets/drivers/NOTICE.txt | grep -q "$(grep -m1 'commit' "$GITHUB_WORKSPACE/android/drivers/alpine-turnip/NOTICE.txt")"
+          if unzip -l banana-native-android12-api31-test.apk | grep 'assets/drivers/'; then echo "::error::the Android 12 edition carries the driver"; exit 1; fi
       - name: Source and checksums
         run: |
           printf 'version=%s\ncommit=%s\nref=%s\napi33_min_sdk=33\nandroid12_min_sdk=31\npackage=dev.nxnative.android.mkw8gb (debug-signed, side-by-side test app)\nsigner=%s\n' "$NX_VERSION" "$GITHUB_SHA" "$GITHUB_REF" "$NX_SIGNER" > "$RUNNER_TEMP/apks/build-info.txt"

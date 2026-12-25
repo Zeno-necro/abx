@@ -7,7 +7,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 
+import java.util.Enumeration;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
 
 /**
@@ -64,6 +66,24 @@ final class DriverZip {
         if (!f.isFile() || f.length() > MAX_META) return null;
         try (InputStream in = new FileInputStream(f)) { return Streams.readAll(in); }
         catch (IOException | SecurityException e) { return null; }
+    }
+
+    /** The driver zip an app's APK brings (assets/drivers/&lt;name&gt;.zip, one: Alpine's), copied to out; throws with the reason when there is none. install checks what is in it */
+    static void fromApk(File apk, File out) throws IOException {
+        try (ZipFile z = new ZipFile(apk)) {
+            ZipEntry found = null;
+            for (Enumeration<? extends ZipEntry> l = z.entries(); l.hasMoreElements();) {
+                ZipEntry e = l.nextElement();
+                if (e.isDirectory() || !e.getName().matches("assets/drivers/[^/]+\\.zip")) continue;
+                if (found != null) throw new IOException("more than one GPU driver in the app: which one is not known");
+                found = e;
+            }
+            if (found == null) throw new IOException("no GPU driver in this app");
+            try (InputStream in = z.getInputStream(found); OutputStream o = new FileOutputStream(out)) {
+                byte[] b = new byte[1 << 16]; long total = 0; int k;
+                while ((k = in.read(b)) > 0) { if ((total += k) > MAX_BYTES) throw new IOException("more than 512 MB: not a driver zip"); o.write(b, 0, k); }
+            }
+        } catch (RuntimeException e) { throw new IOException("the app file cannot be read: " + e.getMessage(), e); }
     }
 
     /** Unpacks the zip into root/&lt;name from its meta.json, else fallbackName&gt;/ and returns that folder; throws with the reason, leaving root as it was */

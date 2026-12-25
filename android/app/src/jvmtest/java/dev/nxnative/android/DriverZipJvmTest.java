@@ -63,6 +63,16 @@ public final class DriverZipJvmTest {
 
     static String read(File f) throws IOException { return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8); }
 
+    /** An app's APK with the given entries, and the driver zip taken out of it (null: refused, with a reason) */
+    static byte[] fromApk(File dir, String[] names, byte[] driver) throws IOException {
+        File apk = new File(dir, "app.apk"), out = new File(dir, "out.zip");
+        try (ZipOutputStream z = new ZipOutputStream(Files.newOutputStream(apk.toPath()))) {
+            for (String e : names) { z.putNextEntry(new ZipEntry(e)); z.write(driver); z.closeEntry(); }
+        }
+        try { DriverZip.fromApk(apk, out); } catch (IOException e) { check(e.getMessage() != null && !e.getMessage().isEmpty(), "fromApk: a reason"); return null; }
+        return Files.readAllBytes(out.toPath());
+    }
+
     /** The earlier driver as it was, and nothing half-installed beside it */
     static void unchanged(File root, String what) throws IOException {
         File d = new File(root, "Turnip_v32");
@@ -148,6 +158,18 @@ public final class DriverZipJvmTest {
         check(d.getName().equals("Turnip_v32") && read(new File(d, "libvulkan_freedreno.so")).equals("v33 lib"), "replaced by the new version");
         String[] l = root.list();
         check(l != null && l.length == 1, "nothing beside the replaced driver");
+
+        // the driver zip inside an app's APK (Alpine's): the one in assets/drivers, installed as any; none or two are refused, and so is a file that is no APK
+        byte[] got = fromApk(t, new String[] {"classes.dex", "assets/pack/tools.zip", "assets/drivers/NOTICE.txt", "assets/drivers/Alpine.zip"}, good);
+        check(got != null && java.util.Arrays.equals(got, good), "the driver zip out of an APK");
+        check(install(root, got, "fallback").getName().equals("Turnip_v32"), "and installed");
+        check(fromApk(t, new String[] {"assets/pack/tools.zip"}, good) == null, "an APK without a driver");
+        check(fromApk(t, new String[] {"assets/drivers/a.zip", "assets/drivers/b.zip"}, good) == null, "an APK with two");
+        File bad = new File(t, "bad.apk");
+        Files.write(bad.toPath(), junk);
+        boolean threw = false;
+        try { DriverZip.fromApk(bad, new File(t, "out.zip")); } catch (IOException e) { threw = true; }
+        check(threw, "no APK at all");
 
         // no name in meta.json: the fallback, made safe
         d = install(root, zip(new String[][] {{"meta.json", "{\"libraryName\": \"a.so\"}"}, {"a.so", "a"}}), "../My driver.adpkg");

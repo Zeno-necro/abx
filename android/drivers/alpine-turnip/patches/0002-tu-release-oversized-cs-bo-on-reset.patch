@@ -1,0 +1,249 @@
+From 33caf857fb7c965822bb694e35a45fc9fa03d68e Mon Sep 17 00:00:00 2001
+From: Thor Max build <thor@localhost>
+Date: Sat, 5 Dec 2026 22:52:16 -0700
+Subject: [PATCH] tu: release a command stream's oversized BO on reset
+
+A reset keeps each command stream's last BO, the largest, and the next BO
+size only grows, so a command buffer that once recorded a large stream (a
+level load's) keeps that BO for as long as it lives, while later recordings
+fill a small part of it. With hundreds of recycled command buffers that is
+kept GPU memory nothing uses.
+
+A last read-only BO of at least 256 KiB that 16 recordings in a row each
+filled to under an eighth is now released at the reset, and the stream's
+next BO size comes down to twice what the last recording used (not under
+its initial size). Streams whose recordings stay large keep their BO.
+
+VK_COMMAND_BUFFER_RESET_RELEASE_RESOURCES_BIT, ignored until now, releases
+every BO of the command buffer's streams (also for a freed command buffer
+the pool recycles).
+
+No compiled shader or cached pipeline state changes.
+
+Generated-by: LLM
+---
+ src/freedreno/vulkan/tu_cmd_buffer.cc | 21 +++---
+ src/freedreno/vulkan/tu_cs.cc         | 98 ++++++++++++++++++++++++---
+ src/freedreno/vulkan/tu_cs.h          |  8 +++
+ 3 files changed, 111 insertions(+), 16 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index e9c74541616..5bf3f17f7c4 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -4369,7 +4369,7 @@ tu_cmd_buffer_destroy(struct vk_command_buffer *vk_cmd_buffer)
+ 
+ static void
+ tu_reset_cmd_buffer(struct vk_command_buffer *vk_cmd_buffer,
+-                    UNUSED VkCommandBufferResetFlags flags)
++                    VkCommandBufferResetFlags flags)
+ {
+    struct tu_cmd_buffer *cmd_buffer =
+       container_of(vk_cmd_buffer, struct tu_cmd_buffer, vk);
+@@ -4385,13 +4385,18 @@ tu_reset_cmd_buffer(struct vk_command_buffer *vk_cmd_buffer,
+        cmd_buffer->vk.record_result = status_check_result;
+     }
+ 
+-   tu_cs_reset(&cmd_buffer->cs);
+-   tu_cs_reset(&cmd_buffer->draw_cs);
+-   tu_cs_reset(&cmd_buffer->tile_store_cs);
+-   tu_cs_reset(&cmd_buffer->draw_epilogue_cs);
+-   tu_cs_reset(&cmd_buffer->sub_cs);
+-   tu_cs_reset(&cmd_buffer->pre_chain.draw_cs);
+-   tu_cs_reset(&cmd_buffer->pre_chain.draw_epilogue_cs);
++   /* VK_COMMAND_BUFFER_RESET_RELEASE_RESOURCES_BIT (also a freed command
++    * buffer the pool recycles): every BO of the streams goes back
++    */
++   const bool release =
++      flags & VK_COMMAND_BUFFER_RESET_RELEASE_RESOURCES_BIT;
++   tu_cs_reset_release(&cmd_buffer->cs, release);
++   tu_cs_reset_release(&cmd_buffer->draw_cs, release);
++   tu_cs_reset_release(&cmd_buffer->tile_store_cs, release);
++   tu_cs_reset_release(&cmd_buffer->draw_epilogue_cs, release);
++   tu_cs_reset_release(&cmd_buffer->sub_cs, release);
++   tu_cs_reset_release(&cmd_buffer->pre_chain.draw_cs, release);
++   tu_cs_reset_release(&cmd_buffer->pre_chain.draw_epilogue_cs, release);
+ 
+    cmd_buffer->autotune_ctx.reset(*cmd_buffer->device->autotune);
+ 
+diff --git a/src/freedreno/vulkan/tu_cs.cc b/src/freedreno/vulkan/tu_cs.cc
+index 57508f82067..cfaecdf7223 100644
+--- a/src/freedreno/vulkan/tu_cs.cc
++++ b/src/freedreno/vulkan/tu_cs.cc
+@@ -36,6 +36,7 @@ tu_cs_init(struct tu_cs *cs,
+    cs->device = device;
+    cs->mode = mode;
+    cs->next_bo_size = initial_size;
++   cs->initial_bo_size = initial_size;
+    cs->name = name;
+ }
+ 
+@@ -541,12 +542,51 @@ tu_cs_reserve_space(struct tu_cs *cs, uint32_t reserved_size)
+    return VK_SUCCESS;
+ }
+ 
++/* A reset keeps the stream's last BO, the largest, and the next BO size only
++ * ever grows, so a command buffer that once recorded a large stream (a level
++ * load's) would keep that BO for as long as it lives, while every later
++ * recording fills a small part of it. A last BO of at least
++ * TU_CS_TRIM_MIN_DWORDS that each of TU_CS_TRIM_RESETS recordings in a row
++ * filled to less than 1 / TU_CS_TRIM_RATIO is released at the reset, and the
++ * next BO size comes down to twice what the last recording used (not under
++ * the stream's initial size). A stream whose recordings stay large keeps its
++ * BO as before.
++ */
++#define TU_CS_TRIM_MIN_DWORDS (64 * 1024) /* 256 KiB */
++#define TU_CS_TRIM_RATIO 8
++#define TU_CS_TRIM_RESETS 16
++
++/* The dwords the recording since the last reset took in the read-only BOs:
++ * each BO before the last in full (an upper bound), the last up to cs->cur.
++ */
++static uint64_t
++tu_cs_used_dwords(const struct tu_cs *cs)
++{
++   const struct tu_bo_array *bos = &cs->read_only;
++   uint64_t used = 0;
++
++   for (uint32_t i = 0; i + 1 < bos->bo_count; ++i)
++      used += bos->bos[i]->size / sizeof(uint32_t);
++
++   const struct tu_bo *last = bos->bos[bos->bo_count - 1];
++   const uint32_t *map = static_cast<const uint32_t *>(last->map);
++   const uint64_t size = last->size / sizeof(uint32_t);
++   if (map && cs->cur >= map && cs->cur <= map + size)
++      used += cs->cur - map;
++   else
++      used += size; /* not known: counted in full, so it is never trimmed */
++
++   return used;
++}
++
+ /**
+  * Reset a command stream to its initial state.  This discards all comand
+- * packets in \a cs, but does not necessarily release all resources.
++ * packets in \a cs, but does not necessarily release all resources: with
++ * \a release_all every BO is released, otherwise the last BO of each kind is
++ * kept unless it was oversized for TU_CS_TRIM_RESETS recordings in a row.
+  */
+ void
+-tu_cs_reset(struct tu_cs *cs)
++tu_cs_reset_release(struct tu_cs *cs, bool release_all)
+ {
+    cs->status = VK_SUCCESS;
+ 
+@@ -557,37 +597,79 @@ tu_cs_reset(struct tu_cs *cs)
+       return;
+    }
+ 
+-   for (uint32_t i = 0; i + 1 < cs->read_only.bo_count; ++i) {
++   assert(!cs->writeable);
++
++   bool drop_ro = release_all;
++   if (cs->read_only.bo_count && !cs->refcount_bo) {
++      const struct tu_bo *last =
++         cs->read_only.bos[cs->read_only.bo_count - 1];
++      const uint64_t kept = last->size / sizeof(uint32_t);
++      const uint64_t used = tu_cs_used_dwords(cs);
++
++      if (kept >= TU_CS_TRIM_MIN_DWORDS && used * TU_CS_TRIM_RATIO <= kept)
++         cs->oversized_resets++;
++      else
++         cs->oversized_resets = 0;
++
++      if (cs->oversized_resets >= TU_CS_TRIM_RESETS)
++         drop_ro = true;
++
++      if (drop_ro) {
++         const uint64_t want = MAX2((uint64_t) cs->initial_bo_size, 2 * used);
++         const uint32_t next =
++            tu_sanitize_ib_size((uint32_t) MIN2(want, (uint64_t) UINT32_MAX));
++         if (next < cs->next_bo_size)
++            cs->next_bo_size = next;
++         cs->oversized_resets = 0;
++      }
++   }
++
++   const uint32_t keep_ro = drop_ro ? 0 : 1;
++   const uint32_t keep_rw = release_all ? 0 : 1;
++
++   for (uint32_t i = 0; i + keep_ro < cs->read_only.bo_count; ++i) {
+       TU_RMV(resource_destroy, cs->device, cs->read_only.bos[i]);
+       tu_bo_finish(cs->device, cs->read_only.bos[i]);
+    }
+ 
+-   for (uint32_t i = 0; i + 1 < cs->read_write.bo_count; ++i) {
++   for (uint32_t i = 0; i + keep_rw < cs->read_write.bo_count; ++i) {
+       TU_RMV(resource_destroy, cs->device, cs->read_write.bos[i]);
+       tu_bo_finish(cs->device, cs->read_write.bos[i]);
+    }
+ 
+-   assert(!cs->writeable);
+-
+-   if (cs->read_only.bo_count) {
++   if (cs->read_only.bo_count && keep_ro) {
+       cs->read_only.bos[0] = cs->read_only.bos[cs->read_only.bo_count - 1];
+       cs->read_only.bo_count = 1;
+ 
+       cs->start = cs->cur = cs->reserved_end = static_cast<uint32_t *>(cs->read_only.bos[0]->map);
+       cs->end = cs->start + tu_sanitize_ib_size(cs->read_only.bos[0]->size /
+                                                 sizeof(uint32_t));
++   } else if (cs->read_only.bo_count) {
++      /* As after tu_cs_init: the next reserve adds a BO */
++      cs->read_only.bo_count = 0;
++      cs->read_only.start = NULL;
++      cs->start = cs->cur = cs->reserved_end = cs->end = NULL;
+    }
+ 
+-   if (cs->read_write.bo_count) {
++   if (cs->read_write.bo_count && keep_rw) {
+       cs->read_write.bos[0] = cs->read_write.bos[cs->read_write.bo_count - 1];
+       cs->read_write.bo_count = 1;
+ 
+       cs->read_write.start = static_cast<uint32_t *>(cs->read_write.bos[0]->map);
++   } else if (cs->read_write.bo_count) {
++      cs->read_write.bo_count = 0;
++      cs->read_write.start = NULL;
+    }
+ 
+    cs->entry_count = 0;
+ }
+ 
++void
++tu_cs_reset(struct tu_cs *cs)
++{
++   tu_cs_reset_release(cs, false);
++}
++
+ uint64_t
+ tu_cs_emit_data_nop(struct tu_cs *cs,
+                     const uint32_t *data,
+diff --git a/src/freedreno/vulkan/tu_cs.h b/src/freedreno/vulkan/tu_cs.h
+index 4c1bef2f863..5aa9929ae28 100644
+--- a/src/freedreno/vulkan/tu_cs.h
++++ b/src/freedreno/vulkan/tu_cs.h
+@@ -118,6 +118,11 @@ struct tu_cs
+    /* Whether entries of this CS may be submitted to the kernel as IB1s. */
+    bool ib1;
+    uint32_t next_bo_size;
++   /* the first BO size, and how many resets in a row found the last BO
++    * oversized for what was recorded (tu_cs_reset_release)
++    */
++   uint32_t initial_bo_size;
++   uint32_t oversized_resets;
+    VkResult status;
+ 
+    struct tu_cs_entry *entries;
+@@ -352,6 +357,9 @@ tu_cs_draw_state(struct tu_cs *sub_cs, struct tu_cs *cs, uint32_t size)
+ void
+ tu_cs_reset(struct tu_cs *cs);
+ 
++void
++tu_cs_reset_release(struct tu_cs *cs, bool release_all);
++
+ VkResult
+ tu_cs_add_entries(struct tu_cs *cs, struct tu_cs *target);
+ 
+-- 
+2.43.0
+

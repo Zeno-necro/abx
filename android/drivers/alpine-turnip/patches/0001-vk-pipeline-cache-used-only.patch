@@ -1,0 +1,45 @@
+diff --git a/src/vulkan/runtime/vk_pipeline_cache.c b/src/vulkan/runtime/vk_pipeline_cache.c
+index 225ba3a87..c7797ad50 100644
+--- a/src/vulkan/runtime/vk_pipeline_cache.c
++++ b/src/vulkan/runtime/vk_pipeline_cache.c
+@@ -726,6 +726,21 @@ vk_common_DestroyPipelineCache(VkDevice device,
+    vk_pipeline_cache_destroy(cache, pAllocator);
+ }
+ 
++/* Alpine (Thor Max build): while MESA_VK_PIPELINE_CACHE_USED_ONLY is 1, a cache is serialized
++ * with only the objects something besides the cache holds (a live pipeline or pipeline
++ * library): what the app's pipelines use right now. Objects only the cache holds (read from the
++ * file and not looked up since, or left by pipelines that were destroyed) are not written.
++ * Read at each call, not once: the app sets it around one save it chooses (one where every
++ * pipeline it will need again is alive) and keeps it 0 otherwise. The size query and the
++ * write must both run with the same value.
++ */
++static bool
++vk_pipeline_cache_used_only(void)
++{
++   const char *v = getenv("MESA_VK_PIPELINE_CACHE_USED_ONLY");
++   return v != NULL && v[0] == '1';
++}
++
+ VKAPI_ATTR VkResult VKAPI_CALL
+ vk_common_GetPipelineCacheData(VkDevice _device,
+                                VkPipelineCache pipelineCache,
+@@ -752,6 +767,8 @@ vk_common_GetPipelineCacheData(VkDevice _device,
+       return VK_INCOMPLETE;
+    }
+ 
++   const bool used_only = vk_pipeline_cache_used_only();
++
+    vk_pipeline_cache_lock(cache);
+ 
+    VkResult result = VK_SUCCESS;
+@@ -762,6 +779,9 @@ vk_common_GetPipelineCacheData(VkDevice _device,
+          if (object->ops->serialize == NULL)
+             continue;
+ 
++         if (used_only && p_atomic_read(&object->ref_cnt) <= 1)
++            continue;
++
+          size_t blob_size_save = blob.size;
+ 
+          int32_t type = find_type_for_ops(device->physical, object->ops);

@@ -41,6 +41,12 @@ if (nxLogRelay && !(nxLogRelay ==~ /https:\/\/[A-Za-z0-9.-]+(:[0-9]{1,5})?(\/[A-
 // -PnxMinSdk=31 lowers the APK's minSdk from 33 to 31 (Android 12/12L) for an experimental test build (internal android12 note); the default stays 33. Only 31..33 are accepted.
 def nxMinSdk = (providers.gradleProperty('nxMinSdk').getOrElse('33') as int)
 if (nxMinSdk < 31 || nxMinSdk > 33) throw new GradleException("nxMinSdk must be 31, 32 or 33, not $nxMinSdk")
+// -PnxBundleDriver=<driver zip> (scripts/fetch_alpine_driver.py): the GPU driver the APK brings, in assets/drivers/ with its notice; the launcher installs it once
+// (BundledDriver.java, android/drivers/alpine-turnip/README.md). It is built for Android 13, so not in an APK for 12. Unset: none
+def nxBundleDriver = providers.gradleProperty('nxBundleDriver').getOrElse('')
+if (nxBundleDriver && !new File(nxBundleDriver).isFile()) throw new GradleException("nxBundleDriver: no file $nxBundleDriver")
+if (nxBundleDriver && !(new File(nxBundleDriver).name ==~ /[A-Za-z0-9._-]+\.zip/)) throw new GradleException("nxBundleDriver must be a .zip named with letters, digits, '.', '_' and '-', not $nxBundleDriver")
+if (nxBundleDriver && nxMinSdk < 33) throw new GradleException('nxBundleDriver needs nxMinSdk 33: the driver is built for Android 13')
 def nxLabel = providers.gradleProperty('nxLabel').getOrElse(nxApp ? "Banana Native $nxApp" : '')
 // The build tag the launcher shows over the game and in its main screen, and writes as the first line of each game log: branch@commit[+dirty] (no build time: the commit and the signer identify a build)
 def gitOut = { List<String> a -> try { providers.exec { commandLine(['git'] + a); ignoreExitValue = true }.standardOutput.asText.get().trim() } catch (Exception e) { '' } }
@@ -262,6 +268,7 @@ android {
         buildConfigField 'boolean', 'NX_PLAY', "${nxPlay || nxLive}"
         // The public release (dev.bananative.android) alone checks GitHub for a newer release at start (Updater; a test app only through its update.txt)
         buildConfigField 'boolean', 'NX_LIVE', "$nxLive"
+        buildConfigField 'String', 'NX_BUNDLED_DRIVER', "\"${nxBundleDriver ? new File(nxBundleDriver).name : ''}\""
         // The shader library the host loads: <pack>/shaders/v-<DMSH_VK_CHAIN>/dmsh_vk.lib (vka_shader.c); the launcher checks a pack has it before starting the game
         buildConfigField 'String', 'NX_DMSH_CHAIN', "\"${defineOf('dm/gfx/nvn/dmsh_chain.h', 'DMSH_CHAIN')}\""
         buildConfigField 'String', 'NX_DMSH_VK_CHAIN', "\"${defineOf('dm/gfx/nvn/dmsh_chain_vk.h', 'DMSH_VK_CHAIN')}\""
@@ -344,6 +351,17 @@ def nxAdvanced = tasks.register('nxAdvancedAssets', Sync) {
 }
 android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/nxadvanced/assets'))
 tasks.named('preBuild') { dependsOn nxAdvanced }
+
+// The GPU driver the APK brings (nxBundleDriver above), with its notice
+if (nxBundleDriver) {
+    def nxDriver = tasks.register('nxDriverAssets', Sync) {
+        from(new File(nxBundleDriver))
+        from(new File(repo, 'android/drivers/alpine-turnip')) { include 'NOTICE.txt' }
+        into layout.buildDirectory.dir('generated/nxdriver/assets/drivers')
+    }
+    android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/nxdriver/assets'))
+    tasks.named('preBuild') { dependsOn nxDriver }
+}
 
 // The shared-font stand-in (GameFonts.java, dm/third_party/fonts): Noto Sans Regular, subset, with its licence, copied at every build into the APK's assets/fonts/
 def nxFontAssets = tasks.register('nxFontAssets', Sync) {

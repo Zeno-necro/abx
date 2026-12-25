@@ -38,7 +38,9 @@ main/java/dev/nxnative/android/AdvancedTable.java	Input
 main/java/dev/nxnative/android/AdvancedTable.java	Memory
 main/java/dev/nxnative/android/AdvancedTable.java	Packing
 main/java/dev/nxnative/android/AdvancedTable.java	Performance
+main/java/dev/nxnative/android/DriverFetch.java	Alpine Turnip for the AYN Thor (Adreno 740)
 main/java/dev/nxnative/android/DriverFetch.java	Mr. Purple Turnip
+main/java/dev/nxnative/android/DriverFetch.java	Downloading 
 main/java/dev/nxnative/android/DriverFetch.java	whitebelyash Turnip CI
 main/java/dev/nxnative/android/DriverFetch.java	Weab-chan Freedreno CI
 main/java/dev/nxnative/android/DriverFetch.java	GameHub Adreno 8xx

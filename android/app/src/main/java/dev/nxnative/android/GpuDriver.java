@@ -26,7 +26,7 @@ import java.util.Locale;
  * Custom GPU drivers (android/README.md "Custom GPU drivers"): a Vulkan driver zip in the layout Eden and other Android emulators use (the driver .so, anything it loads, and a
  * meta.json whose "libraryName" names the .so) is unpacked into the app's private files, gpu_drivers/<name>/, the only place a library can be loaded from (DriverZip). The one
  * picked here goes to the host as DM_VK_DRIVER=<that folder> (vka_driver.c loads it through libadrenotools); "System" passes nothing. A DM_VK_DRIVER line in env.txt wins.
- * The choice takes effect when the game starts. Driver binaries are never part of the APK or the repository. A zip comes from the system picker, Download… (DriverFetch),
+ * The choice takes effect when the game starts. Driver binaries are never part of the repository; the AYN edition's APK brings one (BundledDriver). Any other zip comes from the system picker, Download… (DriverFetch),
  * the app's own Android/data/<app>/files/gpu_drivers/ or adb; the launcher never opens files in other folders (Download, …) by itself. Installs run off the UI thread
  * and a failed one is a message, never a crash.
  */
@@ -77,7 +77,12 @@ final class GpuDriver {
         return null;
     }
 
-    static void select(Context c, Info i) { Prefs.of(c).edit().putString("gpu_driver", i == null ? "" : i.dir.getName()).commit(); }   // commit: the game runs in its own process (:game), which reads the file at start
+    /** What a Turnip answers on any Adreno, kept until its first readiness check answers: without it a game's recommended Turnip (Recommend.resolveDriver) would be another
+     *  installed one that a check has already answered on, not the one picked here */
+    static void select(Context c, Info i) {
+        if (i != null && isMesa(i) && Prefs.facts(c, i.dir.getName()).isEmpty()) Prefs.rememberFacts(c, i.dir.getName(), "gpu.vendor=0x5143\ndriver.id=18\n");
+        Prefs.of(c).edit().putString("gpu_driver", i == null ? "" : i.dir.getName()).commit();   // commit: the game runs in its own process (:game), which reads the file at start
+    }
 
     /** A game's own pick (its Game settings), stored per title ID: absent = the default above, SYSTEM = the phone's own driver, else a driver's folder name
      *  (":" is never in one, DriverZip.safe()) */

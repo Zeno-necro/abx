@@ -2,6 +2,7 @@ package dev.nxnative.android;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.widget.Toast;
@@ -21,6 +22,8 @@ import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -28,8 +31,8 @@ import java.util.Locale;
 import javax.net.ssl.HttpsURLConnection;
 
 /**
- * Driver download (GpuDriver's "Install…" → "Download…"): lists the .zip assets of the public GitHub releases of the repositories below and, only when the user taps
- * one, downloads it into the cache, installs it through GpuDriver.install and picks it. Nothing is fetched in the background or without a tap; no driver is bundled.
+ * Driver download (GpuDriver's "Install…" → "Download…"): lists the .zip assets of the public GitHub releases of the repositories below (Alpine's .apk assets: its driver
+ * zip is inside, DriverZip.fromApk), newest release first, and, only when the user taps one, downloads it into the cache, installs it through GpuDriver.install and picks it. Nothing is fetched in the background or without a tap (the driver the AYN edition's APK brings: BundledDriver).
  * The repositories' own licences apply to what they publish (android/NOTICE.md).
  */
 final class DriverFetch {
@@ -37,6 +40,7 @@ final class DriverFetch {
 
     /** The one list of driver repositories: { GitHub owner/name, label } */
     static final String[][] REPOS = {
+        {"AlpineBuilds/alpine-releases", "Alpine Turnip for the AYN Thor (Adreno 740)"},
         {"MrPurple666/purple-turnip", "Mr. Purple Turnip"},
         {"K11MCH1/AdrenoToolsDrivers", "KIMCHI Turnip"},
         {"whitebelyash/freedreno_turnip-CI", "whitebelyash Turnip CI"},
@@ -45,14 +49,25 @@ final class DriverFetch {
         {"StevenMXZ/Adreno-Tools-Drivers", "StevenMXZ Qualcomm 891.14 (recommended) and Turnip"},
     };
 
+    /** Alpine publishes its driver only inside its app's APK, and builds it for Android 13: not offered below that */
+    static final String IN_APK = "AlpineBuilds/alpine-releases";
+    private static List<String[]> repos() {
+        List<String[]> out = new ArrayList<>();
+        for (String[] r : REPOS) if (!r[0].equals(IN_APK) || Build.VERSION.SDK_INT >= 33) out.add(r);
+        return out;
+    }
+
     private static final long MAX_ZIP = 512L << 20;
     private static final Handler UI = new Handler(Looper.getMainLooper());
 
     static final class Asset {
-        final String repo, tag, name, url; final long size;
-        Asset(String repo, String tag, String name, String url, long size) { this.repo = repo; this.tag = tag; this.name = name; this.url = url; this.size = size; }
+        final String repo, tag, name, url, digest; final long size; final boolean newest;
+        /** digest: GitHub's "sha256:<hex>", or empty; newest: of the repository's newest release with a driver */
+        Asset(String repo, String tag, String name, String url, long size, String digest, boolean newest) {
+            this.repo = repo; this.tag = tag; this.name = name; this.url = url; this.size = size; this.digest = digest; this.newest = newest;
+        }
         boolean recommended() { return repo.equals(GpuDriver.RECOMMENDED_REPO) && tag.equals(GpuDriver.RECOMMENDED_TAG); }
-        String label() { return (recommended() ? "(recommended) " : "") + tag + "\n  " + name + String.format(Locale.US, "  (%.1f MB)", size / 1048576.0); }
+        String label() { return (recommended() ? "(recommended) " : newest ? "(newest) " : "") + tag + "\n  " + name + String.format(Locale.US, "  (%.1f MB)", size / 1048576.0); }
     }
 
     /** A message for the user, without a stack trace */
@@ -81,7 +96,7 @@ final class DriverFetch {
         return e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();   // GpuDriver.install's reasons (no meta.json, …)
     }
 
-    /** The .zip assets of a repository's releases, newest release first (network: call off the UI thread) */
+    /** The driver assets (.zip; Alpine's .apk) of a repository's releases, newest release first (network: call off the UI thread) */
     static List<Asset> list(String repo) throws IOException, JSONException {
         HttpsURLConnection c = open("https://api.github.com/repos/" + repo + "/releases?per_page=30", "application/vnd.github+json");
         String body;
@@ -89,6 +104,7 @@ final class DriverFetch {
         finally { c.disconnect(); }
         List<Asset> out = new ArrayList<>();
         JSONArray rel = new JSONArray(body);
+        String ext = repo.equals(IN_APK) ? ".apk" : ".zip", newest = null;
         for (int k = 0; k < rel.length(); k++) {
             JSONObject r = rel.getJSONObject(k);
             if (r.optBoolean("draft")) continue;
@@ -98,24 +114,40 @@ final class DriverFetch {
             for (int j = 0; j < as.length(); j++) {
                 JSONObject a = as.getJSONObject(j);
                 String n = a.optString("name", ""), url = a.optString("browser_download_url", "");
-                if (n.toLowerCase(Locale.ROOT).endsWith(".zip") && url.startsWith("https://")) out.add(new Asset(repo, tag, n, url, a.optLong("size", 0)));
+                if (!n.toLowerCase(Locale.ROOT).endsWith(ext) || !url.startsWith("https://")) continue;
+                if (newest == null) newest = tag;
+                out.add(new Asset(repo, tag, n, url, a.optLong("size", 0), a.optString("digest", ""), tag.equals(newest)));
             }
         }
         return out;
     }
 
-    /** Downloads the asset into the cache, installs it and returns the driver (network: call off the UI thread) */
-    static GpuDriver.Info fetch(Activity a, Asset as) throws IOException {
+    interface Progress { void at(int percent); }
+
+    /** Downloads the asset into the cache, checks it against GitHub's SHA-256 when it gives one, installs it and returns the driver (network: call off the UI thread) */
+    static GpuDriver.Info fetch(Activity a, Asset as, Progress progress) throws IOException {
         if (as.size > MAX_ZIP) throw new Failure("the zip is larger than 512 MB: not a driver package");
-        File tmp = File.createTempFile("driver-", ".zip", a.getCacheDir());
+        File tmp = File.createTempFile("driver-", ".zip", a.getCacheDir()), inner = null;
         try {
+            MessageDigest sha;
+            try { sha = MessageDigest.getInstance("SHA-256"); } catch (NoSuchAlgorithmException e) { throw new IOException(e); }
             HttpsURLConnection c = open(as.url, "application/octet-stream");
             try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(tmp)) {
-                byte[] b = new byte[1 << 16]; long n = 0; int k;
-                while ((k = in.read(b)) > 0) { if ((n += k) > MAX_ZIP) throw new Failure("the download is larger than 512 MB: not a driver package"); out.write(b, 0, k); }
+                byte[] b = new byte[1 << 16]; long n = 0; int k, shown = -1;
+                while ((k = in.read(b)) > 0) { if ((n += k) > MAX_ZIP) throw new Failure("the download is larger than 512 MB: not a driver package"); out.write(b, 0, k); sha.update(b, 0, k);
+                    int pc = as.size > 0 ? (int) Math.min(100, n * 100 / as.size) : -1;
+                    if (pc != shown) progress.at(shown = pc);
+                }
             } finally { c.disconnect(); }
-            try (InputStream in = new FileInputStream(tmp)) { return GpuDriver.install(a, in, as.name.replaceAll("(?i)(\\.adpkg)?\\.zip$", "")); }
-        } finally { tmp.delete(); }
+            if (as.digest.startsWith("sha256:")) {
+                StringBuilder hex = new StringBuilder();
+                for (byte x : sha.digest()) hex.append(String.format(Locale.ROOT, "%02x", x));
+                if (!as.digest.substring(7).equalsIgnoreCase(hex.toString())) throw new Failure("the download is damaged, try again");
+            }
+            File zip = tmp;
+            if (as.repo.equals(IN_APK)) { inner = File.createTempFile("driver-", ".zip", a.getCacheDir()); DriverZip.fromApk(tmp, inner); zip = inner; }
+            try (InputStream in = new FileInputStream(zip)) { return GpuDriver.install(a, in, as.name.replaceAll("(?i)(\\.adpkg)?\\.(zip|apk)$", "")); }
+        } finally { tmp.delete(); if (inner != null) inner.delete(); }
     }
 
     private static boolean gone(Activity a) { return a.isFinishing() || a.isDestroyed(); }
@@ -128,10 +160,11 @@ final class DriverFetch {
 
     /** "Download…": the repositories, then a repository's zips; a tap on a zip downloads, installs and picks it, then reopens the driver dialog (request = its picker's request code) */
     static void dialog(Activity a, int request) {
-        String[] labels = new String[REPOS.length];
-        for (int k = 0; k < REPOS.length; k++) labels[k] = REPOS[k][1] + "\n  github.com/" + REPOS[k][0];
+        List<String[]> repos = repos();
+        String[] labels = new String[repos.size()];
+        for (int k = 0; k < labels.length; k++) labels[k] = repos.get(k)[1] + "\n  github.com/" + repos.get(k)[0];
         new PadFocus.Builder(a).setTitle(Tx.s(R.string.game_download_a_driver_github_releases))
-                .setItems(labels, (d, w) -> releases(a, REPOS[w][0], request))
+                .setItems(labels, (d, w) -> releases(a, repos.get(w)[0], request))
                 .setNegativeButton(Tx.s(R.string.common_cancel), null).show();
     }
 
@@ -160,7 +193,7 @@ final class DriverFetch {
         AlertDialog wait = busy(a, "Downloading " + as.name + "…");
         new Thread(() -> {
             GpuDriver.Info i = null; String err = null;
-            try { i = fetch(a, as); } catch (Throwable e) { err = why(e); }   // a damaged zip throws unchecked exceptions too (DriverZip turns them into reasons)
+            try { i = fetch(a, as, pc -> UI.post(() -> { if (pc >= 0 && !gone(a) && wait.isShowing()) wait.setMessage("Downloading " + as.name + "… " + pc + " %"); })); } catch (Throwable e) { err = why(e); }   // a damaged zip throws unchecked exceptions too (DriverZip turns them into reasons)
             final GpuDriver.Info got = i; final String fail = err;
             if (got != null) GpuDriver.select(a, got);
             UI.post(() -> {

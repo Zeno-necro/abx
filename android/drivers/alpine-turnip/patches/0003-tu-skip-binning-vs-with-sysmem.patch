@@ -1,0 +1,124 @@
+From 21625ba6e74b266a7c334cee6dd7bd0efe58c1bf Mon Sep 17 00:00:00 2001
+From: Thor Max build <thor@localhost>
+Date: Sun, 6 Dec 2026 12:10:49 -0700
+Subject: [PATCH] tu: skip the binning vertex shader when TU_DEBUG=sysmem from
+ the start
+
+With TU_DEBUG=sysmem every render pass is drawn in sysmem and no binning
+pass runs, yet each vertex shader (without tessellation or a geometry
+shader) still got a second, binning-pass variant compiled. On an offline
+Adreno 740 (drm-shim) that variant was about 40 % of a large vertex
+shader's compile: a whole pipeline of a 304 KB SPIR-V vertex shader took
+763 ms on average, 541 ms without it; a pre-rasterization library 730 ms,
+446 ms.
+
+A new ir3 key bit, no_binning_vs, set from the start value of
+TU_DEBUG=sysmem through tu_shader_key (so it is part of the pipeline
+hash and cached shaders with and without the variant stay apart), makes
+ir3_has_binning_vs() false: the variant is not compiled, serialized or
+listed as an executable. If a binning pass does run (the flag changed at
+runtime through TU_DEBUG_FILE), the binning draw state uses the full
+vertex shader, as Turnip already does with streamout.
+
+Without TU_DEBUG=sysmem nothing changes.
+
+Generated-by: LLM
+---
+ src/freedreno/ir3/ir3_shader.h      |  9 ++++++++-
+ src/freedreno/vulkan/tu_pipeline.cc |  8 ++++++++
+ src/freedreno/vulkan/tu_shader.cc   | 10 +++++++++-
+ src/freedreno/vulkan/tu_shader.h    |  4 +++-
+ 4 files changed, 28 insertions(+), 3 deletions(-)
+
+diff --git a/src/freedreno/ir3/ir3_shader.h b/src/freedreno/ir3/ir3_shader.h
+index 2d4a5377f1f..5ac03a452a7 100644
+--- a/src/freedreno/ir3/ir3_shader.h
++++ b/src/freedreno/ir3/ir3_shader.h
+@@ -423,6 +423,13 @@ struct ir3_shader_key {
+           * SYSTEM_VALUE_VIEW_INDEX sysval.
+           */
+          unsigned sw_multiview : 1;
++
++         /* No separate binning-pass vertex shader: the driver never runs a
++          * binning pass (Turnip with TU_DEBUG=sysmem), so it is not compiled,
++          * and a binning pass that does run uses the full vertex shader, as
++          * with streamout.
++          */
++         unsigned no_binning_vs : 1;
+       };
+       uint32_t global;
+    };
+@@ -1022,7 +1029,7 @@ ir3_shader_stage(struct ir3_shader_variant *v)
+ static inline bool
+ ir3_has_binning_vs(const struct ir3_shader_key *key)
+ {
+-   if (key->tessellation || key->has_gs)
++   if (key->tessellation || key->has_gs || key->no_binning_vs)
+       return false;
+    return true;
+ }
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index 5f06dd5dadb..c7a9a5baa1a 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -1817,6 +1817,14 @@ tu_pipeline_builder_compile_shaders(struct tu_pipeline_builder *builder,
+       }
+    }
+ 
++   /* With TU_DEBUG=sysmem from the start every render pass is drawn in
++    * sysmem, so no binning pass runs and the vertex shader's binning variant
++    * is never used: skip compiling it. It is part of the key, so cached
++    * shaders with and without it stay apart, and if a binning pass does run
++    * (the flag changed at runtime) it uses the full vertex shader.
++    */
++   keys[MESA_SHADER_VERTEX].no_binning_vs = TU_DEBUG_START(SYSMEM);
++
+    if ((builder->state &
+         VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT) &&
+        builder->graphics_state.ial &&
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index e6919a4bb62..2d90fa77256 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -3234,7 +3234,12 @@ tu_upload_shader(struct tu_device *dev,
+    const struct ir3_shader_variant *safe_const_binning =
+       safe_const && v->type == MESA_SHADER_VERTEX ? safe_const->binning : NULL;
+ 
+-   if (v->type == MESA_SHADER_VERTEX && v->stream_output.num_outputs != 0) {
++   /* No binning variant: the binning pass runs the full vertex shader, as
++    * with streamout (no_binning_vs, or streamout itself).
++    */
++   if (v->type == MESA_SHADER_VERTEX &&
++       (v->stream_output.num_outputs != 0 ||
++        (v->key.no_binning_vs && !v->key.tessellation && !v->key.has_gs))) {
+       binning = v;
+       safe_const_binning = safe_const;
+    }
+@@ -3949,6 +3954,9 @@ tu_compile_shaders(struct tu_device *device,
+    if (nir[MESA_SHADER_GEOMETRY])
+       ir3_key.has_gs = true;
+ 
++   if (nir[MESA_SHADER_VERTEX] && keys[MESA_SHADER_VERTEX].no_binning_vs)
++      ir3_key.no_binning_vs = true;
++
+    /* On devices without HW multiview support, multiview is emulated by
+     * duplicating draws on the CPU and passing the view index as a VS driver
+     * param.  Flag the ir3 key so the compiler makes load_view_index read that
+diff --git a/src/freedreno/vulkan/tu_shader.h b/src/freedreno/vulkan/tu_shader.h
+index e729d44d4a0..c210c334c53 100644
+--- a/src/freedreno/vulkan/tu_shader.h
++++ b/src/freedreno/vulkan/tu_shader.h
+@@ -141,7 +141,9 @@ struct tu_shader_key {
+    bool lower_view_index_to_device_index : 1;
+    bool custom_resolve : 1;
+    bool emulate_alpha_to_coverage : 1;
+-   uint32_t padding : 23;
++   /* Vertex stage: no binning-pass variant (ir3_shader_key::no_binning_vs) */
++   bool no_binning_vs : 1;
++   uint32_t padding : 22;
+ 
+    enum ir3_wavesize_option api_wavesize, real_wavesize;
+ 
+-- 
+2.43.0
+

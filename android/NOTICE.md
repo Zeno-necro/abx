@@ -93,8 +93,9 @@ license in [dm/third_party/fidelityfx-fsr3](../dm/third_party/fidelityfx-fsr3/LI
 `Lossless.dll` belongs to Lossless Scaling (proprietary, sold separately). It is never in this repository or in an APK: the user supplies their own copy, which the
 launcher finds on the phone or lets the user pick, and copies into the app's private files.
 
-Custom GPU drivers are never in this repository or in an APK either. The launcher's **Download…** (`DriverFetch.java`) fetches a driver zip only when the user
-taps it, from the public GitHub release pages of [MrPurple666/purple-turnip](https://github.com/MrPurple666/purple-turnip),
+Custom GPU drivers are never in this repository. The Android 13 (AYN) edition's APK carries one: Turnip, Mesa's Adreno driver (MIT), as [Alpine](https://github.com/AlpineBuilds/alpine-releases) builds it for the AYN Thor,
+unchanged; its source, patches and notice are in [android/drivers/alpine-turnip](drivers/alpine-turnip/README.md). `BundledDriver.java` follows Alpine's `AlpineBundle.java` (GPL-3.0-or-later). The launcher's **Download…** (`DriverFetch.java`) fetches a driver zip only when the user
+taps it, from the public GitHub release pages of [AlpineBuilds/alpine-releases](https://github.com/AlpineBuilds/alpine-releases), [MrPurple666/purple-turnip](https://github.com/MrPurple666/purple-turnip),
 [K11MCH1/AdrenoToolsDrivers](https://github.com/K11MCH1/AdrenoToolsDrivers), [whitebelyash/freedreno_turnip-CI](https://github.com/whitebelyash/freedreno_turnip-CI),
 [Weab-chan/freedreno_turnip-CI](https://github.com/Weab-chan/freedreno_turnip-CI), [crueter/GameHub-8Elite-Drivers](https://github.com/crueter/GameHub-8Elite-Drivers)
 and [StevenMXZ/Adreno-Tools-Drivers](https://github.com/StevenMXZ/Adreno-Tools-Drivers);

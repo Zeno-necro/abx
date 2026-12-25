@@ -1,0 +1,32 @@
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -3279,6 +3279,13 @@
+       return 0;
+ 
+    memcpy(memory.map, variant->bin, variant->info.size);
++
++   /* The shader's BO stays mapped as long as the shader lives, and the only
++    * later reader of the binary is the pipeline cache's save, so it reads this
++    * copy: keeping the heap one doubled the memory of every shader.
++    */
++   ralloc_free(variant->bin);
++   ((struct ir3_shader_variant *) variant)->bin = memory.map;
+    return memory.iova;
+ }
+ 
+@@ -3367,9 +3374,12 @@
+    tu_cs_init_suballoc(&shader->cs, dev, &shader->bo);
+ 
+    uint64_t iova = tu_upload_variant(&shader->cs, v);
+-   uint64_t binning_iova = tu_upload_variant(&shader->cs, binning);
++   uint64_t binning_iova =
++      binning == v ? iova : tu_upload_variant(&shader->cs, binning);
+    uint64_t safe_const_iova = tu_upload_variant(&shader->cs, safe_const);
+-   uint64_t safe_const_binning_iova = tu_upload_variant(&shader->cs, safe_const_binning);
++   uint64_t safe_const_binning_iova =
++      safe_const_binning == safe_const ? safe_const_iova
++                                       : tu_upload_variant(&shader->cs, safe_const_binning);
+ 
+    struct tu_cs sub_cs;
+    tu_cs_begin_sub_stream(&shader->cs, xs_size +

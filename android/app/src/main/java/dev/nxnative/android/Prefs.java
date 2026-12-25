@@ -243,7 +243,11 @@ final class Prefs {
         String want = Recommend.driver(Recommend.withBuiltin(Recommend.parse(p == null ? null : p.recommend), !of(c).contains("gpu_driver")), sys);
         if (want == null) return null;
         java.util.Map<String, java.util.Map<String, String>> inst = new java.util.LinkedHashMap<>();
-        for (GpuDriver.Info i : GpuDriver.installed(c)) inst.put(i.dir.getName(), facts(c, i.dir.getName()));
+        String pick = of(c).getString("gpu_driver", null), brought = of(c).getString(BundledDriver.DIR, "");
+        for (GpuDriver.Info i : GpuDriver.installed(c)) {
+            // The driver the APK brought is no game's recommendation once the player picked System or another one on the main screen: the player did not install it
+            if (DriverPick.offered(i.dir.getName(), brought, pick)) inst.put(i.dir.getName(), facts(c, i.dir.getName()));
+        }
         return Recommend.resolveDriver(want, sys, inst, of(c).getString("gpu_driver", ""));
     }
 

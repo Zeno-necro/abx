@@ -17,6 +17,15 @@ Back to the [guides](README.md).
 If a game draws wrongly or crashes on one driver, try the other one and say which you used when you report it
 ([Troubleshooting](troubleshooting.md)).
 
+## On the AYN Thor: Alpine's Turnip comes with the app
+
+The Android 13 (AYN) edition brings the Turnip that [Alpine](https://github.com/AlpineBuilds/alpine-releases) builds for the Thor's Adreno 740. The app installs it at its first start and uses it if you never picked a
+driver. If you picked one, or **System**, your choice stays: pick **Alpine Turnip** yourself under Settings › **GPU driver**, and in the game's own **GPU driver** setting if you set one there. The first start with a new
+driver builds its shaders again, so judge the speed from the second run.
+
+**A newer Alpine driver:** Settings › **GPU driver** › **Install…** › **Download…** › **Alpine Turnip**, then the entry marked **(newest)**. It downloads Alpine's app (about 45 MB), takes only the driver out of it and picks
+it. Alpine's app itself is not installed. Several of its releases can carry the same driver.
+
 ## Install Turnip
 
 1. Settings › **GPU driver** › **Install…**
