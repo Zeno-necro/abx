@@ -22,6 +22,9 @@
 #if PLAT_ANDROID
 #include <sys/resource.h>
 #include <sys/syscall.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #include "guest_bg.h"   // DM_GUEST_BG's rules (pure)
 #endif
 
@@ -61,6 +64,7 @@ typedef struct thr {
     // Current wait: kind 0=none 1=lock 2=condition 3=address 4=synchronization object
     int wkind, woke; uint64_t waddr, wkey; uint32_t wtag; int64_t wres;
     _Atomic int sleeping;      // inside SleepThread's timed sleep (not runnable; used by dm_yield_to_core_peers)
+    int short_yield;           // DM_SHORT_YIELD names it: the SDK's YieldThread sleeps 10 µs instead of sched_yield until the back-off starts (thr_yield); 2: its timer slack is set
     int yield_pending;         // this caller woke a higher-priority thread pinned to its core: hand off before returning to guest code
     _Atomic uint64_t hand_epoch;   // this thread's current handoff: threads it makes runnable belong to it until its next thread SVC returns (svc_thread)
     struct thr *start_by; uint64_t start_epoch;   // the lower-priority thread on this core whose StartThread holds for this thread, and that handoff (dm_thread_service_request)
@@ -435,6 +439,15 @@ static void qos_apply(thr_t *t) {   // on the thread itself, holding G (prio and
 // A host helper thread (audio notify / silent sink, vsync, movie decode) created from a guest thread inherits that thread's class; under DM_QOS_MAP it sets its own instead
 void dm_host_helper_qos(plat_qos_t q) { if (g_qos_map) plat_qos_set_self(q); }
 static const char *thr_name(thr_t *t, char *buf, size_t n);
+// DM_SHORT_YIELD=1 (Android, read once; default 0; experimental): the main thread and the frame's workers wait for each other by yielding; on Linux a sched_yield on a core with other
+// runnable work can leave the thread waiting for that core well past the moment its wait ends. These threads sleep 10 µs instead. After Alpine's DM_SHORT_YIELD_THREADS (GPL-3.0-or-later),
+// with the names it uses for Mario Kart World
+static int short_yield_named(const char *name) {
+    static const char *const of[] = {"main", "BaseProcExecutor", "ModuleSystemWorker", "WorkerMgr"};
+    static int on = -1; if (on < 0) { const char *e = getenv("DM_SHORT_YIELD"); on = PLAT_ANDROID && e && atoi(e) > 0; if (on) LOG("DM_SHORT_YIELD=1: the frame's threads yield with a 10 µs sleep"); }
+    if (on && name) for (size_t i = 0; i < sizeof of / sizeof *of; i++) if (!strncmp(name, of[i], strlen(of[i]))) return 1;
+    return 0;
+}
 static void *thread_main(void *p) {
     thr_t *t = p;
     pthread_setspecific(g_keythr, t);
@@ -448,7 +461,7 @@ static void *thread_main(void *p) {
     guest_thread_init(); guest_thread_set_id(t->id);
     guest_gate_stack(1);   // the guest runs on its own stack from dm_thread_enter on: this pthread's stack below this frame is where its SVCs run
     pthread_mutex_lock(&G); while (!t->started) pthread_cond_wait(&t->cv, &G); t->entered = 1; pthread_mutex_unlock(&G);
-    { char nb[48], hn[64]; snprintf(hn, sizeof hn, "%#x %s", t->handle, thr_name(t, nb, sizeof nb)); plat_thread_set_name(hn); }   // the guest's name (set before StartThread) for sample / Instruments
+    { char nb[48], hn[64]; const char *nm = thr_name(t, nb, sizeof nb); t->short_yield = short_yield_named(nm); snprintf(hn, sizeof hn, "%#x %s", t->handle, nm); plat_thread_set_name(hn); }   // the guest's name (set before StartThread) for sample / Instruments
     dm_thread_enter(t->entry, t->arg, t->stack_top);   // Does not return: the guest must exit through ExitThread
     die("guest thread entry returned");
 }
@@ -640,6 +653,7 @@ uint32_t svc_thread_main_init(void) {
     // The iOS boot pthread inherits default QoS. Apply the guest policy before
     // publishing the main thread, just as workers do before running guest code.
     qos_apply(t);
+    t->short_yield = short_yield_named("main");
     t->qos = (uint32_t)plat_qos_of(pthread_self());
     pthread_mutex_lock(&G); t->handle = h_new(O_THREAD, t); t->id = g_next_id++; t->all = g_all; g_all = t; pthread_mutex_unlock(&G);
     pthread_setspecific(g_keythr, t);
@@ -992,9 +1006,10 @@ static uint64_t yield_backoff_ns(uint64_t run_ns) {
     return s < (uint64_t)cap ? s : (uint64_t)cap;
 }
 // sched_yield, or a short sleep once the wait has lasted run_ns past the back-off's start
-static void yield_for(thr_t *me, uint64_t run_ns) {
+static void yield_for(thr_t *me, uint64_t run_ns, uint64_t short_ns) {   // short_ns: DM_SHORT_YIELD's sleep before the back-off, 0 for none
     uint64_t bo = yield_backoff_ns(run_ns);
-    if (bo) { me->nbackoff++; me->sleeping = 1; struct timespec ts = {0, (long)bo}; nanosleep(&ts, 0); me->sleeping = 0; }
+    if (bo) me->nbackoff++; else bo = short_ns;
+    if (bo) { me->sleeping = 1; struct timespec ts = {0, (long)bo}; nanosleep(&ts, 0); me->sleeping = 0; }
     else sched_yield();
 }
 // One yield SVC of the calling thread (me may be NULL); regs = the guest registers at the SVC.
@@ -1015,7 +1030,11 @@ static void thr_yield(thr_t *me, const uint64_t *regs) {
     for (int i = 19; i <= 28; i++) sig = (sig ^ regs[i]) * 0x100000001b3ull;
     int moved = me->yrun_svc + 1 == me->nsvc && me->yrun_sig != sig && me->yrun_sig2 != sig;   // the loop moved on since its last two yields
     me->nyield++; if (me->yrun_svc + 1 != me->nsvc || moved) me->yrun_t0 = y0; me->yrun_svc = me->nsvc; me->yrun_sig2 = me->yrun_sig; me->yrun_sig = sig;
-    if (!moved) yield_for(me, y0 - me->yrun_t0);
+    int sh = me->short_yield && (int64_t)regs[0] == -1;
+#ifdef __linux__
+    if (sh && me->short_yield == 1) { me->short_yield = 2; prctl(PR_SET_TIMERSLACK, 1000UL, 0, 0, 0); }   // the default slack of 50 µs would make it 60
+#endif
+    if (!moved) yield_for(me, y0 - me->yrun_t0, sh ? 10000 : 0);
     me->poll_ret = now_ns();
     if (me->handle == 0x1001) { g_main_yield_ns += me->poll_ret - y0; g_main_yield_n++; }
 }
@@ -1124,7 +1143,7 @@ void dm_spin_wait(uint64_t gate, uint64_t site) {
         if (fresh) { me->srun_ss = spin_site_get(gate, site, me->spin_mod); me->srun_win = spin_site_window(me->srun_ss, poll_ns); spin_site_log(now, poll_ns); }
         win = me->srun_win;
     }
-    if (on && now - me->srun_t0 >= win) { me->nyield++; yield_for(me, now - me->srun_t0); }
+    if (on && now - me->srun_t0 >= win) { me->nyield++; yield_for(me, now - me->srun_t0, 0); }
     me->spin_ret = now_ns();
 }
 // Short timed waits as polls. A wait with a timeout under 20 µs (a condition variable, WaitSynchronization or WaitForAddress) that times out is a poll, as a SleepThread that short is

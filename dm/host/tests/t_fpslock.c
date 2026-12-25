@@ -396,12 +396,51 @@ static void owed_check(void) {
     o = 0; assert(!steps_owed(3, 9, 2, 4, &o));                                 // a count that is not one of ours
     assert(dm_fps_steps_itv(3) == 3);                                           // off: the game's interval
 }
-// The same through the framework's fields: the frame function's counter read is found by its value, and a frame that came late runs 3 or 4 steps through the mode that keeps the count
 static uint64_t g_now = 1000;
 static void tick_from(uint64_t lr, uint64_t up, uint64_t *keep) {   // a counter read from lr, called from up; keep: where the guest stores the value
     uint64_t chain[4] = {0, 0x3000, 0, 0}, frame[2] = {(uint64_t)(uintptr_t)chain, up}, pushed[2] = {(uint64_t)(uintptr_t)frame, lr}, regs[100] = {0};
     regs[99] = (uint64_t)(uintptr_t)pushed; g_now += 7; dm_fps_tick_read(g_now, regs); if (keep) *keep = g_now;
 }
+// The host's pick at 60 (steps_pick): 1 step at 60 fps, full speed between 60 and 30 with 1 and 2 steps, one long frame paid back in twos, more steps only after a slow while
+static double run_pick(double v, int most, int frames, int *top) {
+    double owed = 0, ran = 0; int next = 1, slow = 0; *top = 1;
+    for (int i = 0; i < frames; i++) { ran += next; next = steps_pick(v, next, most, &owed, &slow); if (next > *top) *top = next; }
+    return ran / (v * frames);
+}
+static void pick_check(void) {
+    int top; double o = 0; int s = 0;
+    assert(fabs(run_pick(1.0, 4, 600, &top) - 1) < 1e-9 && top == 1);
+    assert(fabs(run_pick(1.5, 4, 600, &top) - 1) < 0.01 && top == 2);      // 40 fps: full speed
+    assert(fabs(run_pick(2.0, 4, 600, &top) - 1) < 0.01 && top == 2);      // 30
+    assert(fabs(run_pick(3.0, 4, 2400, &top) - 1) < 0.03 && top >= 3);     // 20 fps for long: as the catch-up
+    assert(fabs(run_pick(3.0, 2, 2400, &top) - 2 / 3.0) < 0.01 && top == 2);
+    for (int i = 0; i < 600; i++) assert(steps_pick(i & 1 ? 1.4 : 0.6, 1, 4, &o, &s) == 1);   // uneven frames at 60: no extra step
+    o = 0; assert(steps_pick(3, 1, 4, &o, &s) == 2 && steps_pick(1, 2, 4, &o, &s) == 2 && steps_pick(1, 2, 4, &o, &s) == 1);   // one frame of 50 ms
+    o = 1; assert(steps_pick(60, 1, 4, &o, &s) == 1 && o == 0);            // a load
+}
+static void pick_fields(void) {   // through the framework's fields, at 60
+    size_t len = 0x200000; uint8_t *base = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0); assert(base != MAP_FAILED);
+    g_nmod = 1; strcpy(g_mod[0].name, "main"); g_mod[0].base = base; strcpy(g_mod[0].build_id, "5eb5eb5eb5eb5eb5eb5eb5eb5eb5eb5e");
+    static uint8_t holder[0x10]; static _Alignas(8) uint8_t fw[0x300]; int32_t *mode = (int32_t *)(fw + 0x210), *count = (int32_t *)(fw + 0x214); uint64_t *f0 = (uint64_t *)(fw + 0xf0);
+    unsetenv("DM_FPS_LIMIT"); setenv("DM_FPS_TARGET", "60", 1); setenv("DM_FPS_CATCHUP", "4", 1); setenv("DM_FPS_PICK", "1", 1); unsetenv("DM_PERF_EXP");
+    *(uintptr_t *)(base + 0x100000) = (uintptr_t)holder; *(uintptr_t *)(holder + 8) = (uintptr_t)fw; *mode = 0; *count = 1;
+    for (int i = 0; i < 20; i++) { dm_fps_lock_tick(); tick_from(0x1000, 0x2000, f0); }
+    assert(g_catch_site == SITE_FOUND && dm_fps_steps_itv(2) == 1 && *mode == STEPS_HOLD && *count == 1);   // the host's pick, shown for one vsync
+    usleep(60000); tick_from(0x1000, 0x2000, f0); assert(*mode == STEPS_HOLD && *count == 2);   // 3.6 vsyncs passed, 1 step ran
+    dm_fps_lock_tick(); assert(*mode == STEPS_HOLD && *count == 2);
+    *mode = 2; tick_from(0x1000, 0x2000, f0); assert(*mode == 2);   // the game took its own 30 fps form between the present and the frame's start: it stays
+    dm_fps_lock_tick(); assert(*mode == 2 && dm_fps_steps_itv(3) == 2 && !g_pick);
+    *mode = 0; dm_fps_lock_tick(); tick_from(0x1000, 0x2000, f0); assert(*mode == STEPS_HOLD && g_pick);   // and back to its automatic pick: the host's again
+    nxhost_fps_hold60_set(1); dm_fps_lock_tick(); tick_from(0x1000, 0x2000, f0); assert(!g_pick && *mode != STEPS_HOLD); dm_fps_lock_tick(); assert(*mode == 1);   // Hold 60 fps wins
+    nxhost_fps_hold60_set(0); dm_fps_lock_tick(); assert(*mode == 0); tick_from(0x1000, 0x2000, f0); assert(*mode == STEPS_HOLD);
+    dm_fps_lock_tick(); assert(g_pick && dm_fps_steps_itv(2) == 1);
+    for (int i = 0; i < 10; i++) dm_fps_lock_tick();   // presents go on and the frame's start is not seen: the game's own pick and the longer hold
+    assert(!g_pick && *mode == 0 && dm_fps_steps_itv(3) == 2);
+    tick_from(0x1000, 0x2000, f0); dm_fps_lock_tick(); tick_from(0x1000, 0x2000, f0); assert(g_pick && *mode == STEPS_HOLD);   // seen again
+    dm_fps_target_set(30, "test"); dm_fps_lock_tick(); tick_from(0x1000, 0x2000, f0); dm_fps_lock_tick(); assert(!g_pick && dm_fps_steps_itv(4) == 2);   // a cap of 30: the cap's
+    munmap(base, len);
+}
+// The same through the framework's fields: the frame function's counter read is found by its value, and a frame that came late runs 3 or 4 steps through the mode that keeps the count
 static void catch_check(int which) {   // 0: found, 1: never found, 2: never found with DM_PERF_EXP, 3: found, the 20 fps cap
     size_t len = 0x200000; uint8_t *base = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0); assert(base != MAP_FAILED);
     g_nmod = 1; strcpy(g_mod[0].name, "main"); g_mod[0].base = base; strcpy(g_mod[0].build_id, "5eb5eb5eb5eb5eb5eb5eb5eb5eb5eb5e");
@@ -430,7 +469,8 @@ static void catch_check(int which) {   // 0: found, 1: never found, 2: never fou
 }
 
 int main(void) {
-    owed_check();
+    owed_check(); pick_check();
+    { pid_t p = fork(); assert(p >= 0); if (!p) { pick_fields(); _exit(0); } int status; assert(waitpid(p, &status, 0) == p); assert(WIFEXITED(status) && WEXITSTATUS(status) == 0); }
     for (int i = 0; i < 4; i++) { pid_t p = fork(); assert(p >= 0); if (!p) { catch_check(i); _exit(0); } int status; assert(waitpid(p, &status, 0) == p); assert(WIFEXITED(status) && WEXITSTATUS(status) == 0); }
     setenv("DM_FPS_CATCHUP", "0", 1);   // the checks below count writes, however long a tick takes
     for (int i = 0; i < 3; i++) { pid_t p = fork(); assert(p >= 0); if (!p) { steps_check(i); _exit(0); } int status; assert(waitpid(p, &status, 0) == p); assert(WIFEXITED(status) && WEXITSTATUS(status) == 0); }

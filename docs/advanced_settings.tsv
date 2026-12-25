@@ -81,6 +81,7 @@ DM_FPS_HOLD	developer	Performance			text			both
 DM_FPS_HOLD60	developer	Performance			text			both							
 DM_FPS_LIMIT	advanced	Performance	Frame rate cap		toggle			game		Game settings > Frame rate cap					
 DM_FPS_PATIENCE	developer	Performance			text			both							
+DM_FPS_PICK	advanced	Performance	Steadier 60 fps	the game stays near 40 fps with the frame rate cap at 60	toggle	Off=0;On=1	Off (On with Experimental performance on)	game	Experimental: not tried on a phone. It only works with a frame rate cap of 60 or none.			0400C3F00006E000	slow;fps;lag		
 DM_FPS_PIN	developer	Performance			text			both							
 DM_FPS_RETRY	developer	Performance			text			both							
 DM_FPS_TARGET	advanced	Performance	Frame rate cap		toggle			game		Game settings > Frame rate cap					
@@ -422,6 +423,7 @@ DM_SHADER_SAMPLE_SEED	developer	Packing			number	0..2147483647		both
 DM_SHAKE_G	internal	Game			text			both						Mac or iOS only	
 DM_SHARED_FONT	developer	Diagnostics			text			both							
 DM_SHARED_FONT_EXT	developer	Diagnostics			text			both							
+DM_SHORT_YIELD	advanced	Performance	Shorter thread waits	single frames take long although the GPU is not busy	toggle	Off=0;On=1	Off	both	Experimental: not tried on a phone. It can also make a game slower.				slow;fps;lag		
 DM_SHOW_FPS	internal	Performance			text			both						Mac or iOS only	
 DM_SLOWFRAME	developer	Diagnostics			text			both							
 DM_SPIN	developer	Performance			text			both							

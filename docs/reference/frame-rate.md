@@ -258,6 +258,13 @@ Frame pacing: the host's frame step, engine frame limiters, present intervals an
 - **Check:** `t_fstep` (hold 60: 22 ms frames keep hold 1 at game time = real time; 42 ms frames reach about 0.8 of real time). `t_fpslock` (`steps_check`: on at 60 writes mode 1 once; a cap of 30 still wins; back at 60 held again; the game's own 2 left as it is; its 0 held again; off gives the 0 back).
 - **Open:** phone check (free roam at 60 with Hold 60 on: 50-55 fps, and how much slower the game feels there).
 - **Found on:** [Mario Kart World](../../dm/games/0400C3F00006E000/README.md#found-on-this-game) 1.8.0, players' reports on v0.3.1 (2026-11-11).
+### A framework's own step pick goes by latency, so it holds 30 where 60 would nearly fit (Android)
+
+- **Symptom:** (Android) Mario Kart World races at a 60 fps cap ran at 38-42 fps on an AYN Thor with 10-17 ms of GPU work a frame, about 1.3-1.45 steps a frame, at 91-92 % speed.
+- **Cause:** the game's mode 0 picks one or two steps by the time from a frame's start to the GPU's end. The replay and the GPU work a frame behind the game here, so that time is their sum, well over 16.7 ms on frames whose rate would be near 60. Two steps also make the present interval 2, which holds the frame for 33 ms, and two steps cost the main thread more than one.
+- **Fix:** `DM_FPS_PICK` (default with Experimental performance on): at a cap of 60 or none, where the game's mode is 0, the host writes the steps between two frames (`hle_fpslock.c` `steps_pick`) by the wall time owed: one, or two when a whole step is owed, and every frame is held for one vsync. Below 30 fps for 20 frames or more it runs up to `DM_FPS_CATCHUP` steps. The hold and the pick change together: a shorter hold with the game's own pick would run the race too fast. Hold 60 fps, the game's 30 fps form (mode 2) and caps of 30 and 20 are left as they were.
+- **Check:** `t_fpslock` (`pick_check`: full speed at 60, 40, 30 and 20 fps, a long frame, a load; `pick_fields`: through the framework's fields, with the game's mode set meanwhile, Hold 60 fps and a cap of 30). Open: the phone check. The log's `frames by the steps they ran` line shows what it does.
+- **Found on:** [Mario Kart World](../../dm/games/0400C3F00006E000/README.md) 1.8.0, the log of 0.3.7 on an AYN Thor (2026-12-25).
 ### A game whose speed follows its present interval runs slow when frames come late
 
 - **Symptom:** (Android) a sead game slows down when its frame rate drops or is limited: Donkey Kong Bananza in a heavy area at interval 1 and 40-54 fps on screen, or at the launcher's 30 / 40 / 45 fps frame limit, moves and animates at that rate's share of normal speed (a frame limit of 20 at interval 1: a third). Players reported it for Donkey Kong Bananza and Mario Kart World.

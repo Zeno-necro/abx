@@ -793,6 +793,29 @@ static int steps_owed(double v, int ran, int base, int most, double *owed) {
     if (n > most) n = most;
     return n > base ? n : 0;
 }
+// The host's pick with a cap of 60 or none (DM_FPS_PICK, Android; default DM_PERF_EXP, 0). The game picks 1 or 2 steps by how long a frame takes from its start to the GPU's end. With the
+// replay and the GPU a frame behind, that is the latency, not the rate: an AYN Thor's races had 18-28 ms of it with 10-17 ms of GPU work a frame, so frames that would have kept 60 were
+// followed by two steps and held for two vsyncs. Here a frame runs 1 step, and 2 only when the wall time owes a whole one, and is held for 1 vsync. Game time stays real time down to 30 fps.
+// Below that for a while (PICK_SLOW frames), up to most steps, as the catch-up runs. v, ran, owed: as in steps_owed; slow: carried from frame to frame
+#define PICK_SLOW 20
+static int steps_pick(double v, int ran, int most, double *owed, int *slow) {
+    if (v > 15 || ran < 1 || ran > CATCH_MAX) { *owed = 0; *slow = 0; return 1; }
+    *slow = v >= 2.1 ? (*slow < 2 * PICK_SLOW ? *slow + 1 : *slow) : *slow > 0 ? *slow - 1 : 0;
+    int top = *slow >= PICK_SLOW ? most : 2;
+    *owed += v - ran;
+    if (*owed < -1) *owed = -1; else if (*owed > top) *owed = top;
+    int n = 1 + (*owed >= 1 ? (int)*owed : 0);
+    return n > top ? top : n;
+}
+static int pick_wanted(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("DM_FPS_PICK"), *x = getenv("DM_PERF_EXP"); on = (PLAT_ANDROID || DM_TEST_PIN) && (e && *e ? atoi(e) > 0 : x && atoi(x) > 0); }
+    return on;
+}
+static _Atomic int g_pick;   // published by steps_tick: the host picks the steps now
+static _Atomic uint32_t g_frame_beat;   // g_presents at the last steps_frame: the pick and its one-vsync hold need it to go on running
+#define PICK_BEAT 8   // presents without it before they stop
+static int32_t g_catch_saved;   // under g_steps_mu: the mode to give back while g_catch_held
 static _Atomic int g_catch_itv;   // the most vsyncs a frame is held while the catch-up is on (0: off)
 int dm_fps_steps_itv(int itv) { int m = atomic_load_explicit(&g_catch_itv, memory_order_relaxed); return m && itv > m ? m : itv; }
 __attribute__((weak)) int nvn_itv_thread(void) { return 1; }   // hle_nvn.c: 1 = this thread is the one that last set the present interval (the unit tests have no window)
@@ -803,35 +826,46 @@ static _Atomic uint64_t g_catch_fw; static _Atomic uint32_t g_catch_mode, g_catc
 enum { SITE_LEARN, SITE_FOUND, SITE_NONE }; static _Atomic int g_catch_site;
 #define FRAME_START(mode) ((mode) - 0x120)   // Mario Kart World 1.8.0: the mode at +0x210, the frame's start at +0xf0
 static void steps_frame(uint64_t fw) {   // between two frames of the framework: the steps of the next one
-    static uint64_t last, since; static double owed; static uint32_t frames, steps, extra; static int32_t saved;
+    static uint64_t last, since, cpu0; static double owed; static uint32_t frames, steps, extra, by_n[CATCH_MAX + 1]; static double by_ms[CATCH_MAX + 1], by_cpu[CATCH_MAX + 1]; static int slow, was; static pthread_t cpu_of;
     uint32_t mo = atomic_load(&g_catch_mode), co = atomic_load(&g_catch_count); int32_t cur, cnt;
     if (!rd(fw + mo, &cur, sizeof cur) || !rd(fw + co, &cnt, sizeof cnt)) return;
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); uint64_t now = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
     double v = last ? (double)(now - last) * 60e-9 : 0; int first = !last, most = catch_most(), base = atomic_load(&g_catch_base), held = atomic_load(&g_catch_held), n = 0; last = now;
-    if (!base || first) owed = 0; else n = steps_owed(v, cnt, base, most, &owed);
+    int pick = atomic_load(&g_pick) && base == 1 && !first;
+    atomic_store(&g_frame_beat, (uint32_t)atomic_load(&g_presents));
+    if (was != base + 8 * pick) { was = base + 8 * pick; owed = 0; slow = 0; }   // another cap, or the pick on or off: its own account
+    if (!base || first) { owed = 0; slow = 0; } else n = pick ? steps_pick(v, cnt, most, &owed, &slow) : steps_owed(v, cnt, base, most, &owed);
+    struct timespec tc; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &tc); uint64_t cpu1 = (uint64_t)tc.tv_sec * 1000000000ull + (uint64_t)tc.tv_nsec, cpu = first || !pthread_equal(cpu_of, pthread_self()) ? 0 : cpu1 - cpu0; cpu0 = cpu1; cpu_of = pthread_self();
     int32_t *mode = (int32_t *)(uintptr_t)(fw + mo), *count = (int32_t *)(uintptr_t)(fw + co);
     pthread_mutex_lock(&g_steps_mu);
+    held = atomic_load(&g_catch_held);   // (steps_unhold may have given it back)
     if (!rd(fw + mo, &cur, sizeof cur)) n = 0;   // (steps_tick may have written it since)
+    // The pick stands in for the game's own (0) alone: a mode the game wrote since the present (its 30 fps form, a scene's) stays, and the next present sees it
+    if (pick && n && !(cur == 0 || (held && cur == STEPS_HOLD && g_catch_saved == 0))) n = 0;
     if (n) {
-        if (!held || cur != STEPS_HOLD) saved = cur;   // the mode to give back: the one before, or one the game set meanwhile
+        if (!held || cur != STEPS_HOLD) g_catch_saved = cur;   // the mode to give back: the one before, or one the game set meanwhile
         atomic_store(&g_catch_held, 1);
         dm_guest_write_prepare(count, sizeof *count); __atomic_store_n(count, n, __ATOMIC_RELAXED);   // the count before the mode that keeps it
         dm_guest_write_prepare(mode, sizeof *mode); __atomic_store_n(mode, STEPS_HOLD, __ATOMIC_RELEASE);
     } else if (held) {
         if (cur == STEPS_HOLD) {
-            if (saved == STEPS_HOLD) { dm_guest_write_prepare(count, sizeof *count); __atomic_store_n(count, STEPS_MAX, __ATOMIC_RELAXED); }   // the 20 fps cap's own 3
-            else { dm_guest_write_prepare(mode, sizeof *mode); __atomic_store_n(mode, saved, __ATOMIC_RELAXED); }
+            if (g_catch_saved == STEPS_HOLD) { dm_guest_write_prepare(count, sizeof *count); __atomic_store_n(count, STEPS_MAX, __ATOMIC_RELAXED); }   // the 20 fps cap's own 3
+            else { dm_guest_write_prepare(mode, sizeof *mode); __atomic_store_n(mode, g_catch_saved, __ATOMIC_RELAXED); }
         }
         atomic_store(&g_catch_held, 0);
     }
     pthread_mutex_unlock(&g_steps_mu);
-    if (first || v > 15) { since = now; frames = steps = extra = 0; return; }   // a load is not the game's speed
-    frames++; steps += (uint32_t)(cnt > 0 && cnt <= CATCH_MAX ? cnt : 0); extra += n != 0;
+    if (first || v > 15) { since = now; frames = steps = extra = 0; memset(by_n, 0, sizeof by_n); memset(by_ms, 0, sizeof by_ms); memset(by_cpu, 0, sizeof by_cpu); return; }   // a load is not the game's speed
+    frames++; steps += (uint32_t)(cnt > 0 && cnt <= CATCH_MAX ? cnt : 0); extra += pick ? n > 1 : n != 0;
+    if (cnt > 0 && cnt <= CATCH_MAX) { by_n[cnt]++; by_ms[cnt] += v * (1000 / 60.0); by_cpu[cnt] += (double)cpu * 1e-6; }   // the frame that just ended, by the steps it ran
     if (frames >= 600) {
         double t = (double)(now - since) * 1e-9;
         LOG("main: game speed %.0f %% over %u frames (%.1f fps, %.2f steps of 1/60 s a frame); %u frames ran more steps for time owed (DM_FPS_CATCHUP, at most %d a frame%s)", t > 0 ? steps / 60.0 / t * 100 : 0, frames,
-            t > 0 ? frames / t : 0, (double)steps / frames, extra, most, base ? "" : "; off now");
-        since = now; frames = steps = extra = 0;
+            t > 0 ? frames / t : 0, (double)steps / frames, extra, most, base ? pick ? "; the host's pick, DM_FPS_PICK" : "" : "; off now");
+        char b[256]; size_t q = 0; b[0] = 0;   // what a step costs the main thread, and whether the frames of one step fit 16.7 ms
+        for (int i = 1; i <= CATCH_MAX && q < sizeof b; i++) if (by_n[i]) q += (size_t)snprintf(b + q, sizeof b - q, "%s%d: %u frames, %.1f ms (%s thread CPU %.1f)", q ? "; " : "", i, by_n[i], by_ms[i] / by_n[i], atomic_load(&g_catch_site) == SITE_NONE ? "presenting" : "main", by_cpu[i] / by_n[i]);
+        LOG("main: frames by the steps they ran: %s", b);
+        since = now; frames = steps = extra = 0; memset(by_n, 0, sizeof by_n); memset(by_ms, 0, sizeof by_ms); memset(by_cpu, 0, sizeof by_cpu);
     }
 }
 // A guest read of the system counter that returned t (hle.c gate_dispatch; regs: the gate's frame, entry.S: the guest's sp at the gate at +792, its x29 and x30 pushed there)
@@ -857,6 +891,14 @@ void dm_fps_tick_read(uint64_t t, const uint64_t *regs) {
     for (int i = 1; i < 3; i++) { if ((f[0] & 7) || !rd(f[0], f, sizeof f)) break; was.k[i] = f[1]; }   // the frames above it: a tick helper has many callers
     if (st == SITE_FOUND && !memcmp(site.k, was.k, sizeof site.k)) { was_site = 1; steps_frame(fw); }
 }
+static void steps_unhold(uint64_t fw, const lock_t *L) {   // the frame function's read is not seen any more: the pick's mode does not stay in
+    int32_t cur; pthread_mutex_lock(&g_steps_mu);
+    if (atomic_load(&g_catch_held) && g_catch_saved == 0) {
+        if (rd(fw + L->scale, &cur, sizeof cur) && cur == STEPS_HOLD) { int32_t *mode = (int32_t *)(uintptr_t)(fw + L->scale); dm_guest_write_prepare(mode, sizeof *mode); __atomic_store_n(mode, 0, __ATOMIC_RELAXED); }
+        atomic_store(&g_catch_held, 0);
+    }
+    pthread_mutex_unlock(&g_steps_mu);
+}
 static void steps_publish(const lock_t *L, uint64_t obj, int n, int own) {   // at each present
     static uint32_t tries; int most = catch_most(), base = n == 1 && own == 2 ? 2 : n;
     if (!most) return;
@@ -867,7 +909,13 @@ static void steps_publish(const lock_t *L, uint64_t obj, int n, int own) {   // 
     if (atomic_load(&g_catch_site) == SITE_LEARN && nvn_itv_known() && ++tries >= 900 && atomic_compare_exchange_strong(&g_catch_site, &e, SITE_NONE))
         LOG("main: the frame function's own read of the system counter not found in 900 frames: %s (DM_FPS_CATCHUP)", direct ? "time owed is run from the present" : "time owed is not run, late frames slow the game");
     int st = atomic_load(&g_catch_site), on = base && (st == SITE_FOUND || (st == SITE_NONE && direct));
-    atomic_store_explicit(&g_catch_itv, on ? (base > 2 ? base : 2) : 0, memory_order_relaxed);
+    int seen = (uint32_t)atomic_load(&g_presents) - atomic_load(&g_frame_beat) <= PICK_BEAT;
+    int pick = pick_wanted() && base == 1 && own == 0 && st == SITE_FOUND && seen;   // where the game picks by itself; between frames alone, never from the present
+    // Two steps held for one vsync would run the game too fast, so without steps_frame both go: the game's own pick and the hold of 2 again
+    if (!seen && atomic_load(&g_pick)) { steps_unhold(obj, L); static int nl; if (nl++ < 4) LOG("main: no frame start seen for %d presents: the game's own pick again (DM_FPS_PICK)", PICK_BEAT); }
+    if (pick && !atomic_load(&g_pick)) { static int nl; if (nl++ < 4) LOG("main: the host picks the steps of a frame by the time that passed, 1 or 2, each shown for one vsync (DM_FPS_PICK)"); }
+    atomic_store(&g_pick, pick);
+    atomic_store_explicit(&g_catch_itv, pick ? 1 : on ? (base > 2 ? base : 2) : 0, memory_order_relaxed);
     if (st == SITE_NONE) {
         if (direct) steps_frame(obj);
         else if (atomic_load(&g_catch_held)) { atomic_store(&g_catch_base, 0); steps_frame(obj); }   // give the mode back

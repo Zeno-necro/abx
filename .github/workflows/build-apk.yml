@@ -16,7 +16,7 @@ on:
     branches: [mkw-8gb, thor-perf, codex/android12-mkw-ci, perf-30fps, release-2.6, fix/s10-movie-wait]
 env:
   # The two editions are the same app (dev.nxnative.android.mkw8gb: an update keeps the saves). versionCode stays 1, so an older test APK can still be installed over a newer one
-  NX_VERSION: '0.3.7'
+  NX_VERSION: '0.3.8'
 jobs:
   # The launcher's and the tools' tests that need no Mac (tests.yml runs everything, on macOS): the pure Java classes on the JVM, the game profiles, the switch tables
   android-tests:
