@@ -18,6 +18,7 @@ public final class DriverPickJvmTest {
         check(DriverPick.offered("Alpine", "Alpine", null) && DriverPick.offered("Alpine", "Alpine", "Alpine"), "the brought driver while it is the pick");
         check(!DriverPick.offered("Alpine", "Alpine", "") && !DriverPick.offered("Alpine", "Alpine", "T31"), "not over System or another pick");
         check(DriverPick.offered("T31", "Alpine", "") && DriverPick.offered("T31", "", ""), "a driver the player installed: as before");
+        check(DriverPick.replaced("p7", "p5") && !DriverPick.replaced("p5", "p5"), "a build the player installed over the brought one is theirs");
         System.out.println("ok " + n);
     }
 }

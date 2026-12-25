@@ -14,7 +14,7 @@ import java.util.Map;
 final class BundledDriver {
     private BundledDriver() {}
 
-    private static final String ASSET = "bundled_driver";
+    private static final String ASSET = "bundled_driver", VERSION = "bundled_driver_version";
     /** The preference with the folder name of the driver the APK brought */
     static final String DIR = "bundled_driver_dir";
     private static boolean started;
@@ -28,11 +28,17 @@ final class BundledDriver {
         started = true;
         new Thread(() -> {
             try (InputStream in = app.getAssets().open("drivers/" + asset)) {
+                String before = p.getString(DIR, "");
+                for (GpuDriver.Info i : GpuDriver.installed(app)) if (i.dir.getName().equals(before) && DriverPick.replaced(i.version, p.getString(VERSION, ""))) {
+                    p.edit().putString(ASSET, asset).commit();
+                    Log.i("nxnative", "GPU driver " + i.label() + " was installed over the APK's: it stays, and " + asset + " is not installed");
+                    return;
+                }
                 GpuDriver.Info i = GpuDriver.install(app, in, asset.replaceAll("\\.zip$", ""));
-                String now = i.dir.getName(), before = p.getString(DIR, "");
+                String now = i.dir.getName();
                 boolean takes = DriverPick.takes(p.getString("gpu_driver", null), before);
                 if (takes) GpuDriver.select(app, i);
-                SharedPreferences.Editor e = p.edit().putString(ASSET, asset).putString(DIR, now);
+                SharedPreferences.Editor e = p.edit().putString(ASSET, asset).putString(DIR, now).putString(VERSION, i.version);
                 if (!before.isEmpty() && !before.equals(now)) {   // the games set to an earlier APK's driver follow to this one
                     String games = Prefs.gameKey("gpu_driver", "");
                     for (Map.Entry<String, ?> g : p.getAll().entrySet()) if (g.getKey().startsWith(games) && before.equals(g.getValue())) e.putString(g.getKey(), now);

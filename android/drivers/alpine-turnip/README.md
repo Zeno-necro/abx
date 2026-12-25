@@ -13,7 +13,8 @@ No driver binary is in this repository. `scripts/fetch_alpine_driver.py` downloa
 (`-PnxBundleDriver=<zip>`). A changed file stops the build.
 
 What the app does with it (`BundledDriver.java`, the rules in `DriverPick.java`): on an Adreno 740 it installs the driver once, at the first start of an APK that brings a new one. It becomes the main screen's
-GPU driver only when none was ever picked there, or when the pick is the driver an earlier APK brought. A driver or **System** picked by the player stays. On other GPUs nothing is installed.
+GPU driver only when none was ever picked there, or when the pick is the driver an earlier APK brought. A driver or **System** picked by the player stays, and so does a newer Alpine driver
+downloaded over the brought one. On other GPUs nothing is installed.
 
 To make the driver from source instead (Linux or macOS, the NDK, and the packages the script names):
 
