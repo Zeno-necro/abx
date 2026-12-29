@@ -2066,6 +2066,9 @@ static void memu_before_draw(const uint8_t *p, const p_draw *d) {
     if (!vka_memu_on()) return;
     if (g_memu_sub != g_n_sub) { g_memu_sub = g_n_sub; g_memu_cover = 0; }
     int mesh = d && d->prim == NVN_PRIM_MESH;
+    // A pass over other targets still stands open after a SET_RT and ends at this draw: ended here, so the look-ahead is made before the new pass begins. Taken for the new one,
+    // it hid the look-ahead at a pass whose first draw is no mesh draw, and the pass's first mesh draw then split it (a store, a full barrier and a load of its targets)
+    if (vka_rp_on() && vka_pass_keep() && !vka_rp_open_for(&S.rt, S.has_rt)) vka_rp_end();
     if (!vka_rp_on()) { if (!g_memu_cover || (mesh && !vka_memu_has(p))) memu_scan(p); }
     else if (mesh && !vka_memu_has(p)) { vka_rp_end(); vka_memu_n_splits++; memu_scan(p); }
     vka_memu_cur(p);   // (after the look-ahead: the next entry of this record in the batch, which moves past it; a record met twice in one look-ahead has an entry per meeting)

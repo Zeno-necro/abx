@@ -56,7 +56,7 @@ class EncoderWait(unittest.TestCase):
         typedef void *VkCommandBuffer;
         enum { E_WRAP = 0, E_CALL = 1, E_N = 2 };
         #define VRED(...) do { fprintf(stderr, __VA_ARGS__); abort(); } while (0)
-        #define VLOG(...) do { fprintf(stderr, __VA_ARGS__); fputc('\\n', stderr); } while (0)
+        #define VLOG(...) do { fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } while (0)
         #define VKA_ENV(key, def) (def)
         static void vka_perf_thread(int nice) { (void)nice; }
         static void vka_core_sample(int who, unsigned every) { (void)who; (void)every; }
