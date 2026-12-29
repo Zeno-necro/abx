@@ -65,19 +65,26 @@ static inline int mkw_lod_pct(const char *lod, const char *detail, const char *e
     if (d >= 10 && d <= MKW_LOD_MAX) return d < MKW_LOD_MIN ? MKW_LOD_MIN : d;
     return exp && atoi(exp) ? 50 : 100;
 }
-typedef struct { uintptr_t at; float base, last; } mkw_lod_obj;
-typedef struct { mkw_lod_obj o[4]; } mkw_lod_tab;   // the objects seen: the game has one; each keeps its own value, so none is scaled twice
+typedef struct { uintptr_t at; float base, last; uint32_t seen; } mkw_lod_obj;
+// The objects seen: the game has one at a time; each keeps its own value, so none is scaled twice. Should the game make it anew at another address for each course, the place of one that
+// was not met for MKW_LOD_OLD calls (a call a frame) is taken again
+enum { MKW_LOD_OBJS = 8, MKW_LOD_OLD = 3600 };
+typedef struct { mkw_lod_obj o[MKW_LOD_OBJS]; uint32_t n; } mkw_lod_tab;
 // f: the object's factor, about to be used. What stands there is the game's own unless it is what was written last. 1: changed, 0: as it was, -1: not a factor (or no room), left alone
 static int mkw_lod_step(mkw_lod_tab *t, float *f, int pct) {
     float cur, want; memcpy(&cur, f, 4);
-    mkw_lod_obj *o = NULL;
-    for (int i = 0; i < 4 && !o; i++) if (t->o[i].at == (uintptr_t)f) o = &t->o[i];
+    mkw_lod_obj *o = NULL; t->n++;
+    for (int i = 0; i < MKW_LOD_OBJS && !o; i++) if (t->o[i].at == (uintptr_t)f) o = &t->o[i];
     if (!o || memcmp(&cur, &o->last, 4)) {
         if (!isfinite(cur) || cur < 0.05f || cur > 20) return -1;
-        for (int i = 0; i < 4 && !o; i++) if (!t->o[i].at) o = &t->o[i];
-        if (!o) return -1;
+        for (int i = 0; i < MKW_LOD_OBJS && !o; i++) if (!t->o[i].at) o = &t->o[i];
+        if (!o) {
+            o = &t->o[0]; for (int i = 1; i < MKW_LOD_OBJS; i++) if (t->n - t->o[i].seen > t->n - o->seen) o = &t->o[i];
+            if (t->n - o->seen < MKW_LOD_OLD) return -1;
+        }
         o->at = (uintptr_t)f; o->base = o->last = cur;
     }
+    o->seen = t->n;
     want = pct == 100 ? o->base : o->base * (float)pct / 100.0f;
     o->last = want;
     if (!memcmp(&want, &cur, 4)) return 0;

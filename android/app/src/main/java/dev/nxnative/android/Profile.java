@@ -168,12 +168,15 @@ final class Profile {
     }
 
     /** Build environment lines ("<ENV>=1") for enabled options */
-    static List<String> buildOptionsEnv(List<Option> options, java.util.function.Predicate<String> isOptionOn) {
+    static List<String> buildOptionsEnv(List<Option> options, java.util.function.Predicate<String> isOptionOn) { return buildOptionsEnv(options, isOptionOn, e -> false); }
+
+    /** The same, and "<ENV>=0" for an option the player switched off (isOptionOff): the host's own default may be on (DM_PERF_EXP). One that was never touched has no line */
+    static List<String> buildOptionsEnv(List<Option> options, java.util.function.Predicate<String> isOptionOn, java.util.function.Predicate<String> isOptionOff) {
         List<String> env = new ArrayList<>();
         if (options == null || options.isEmpty()) return env;
         for (Option opt : options) {
             boolean on = isOptionOn.test(opt.env) || findImpliedBy(options, opt, isOptionOn) != null;
-            if (on) env.add(opt.envLine());
+            if (on) env.add(opt.envLine()); else if (isOptionOff.test(opt.env)) env.add(opt.env + "=0");
         }
         return env;
     }
@@ -181,6 +184,9 @@ final class Profile {
     /** Environment lines ("<ENV>=1") for options enabled for this profile */
     List<String> optionsEnv(java.util.function.Predicate<String> isOptionOn) {
         return buildOptionsEnv(options, isOptionOn);
+    }
+    List<String> optionsEnv(java.util.function.Predicate<String> isOptionOn, java.util.function.Predicate<String> isOptionOff) {
+        return buildOptionsEnv(options, isOptionOn, isOptionOff);
     }
 
     /** Whether a pack's main.fixups.tsv has "# <marker> 1" */

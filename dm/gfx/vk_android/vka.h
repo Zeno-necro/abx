@@ -224,6 +224,7 @@ void vka_up_flush(void);
 int vka_up_is_open(VkCommandBuffer cb);             // cb is the open upload batch (replay thread)
 void vka_tex_up_drain(void);                        // vka_tex.c DM_VK_UPLOAD_ASYNC: the queued deswizzles into the open batch's staging done (vka_up_flush)
 int vka_tex_up_defer(void);                         // 1: such deswizzles are queued and this thread does not hold the pool lock (vka_up_point leaves the batch open)
+int vka_tex_up_pending(void);                       // 1: such deswizzles are queued or running (vka_exec.c ca_by_time puts a cut by time off)
 void vka_up_throttle(void);                         // waits while more than DM_VK_UPLOAD_INFLIGHT_MB of batch staging is in flight (no lock held)
 void vka_up_stats(uint64_t *batches, uint64_t *waits, double *wait_ms);
 VkCommandBuffer vka_rp_cb(void);                    // the replay's command buffer being recorded (vka_exec.c; NULL: none)

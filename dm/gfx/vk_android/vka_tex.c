@@ -2653,6 +2653,7 @@ void vka_tex_up_drain(void) {
     atomic_fetch_add_explicit(&g_up_ns, now_ns() - t0, memory_order_relaxed);   // (the pace line's uploads)
 }
 int vka_tex_up_defer(void) { return atomic_load(&g_ua_pending) && g_pu_held <= 0; }   // 1: vka_up_point leaves the batch open (see above)
+int vka_tex_up_pending(void) { return atomic_load_explicit(&g_ua_pending, memory_order_relaxed) != 0; }   // 1: a flush now would have this thread do part of them and wait for the rest
 // The pieces of a block-linear upload into the open batch: copies recorded, deswizzles queued; 0 = not taken (upload_mt or the serial path does it, as before)
 static int upload_async(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *nbytes) {
     if (!vka_scr_up || !VKA_ENV("DM_VK_UPLOAD_ASYNC", VKA_ENV("DM_PERF_EXP", 0)) || !vka_up_is_open(cb)) return 0;

@@ -23,6 +23,8 @@ final class AdvancedTable {
         boolean developer() { return tier.equals("developer"); }
         boolean experimental() { return !warn.isEmpty(); }
         boolean owned() { return !owner.isEmpty(); }
+        /** Whether the default column says that Experimental performance (DM_PERF_EXP) turns the switch on */
+        boolean onWithExperimental() { return deflt.contains("on with Experimental performance"); }
         /** A choice row the in-game panel also offers as a slider that changes the running game (the table's live column) */
         boolean live() { return live.equals("live") && type.equals("choice") && editable(); }
         /** Whether the page lets the player set it: a launcher control owns the others */

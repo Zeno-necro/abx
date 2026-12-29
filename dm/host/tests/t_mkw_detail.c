@@ -180,6 +180,9 @@ int main(void) {
     CHECK(mkw_detail_pick(0, 1, 0) == 50 && mkw_detail_pick(0, 1, 1) == 25, "experimental");
     CHECK(mkw_detail_pick(100, 1, 1) == 100 && mkw_detail_pick(75, 0, 0) == 75, "a set value wins");
     CHECK(mkw_detail_pick(9, 0, 0) == 100 && mkw_detail_pick(401, 1, 0) == 50, "out of range");
+    CHECK(mkw_low_overlay("/p/scene_res/low") && mkw_low_overlay("/p/a:/p/scene_res/low432") && mkw_low_overlay("/p/scene_res/low360"), "480p and the presets under it");
+    CHECK(!mkw_low_overlay(NULL) && !mkw_low_overlay("") && !mkw_low_overlay("/p/scene_res/performance") && !mkw_low_overlay("/p/scene_res/lower") && !mkw_low_overlay("/p/scene_res/low900") && !mkw_low_overlay("/p/scene_res/low 4")
+          && !mkw_low_overlay("/p/low/standard") && !mkw_low_overlay("low"), "another preset or folder");
 
     const char *const names[4] = {"Gyml/GamePerformanceGraphicsConfigGParam/30_Extendted.x.bgyml", "Gyml/ShadowParam/x.bgyml", "Gyml/ProceduralGrassLodDistanceParam/Grass_Near.bgyml", "Gyml/a/CmnObj_Box.gear__LodInfo2GParam.bgyml"};
     buf f[4] = {gfx(2), gfx(2), grass()}; size_t size, at[4]; mkw_text say[MKW_SAYS] = {{.n = 400}}; char text[400]; say[MKW_SAY_ALL].b = text; mkw_want w = {50, 480, 50, 1, 50};

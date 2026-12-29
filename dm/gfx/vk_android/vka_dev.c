@@ -1185,6 +1185,7 @@ int vka_scratch(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
     int c = vka_scr_up ? 1 : 0;
     pthread_mutex_lock(&g_smu);
     sblk *b = g_open[c];
+    if (c && b && !g_ubytes && sblk_idle(b, 0, up_done())) b->used = 0;   // the batch's first bytes: the block the batches before it left open (retire) starts over once the GPU is through with them
     VkDeviceSize o = b ? (b->used + align - 1) / align * align : 0;
     if (!b || o + n > b->size) {
         // Best fit among the idle blocks (a 144 MiB block kept for a 1 KB request stays alive), then the idle ones beyond the budget freed
@@ -1203,7 +1204,15 @@ int vka_scratch(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
 }
 static void retire(int c, uint64_t value) {
     pthread_mutex_lock(&g_smu);
-    while (g_open[c]) { sblk *b = g_open[c]; g_open[c] = b->next; b->fence = value; b->next = g_busy; g_busy = b; }
+    // An upload batch often holds a few KB, as parts end by time (DM_VK_CHUNK_US), and a block for each would be 16 MiB of memory, counted whole by DM_VK_UPLOAD_INFLIGHT_MB: the newest
+    // block stays open for the next batch while a quarter of it is free. What the batches before use lies below `used`, which starts over only when the last of them is done (vka_scratch)
+    sblk *keep = NULL;
+    while (g_open[c]) {
+        sblk *b = g_open[c]; g_open[c] = b->next; b->fence = value;
+        if (c && !keep && b->size == (16u << 20) && b->used <= b->size / 4 * 3) { keep = b; continue; }
+        b->next = g_busy; g_busy = b;
+    }
+    if (keep) { keep->next = NULL; g_open[c] = keep; }
     if (c) { g_ubytes = 0; sblk_trim(vka_done(), up_done()); }   // (the submission's blocks are trimmed at a miss only: a game that takes more than 16 MiB a frame would make and free them every frame)
     pthread_mutex_unlock(&g_smu);
 }

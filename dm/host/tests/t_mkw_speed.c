@@ -64,7 +64,13 @@ static void lod_test(void) {
     CHECK(mkw_lod_step(&t, &b, 50) == 1 && b == 0.4f && !mkw_lod_step(&t, &a, 50) && a == 1.5f, "a second object has its own: %g %g", a, b);
     a = NAN; CHECK(mkw_lod_step(&t, &a, 50) == -1 && isnan(a), "not a number"); a = 0; CHECK(mkw_lod_step(&t, &a, 50) == -1 && a == 0, "zero"); a = 1e9f; CHECK(mkw_lod_step(&t, &a, 50) == -1 && a == 1e9f, "far too large");
     a = 1; CHECK(mkw_lod_step(&t, &a, 50) == 1 && a == 0.5f, "good again");
-    float c[3] = {1, 1, 1}; CHECK(mkw_lod_step(&t, &c[0], 50) == 1 && mkw_lod_step(&t, &c[1], 50) == 1 && mkw_lod_step(&t, &c[2], 50) == -1 && c[2] == 1, "no room for a fifth: left alone");
+    float c[MKW_LOD_OBJS]; for (int i = 0; i < MKW_LOD_OBJS; i++) c[i] = 1;
+    for (int i = 0; i < MKW_LOD_OBJS - 2; i++) CHECK(mkw_lod_step(&t, &c[i], 50) == 1 && c[i] == 0.5f, "object %d", i + 3);
+    CHECK(mkw_lod_step(&t, &c[MKW_LOD_OBJS - 1], 50) == -1 && c[MKW_LOD_OBJS - 1] == 1, "no room for one more: left alone");
+    // the game goes on with one of them (a); the others are gone, and the one it makes anew at a new address takes a place of theirs, never a's
+    for (int i = 0; i < MKW_LOD_OLD; i++) CHECK(!mkw_lod_step(&t, &a, 50) && a == 0.5f, "the one in use: %g", a);
+    CHECK(mkw_lod_step(&t, &c[MKW_LOD_OBJS - 1], 50) == 1 && c[MKW_LOD_OBJS - 1] == 0.5f, "a course later: %g", c[MKW_LOD_OBJS - 1]);
+    CHECK(!mkw_lod_step(&t, &a, 50) && a == 0.5f && !mkw_lod_step(&t, &c[MKW_LOD_OBJS - 1], 50) && c[MKW_LOD_OBJS - 1] == 0.5f, "both kept, none scaled twice");
 }
 
 int main(void) {

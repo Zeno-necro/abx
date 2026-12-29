@@ -38,7 +38,7 @@ static pop *g_post; static int g_npost, g_postcap;
 static uint64_t g_frame, g_stat_ops, g_stat_draws, g_stat_skipped;
 static uint64_t g_stat_disp;   // dispatches replayed
 static uint64_t g_ca_cut, g_ca_split, g_ca_busy, g_ca_ends, g_ca_ends_idle;   // DM_VK_CHUNK_ADAPT (chunk_check): parts cut early on an idle GPU, splits inside a pass taken and skipped (GPU busy; once a pass), part ends and those with the GPU idle
-static uint64_t g_ca_ahead, g_ca_first_ns, g_ca_first_n;   // parts cut by time ahead of a busy GPU; from a submission's recording start to its first part handed over, summed, and the submissions that had one
+static uint64_t g_ca_ahead, g_ca_first_ns, g_ca_first_n, g_ca_held;   // parts cut by time ahead of a busy GPU; from a submission's recording start to its first part handed over, summed, and the submissions that had one; cuts by time put off (VKCA_HELD)
 static void ca_reset(void);   // (with the cut, below chunk)
 static int g_origin_ll = 1, g_queue_origin_ll = 1, g_depth_zero;
 _Atomic int vka_synclog_n;   // DM_VK_SYNCLOG: lines left (mtl_wait)
@@ -159,14 +159,14 @@ void mtl_set_frame(uint64_t f) {
           vka_memu_stats(pb, sizeof pb); if (pb[0]) VLOG("%s", pb);
           vka_rate_stats(pb, sizeof pb, n); if (pb[0]) VLOG("%s", pb);
           { void vka_memu_stop_stats(char *b, size_t n, double frames); vka_memu_stop_stats(pb, sizeof pb, n); if (pb[0]) VLOG("%s", pb); } }
-        { static uint64_t ca_c0, ca_s0, ca_b0, ca_e0, ca_i0, ca_a0, ca_f0, ca_fn0;   // DM_VK_CHUNK_ADAPT: only while it ran
+        { static uint64_t ca_c0, ca_s0, ca_b0, ca_e0, ca_i0, ca_a0, ca_f0, ca_fn0, ca_h0;   // DM_VK_CHUNK_ADAPT: only while it ran
           if (g_ca_ends > ca_e0 || g_ca_split > ca_s0 || g_ca_busy > ca_b0) {
               double idle = g_ca_ends > ca_e0 ? 100.0 * (double)(g_ca_ends_idle - ca_i0) / (double)(g_ca_ends - ca_e0) : 0.0;
-              VLOG("GPU-aware parts (DM_VK_CHUNK_ADAPT): per frame %.1f parts cut early on an idle GPU, %.1f ahead of a busy one, %.1f splits inside a pass taken, %.1f skipped (GPU busy); the GPU was idle at %.0f %% of part ends (%s); a submission's first part went to the GPU %.2f ms after its recording began",
+              VLOG("GPU-aware parts (DM_VK_CHUNK_ADAPT): per frame %.1f parts cut early on an idle GPU, %.1f ahead of a busy one, %.1f splits inside a pass taken, %.1f skipped (GPU busy); the GPU was idle at %.0f %% of part ends (%s); a submission's first part went to the GPU %.2f ms after its recording began; a cut was put off %.1f times while new textures were unpacked (DM_VK_UPLOAD_ASYNC)",
                    (g_ca_cut - ca_c0) / n, (g_ca_ahead - ca_a0) / n, (g_ca_split - ca_s0) / n, (g_ca_busy - ca_b0) / n, idle, idle >= 50 ? "mostly waiting for the recording: CPU-bound" : "mostly busy: GPU-bound",
-                   g_ca_first_n > ca_fn0 ? (double)(g_ca_first_ns - ca_f0) / (double)(g_ca_first_n - ca_fn0) / 1e6 : 0.0);
+                   g_ca_first_n > ca_fn0 ? (double)(g_ca_first_ns - ca_f0) / (double)(g_ca_first_n - ca_fn0) / 1e6 : 0.0, (g_ca_held - ca_h0) / n);
           }
-          ca_c0 = g_ca_cut; ca_s0 = g_ca_split; ca_b0 = g_ca_busy; ca_e0 = g_ca_ends; ca_i0 = g_ca_ends_idle; ca_a0 = g_ca_ahead; ca_f0 = g_ca_first_ns; ca_fn0 = g_ca_first_n; }
+          ca_c0 = g_ca_cut; ca_s0 = g_ca_split; ca_b0 = g_ca_busy; ca_e0 = g_ca_ends; ca_i0 = g_ca_ends_idle; ca_a0 = g_ca_ahead; ca_f0 = g_ca_first_ns; ca_fn0 = g_ca_first_n; ca_h0 = g_ca_held; }
         idle_line(f, n);
         // The timeline of 12 of the game's GPU waits (DM_VK_SYNCLOG's lines), twice a run in heavy frames, with the performance options on: what the averages above are made of
         { static int left = 2; if (left && (g_stat_draws - d0) / n > 1500 && VKA_ENV("DM_PERF_EXP", 0) && atomic_load(&g_synclog) <= 0) { left--; atomic_store(&g_synclog, 12); } }
@@ -946,13 +946,16 @@ static void chunk(void) {
 void vka_part_split(void) { if (g_cb) chunk(); }   // the work recorded so far goes to the GPU as a part of its own (vka_draw.c rp_begin, DM_VK_IND_PEEK=4); no pass may be open
 static uint32_t ca_us(int v) { return v > 0 ? (uint32_t)v : 0; }
 static int ca_by_time(int between) {   // the part in progress, asked by the time its recording took (vkca_by_time)
+    if (g_chunk_draws <= 0) return VKCA_KEEP;   // DM_VK_CHUNK=0: one part a submission
     vkca_times c = {ca_us(VKA_ENV("DM_VK_CHUNK_US", 150)), ca_us(VKA_ENV("DM_VK_CHUNK_PASS_US", 500)), ca_us(VKA_ENV("DM_VK_CHUNK_AHEAD_US", 1000)), ca_us(VKA_ENV("DM_VK_CHUNK_GROW", 120)), NCHUNK - 8};
     uint64_t now = now_ns();
-    return vkca_by_time(&c, between, now - g_ca_t0, (uint32_t)g_nx, ca_work() - g_ca_w0, now, &g_ca_look, ca_probe, NULL);
+    int t = vkca_by_time(&c, between, vka_tex_up_pending(), now - g_ca_t0, (uint32_t)g_nx, ca_work() - g_ca_w0, now, &g_ca_look, ca_probe, NULL);
+    g_ca_held += t == VKCA_HELD;
+    return t;
 }
 static int ca_cut_time(void) {   // where no pass would be cut in two: 1 = the part was ended by time and the submission goes on in the next one
     int t = ca_by_time(1);
-    if (t == VKCA_KEEP) return 0;
+    if (t != VKCA_CUT_AHEAD && t != VKCA_CUT_STARVED) return 0;
     if (t == VKCA_CUT_AHEAD) g_ca_ahead++; else g_ca_cut++;
     vka_disp_settle(g_cb); vka_rp_end(); chunk();
     return 1;

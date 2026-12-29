@@ -90,7 +90,7 @@ class Wiring(unittest.TestCase):
 
     def test_settings_and_start(self):
         prefs = (SRC / 'Prefs.java').read_text(encoding='utf-8')
-        for getter in ('Recommend.VEGETATION), true)', 'Recommend.OPTION + env), false)', 'Recommend.HOLD60), false)', 'Recommend.SKIP_LAYERS), false)',
+        for getter in ('Recommend.VEGETATION), true)', 'Recommend.OPTION + env), AdvancedSettings.onByExperimental(c, env, titleId))', 'Recommend.HOLD60), false)', 'Recommend.SKIP_LAYERS), false)',
                        'Integer r = recCap(c, titleId);', 'rec(c, titleId, Recommend.DRS)', 'rec(c, titleId, Recommend.RES_PRESET)'):
             self.assertIn(getter, prefs, 'a getter whose default is the recommendation')
         self.assertIn('Recommend.UPSCALERS, Prefs.rec(c, titleId, Recommend.UPSCALER)', (SRC / 'GameUpscaler.java').read_text(encoding='utf-8'))

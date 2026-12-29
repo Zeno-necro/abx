@@ -178,12 +178,15 @@ final class Prefs {
     static void sceneRes(Context c, String titleId, String name) {
         if (name == null || name.isEmpty()) of(c).edit().remove(gameKey("scene_res", titleId)).commit(); else of(c).edit().putString(gameKey("scene_res", titleId), name).commit();
     }
-    /** Whether a profile's option is on: a value of the same switch on the Advanced pages wins at the start (its line comes later), so it is what the row shows */
+    /** Whether a profile's option is on: a value of the same switch on the Advanced pages wins at the start (its line comes later), so it is what the row shows. One that was never set
+     *  shows the host's own default, which Experimental performance turns on for some (AdvancedSettings.onByExperimental) */
     static boolean gameOption(Context c, String titleId, String env) {
         String adv = AdvancedSettings.value(c, env, titleId);
         if (adv != null) return !adv.equals("0");
-        return of(c).getBoolean(gameKey("opt_" + env, titleId), Recommend.bool(rec(c, titleId, Recommend.OPTION + env), false));
+        return of(c).getBoolean(gameKey("opt_" + env, titleId), Recommend.bool(rec(c, titleId, Recommend.OPTION + env), AdvancedSettings.onByExperimental(c, env, titleId)));
     }
+    /** Whether the player switched a profile's option off (Profile.buildOptionsEnv) */
+    static boolean gameOptionOff(Context c, String titleId, String env) { String k = gameKey("opt_" + env, titleId); return of(c).contains(k) && !of(c).getBoolean(k, true); }
     static void gameOption(Context c, String titleId, String env, boolean on) {
         of(c).edit().putBoolean(gameKey("opt_" + env, titleId), on).commit();
         AdvancedSettings.follow(c, env, titleId, on);

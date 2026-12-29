@@ -61,6 +61,9 @@ public final class ProfileOptionsJvmTest {
         // buildOptionsEnv (verifies that implied options are included even if not explicitly in predicate)
         Set<String> enabled = new HashSet<>();
         check(Profile.buildOptionsEnv(m, enabled::contains).isEmpty(), "none enabled -> empty env");
+        check(Profile.buildOptionsEnv(so, e -> false, e -> true).equals(java.util.Collections.singletonList("DM_SET_TEST=0")), "one the player switched off is sent as 0");
+        check(Profile.buildOptionsEnv(so, e -> true, e -> true).equals(java.util.Collections.singletonList("DM_SET_TEST=1")), "on wins (an Advanced value, or another option that implies it)");
+        check(Profile.buildOptionsEnv(so, e -> false, e -> false).isEmpty(), "one never touched has no line");
         enabled.add("DM_OOT_MAX_RESOLUTION");
         enabled.add("DM_OOT_FPS_UNLOCK");
         // DM_OOT_TEXTURE_POOL_X2 is not in enabled, but is implied by DM_OOT_MAX_RESOLUTION!

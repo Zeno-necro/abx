@@ -21,7 +21,15 @@
 
 #define MKW_DETAIL_MIN 10
 #define MKW_DETAIL_MAX 400
-// The percent of the game's distances: env the switch (0 when unset), exp DM_PERF_EXP, low the 480p preset. A value out of range counts as unset
+// Whether the last overlay (DM_ROMFS_OVERLAY) is the scene of a preset of 480 lines or fewer: .../scene_res/low, low432, low360 (game.tsv res_preset)
+static inline int mkw_low_overlay(const char *ov) {
+    const char *s = ov ? strrchr(ov, '/') : NULL;
+    if (!s || strncmp(s, "/low", 4)) return 0;
+    if (!s[4]) return 1;
+    char *e; long n = strtol(s + 4, &e, 10);
+    return s[4] >= '0' && s[4] <= '9' && !*e && n > 0 && n <= 480;
+}
+// The percent of the game's distances: env the switch (0 when unset), exp DM_PERF_EXP, low a preset of 480 lines or fewer. A value out of range counts as unset
 static inline int mkw_detail_pick(int env, int exp, int low) {
     if (env >= MKW_DETAIL_MIN && env <= MKW_DETAIL_MAX) return env;
     return !exp ? 100 : low ? 25 : 50;

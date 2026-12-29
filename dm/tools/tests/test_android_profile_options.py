@@ -58,6 +58,14 @@ class OptionTsv(unittest.TestCase):
         self.assertIn('w.write("env " + env + "=" + value', panel)  # as an env line in ctl.txt
         self.assertIn('pushLiveEnv(env, on ? "1" : "0")', panel)
 
+    def test_an_option_switched_off_reaches_the_host_as_off(self):   # the host's own default may be on (DM_PERF_EXP): no line at all left it on
+        act = (REPO / 'android/app/src/main/java/dev/nxnative/android/GameActivity.java').read_text(encoding='utf-8')
+        self.assertIn('prof.optionsEnv(optEnv -> Prefs.gameOption(this, id, optEnv), optEnv -> Prefs.gameOptionOff(this, id, optEnv))', act)
+        table = [r.split('\t') for r in (REPO / 'docs/advanced_settings.tsv').read_text(encoding='utf-8').splitlines()]
+        exp = [r[0] for r in table if len(r) > 7 and 'on with Experimental performance' in r[7]]
+        self.assertEqual(exp, ['DM_VK_ZSTAND'], "the default column's words that AdvancedTable.Row.onWithExperimental looks for")
+        self.assertIn('return deflt.contains("on with Experimental performance");', (REPO / 'android/app/src/main/java/dev/nxnative/android/AdvancedTable.java').read_text(encoding='utf-8'))
+
     def test_gradle_options_of_parser(self):
         gradle = GRADLE.read_text(encoding='utf-8')
         self.assertIn("def optionsOf = { String game ->", gradle)

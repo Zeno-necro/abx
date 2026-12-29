@@ -68,6 +68,12 @@ final class AdvancedSettings {
         return v != null && r.accepts(v) ? v : null;
     }
 
+    /** Whether a switch that is not set runs all the same: its default is on with Experimental performance, and that is on for the game */
+    static boolean onByExperimental(Context c, String name, String titleId) {
+        AdvancedTable.Row r = AdvancedTable.find(table(c), name);
+        return r != null && r.onWithExperimental() && "1".equals(value(c, "DM_PERF_EXP", titleId));
+    }
+
     /** The row of a profile's option for the same switch was set (Prefs.gameOption): a value here would still win over it, so this game's own goes, and one for every game that says otherwise gets the option's for this game */
     static void follow(Context c, String name, String titleId, boolean on) {
         if (own(c, name, titleId) != null) set(c, name, titleId, null);

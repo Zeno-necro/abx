@@ -1,5 +1,5 @@
 // The boot hold's rules (dm/gfx/vk_android/vka_prep.h; vka_pso.c "The boot hold"): the compiles at once by memory, memory maps and cores, which compile may start, when the hold
-// gives up, the time left and the launcher's text; and a hold of an AYN Thor's list played through them
+// gives up, the time left and the launcher's text; and holds of an AYN Thor's list and of lists of long compiles played through them
 #include <stdio.h>
 #include <string.h>
 #include "../../gfx/vk_android/vka_prep.h"
@@ -38,6 +38,67 @@ static void enter(void) {
     CHECK(!vkprep_may_enter(&s, 5, 0, 0, 2) && vkprep_may_enter(&s, 5, 1, 0, 2), "a draw's pipeline first");
     s.busy = 0; s.frame_wait = 0;
     CHECK(vkprep_may_enter(&s, 0, 0, 0, 0), "never fewer than one");
+}
+
+static void shares(void) {
+    CHECK(vkprep_share(0, 0, 0) == VKPREP_MAPS_PER && vkprep_share(0, 8 << 10, 0) == VKPREP_MAPS_PER && vkprep_share(0, 70 << 10, 999999999ull) == VKPREP_MAPS_PER, "a short one");
+    CHECK(vkprep_share(0, 88 << 10, 0) == VKPREP_LONG_MAPS && vkprep_share(0, 130 << 10, 0) == VKPREP_LONG_MAPS, "a long one by its size (Ocarina of Time's market)");
+    CHECK(vkprep_share(1, 8 << 10, 0) == VKPREP_LONG_MAPS && vkprep_share(0, 8 << 10, S) == VKPREP_LONG_MAPS, "a long one by the list, or by its age");
+    CHECK(vkprep_share(0, 220 << 10, 0) == VKPREP_HUGE_MAPS && vkprep_share(1, 0, 6 * S) == VKPREP_HUGE_MAPS, "one of the longest, by its size or its age");
+    // the Thor at the start of the game, 9,318 maps: beside running ones there is room for ...
+    CHECK(vkprep_fits(9318, 65530, 4, 4l * VKPREP_MAPS_PER, VKPREP_MAPS_PER), "a fifth short one");
+    CHECK(vkprep_fits(9318, 65530, 2, 2l * VKPREP_LONG_MAPS, VKPREP_LONG_MAPS) && !vkprep_fits(9318, 65530, 3, 3l * VKPREP_LONG_MAPS, VKPREP_LONG_MAPS), "a third long one, not a fourth");
+    CHECK(vkprep_fits(9318, 65530, 3, 3l * VKPREP_MAPS_PER, VKPREP_HUGE_MAPS) && !vkprep_fits(9318, 65530, 1, VKPREP_HUGE_MAPS, VKPREP_HUGE_MAPS), "one of the longest beside short ones, not beside another");
+    CHECK(vkprep_fits(60000, 65530, 0, 0, VKPREP_HUGE_MAPS) && vkprep_fits(-1, 65530, 3, 90000, 15000) && vkprep_fits(9318, 0, 3, 90000, 15000), "alone always, and with no count known");
+    CHECK(vkprep_go(1, 1, 0, 1, 180) && !vkprep_go(2, 1, 179 * S, 1, 180) && vkprep_go(2, 1, 180 * S, 1, 180) && !vkprep_go(2, 1, 9999 * S, 1, 0), "Turnip: no submission beside two compiles");
+    CHECK(!vkprep_go(6, 4, 19 * S, 0, 180) && vkprep_go(6, 4, 20 * S, 0, 180) && vkprep_go(4, 4, 0, 0, 180), "another driver: 20 s at most");
+    CHECK(!vkprep_full_again(5 * S, 5 * S) && !vkprep_full_again(5 * S, 4 * S) && !vkprep_full_again(5 * S, 6 * S) && vkprep_full_again(5 * S, 7 * S), "over the maps' share at a later count, not at the same or an older one");
+}
+
+// A hold played through the gate as vka_pso.c gate_enter keeps it: threads that each take the next compile of the list, whose maps grow over the first half of its time and are given back at
+// its end; the count of the maps is up to a second old. Returns the most maps held at once, *took: the time in ms
+typedef struct { int maps, ms, heavy; uint32_t spv; } job;
+static long play(const job *list, int n, int threads, long base, long max, uint64_t avail, int *took) {
+    struct { const job *j; int run, t0; } th[VKPREP_CAP_MAX]; memset(th, 0, sizeof th);
+    long most = base, count = base; int next = 0, ms = 0, slots = 1, lslots = 1, left = n;
+    for (; left; ms += 10) {
+        long now = base;
+        for (int i = 0; i < threads; i++) if (th[i].run) {
+            int age = ms - th[i].t0;
+            if (age >= th[i].j->ms) { th[i].run = 0; th[i].j = NULL; left--; continue; }
+            now += age * 2 >= th[i].j->ms ? th[i].j->maps : (long)((double)th[i].j->maps * age * 2 / th[i].j->ms);
+        }
+        if (now > most) most = now;
+        if (ms % 1000 == 0) { count = now; slots = vkprep_slots(avail, count, max, threads); lslots = vkprep_long_slots(avail, count, max); }
+        for (int i = 0; i < threads; i++) {
+            if (!th[i].j && next < n) th[i].j = &list[next++];
+            if (!th[i].j || th[i].run) continue;
+            vkpg_state s = {0}; long run = 0; int share = vkprep_share(th[i].j->heavy, th[i].j->spv, 0);
+            for (int k = 0; k < threads; k++) if (th[k].run) {
+                int p = vkprep_share(th[k].j->heavy, th[k].j->spv, (uint64_t)(ms - th[k].t0) * 1000000ull);
+                s.busy++; s.heavy_busy += p > VKPREP_MAPS_PER; run += p;
+            }
+            if (vkpg_spec_ok(count, max, VKPG_SPEC_PCT) && vkprep_may_enter(&s, slots, 0, share > VKPREP_MAPS_PER, lslots) && vkprep_fits(count, max, s.busy, run, share)) { th[i].run = 1; th[i].t0 = ms; }
+        }
+        if (ms > 36000000) { *took = ms; return -1; }   // (stuck)
+    }
+    *took = ms;
+    return most;
+}
+static void maps(void) {
+    static job l[3429]; int took; long most;
+    // Ocarina of Time on a Galaxy S25, whose first run has no list: long shaders one after another, 14,000 maps each, or 28,000 in 18.6 s
+    for (int i = 0; i < 40; i++) l[i] = (job){14000, 10000, 0, 100 << 10};
+    most = play(l, 40, 6, 9318, 65530, 6000, &took); CHECK(most > 0 && most < 65530, "long ones by their size: %ld maps", most);
+    for (int i = 0; i < 20; i++) l[i] = (job){28000, 18600, 0, 230 << 10};
+    most = play(l, 20, 6, 9318, 65530, 6000, &took); CHECK(most > 0 && most < 65530, "the longest by their size: %ld maps", most);
+    for (int i = 0; i < 600; i++) l[i] = i % 20 == 5 ? (job){28000, 18600, 0, 230 << 10} : i % 7 == 3 ? (job){14000, 3000, 0, 100 << 10} : i % 50 == 9 ? (job){14000, 4000, 0, 40 << 10} : (job){600, 80, 0, 8 << 10};
+    most = play(l, 600, 6, 9318, 65530, 6000, &took); CHECK(most > 0 && most < 65530, "short and long ones, some of them small: %ld maps", most);
+    for (int i = 0; i < 40; i++) l[i] = (job){14000, 10000, 0, 0};   // what the size is for: with it unknown they all start in the same second (66,160 maps, and the driver's crash)
+    most = play(l, 40, 6, 9318, 65530, 6000, &took); CHECK(most > 65530, "the model shows the crash: %ld maps", most);
+    // Mario Kart World on an AYN Thor: 3,429 compiles of about 80 ms on five cores, one of 2.3 s among them: nothing is held back
+    for (int i = 0; i < 3429; i++) l[i] = (job){800, i == 1000 ? 2300 : 80, 0, 8 << 10};
+    most = play(l, 3429, 5, 9318, 65530, 2589, &took); CHECK(most > 0 && took < 57000, "Mario Kart World's list: %d ms, %ld maps", took, most);
 }
 
 static void cores(void) {
@@ -97,7 +158,7 @@ static void text(void) {
 }
 
 int main(void) {
-    slots(); enter(); cores(); over(); eta(); text();
+    slots(); enter(); shares(); maps(); cores(); over(); eta(); text();
     printf("boot hold: %s\n", fails ? "FAILED" : "all passed");
     return fails != 0;
 }

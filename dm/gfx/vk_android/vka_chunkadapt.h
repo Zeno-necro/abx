@@ -57,10 +57,12 @@ static inline int vkca_in_pass(uint64_t in, int cp, int open, int big, vkca_rate
 //   between passes once ahead_us were recorded, whatever the GPU does: the next part is then queued before the GPU has finished the one it runs.
 // Each part the submission handed over before asks grow % as much again of the first two (at most VKCA_GROW_MAX times the first); from max_parts parts on nothing is cut
 // by time, so a very long submission keeps parts for the cuts by draws. work: what the part holds (draws, dispatches, clears, copies; 0: nothing to hand over)
+// held: helper threads still unpack textures first used in it (DM_VK_UPLOAD_ASYNC). A part's end waits for them, and the recording thread does what they have not begun, in the very frames
+// that already have the most to record; so a cut that is due is put off (VKCA_HELD) and asked for again at the next pass, clear or dispatch. The cuts by draws are not
 typedef struct { uint32_t idle_us, pass_us, ahead_us, grow, max_parts; } vkca_times;
 enum { VKCA_LOOK_NS = 50000, VKCA_GROW_MAX = 4 };   // the GPU is looked at at most every 50 us by this rule
 enum { VKCA_PASS_PX = 1920 * 1088 };   // a pass over more pixels is not split by time (a 2048x2048 shadow map: 16 MB stored and loaded for a few draws)
-enum { VKCA_CUT_AHEAD = 3 };   // (beside VKCA_KEEP, VKCA_CUT, VKCA_CUT_STARVED)
+enum { VKCA_CUT_AHEAD = 3, VKCA_HELD = 4 };   // (beside VKCA_KEEP, VKCA_CUT, VKCA_CUT_STARVED)
 static inline uint64_t vkca_need_ns(uint32_t us, uint32_t grow, uint32_t parts) {
     uint64_t n = (uint64_t)us * 1000, cap = n * VKCA_GROW_MAX;
     if (grow <= 100) return n;
@@ -72,11 +74,12 @@ static inline int vkca_starved_ns(vkca_rate *r, uint64_t now, vkca_probe p, void
     r->at = now; r->valid = 1; r->v = p(ctx) != 0;
     return r->v;
 }
-static inline int vkca_by_time(const vkca_times *c, int between, uint64_t el, uint32_t parts, uint64_t work, uint64_t now, vkca_rate *r, vkca_probe p, void *ctx) {
+static inline int vkca_by_time(const vkca_times *c, int between, int held, uint64_t el, uint32_t parts, uint64_t work, uint64_t now, vkca_rate *r, vkca_probe p, void *ctx) {
     if (!work || parts >= c->max_parts) return VKCA_KEEP;
-    if (between && c->ahead_us && el >= (uint64_t)c->ahead_us * 1000) return VKCA_CUT_AHEAD;
+    if (between && c->ahead_us && el >= (uint64_t)c->ahead_us * 1000) return held ? VKCA_HELD : VKCA_CUT_AHEAD;
     uint32_t us = between ? c->idle_us : c->pass_us;
     if (!us || el < vkca_need_ns(us, c->grow, parts)) return VKCA_KEEP;
+    if (held) return VKCA_HELD;
     return vkca_starved_ns(r, now, p, ctx) ? VKCA_CUT_STARVED : VKCA_KEEP;
 }
 #endif
