@@ -1,7 +1,7 @@
 // Parts of the game's picture drawn less often than every frame (Android): the replay's side of vka_lessoften.h, where the parts and the rules are described.
 //  DM_VK_MINIVIEW_EVERY=<n> (live; 2 with DM_PERF_EXP, else 0): a second small view of the whole scene (Mario Kart World's 292x292 one, on a phone 2-4 ms of GPU time and
 //  500-1,300 draws a frame, 3-8 ms of recording) is drawn every n-th frame, and its finished picture stays in between. Its picture then moves at the frame rate / n.
-//  DM_VK_MINIVIEW_MAX=<n> (live; 3 with DM_PERF_EXP and no DM_VK_MINIVIEW_EVERY set, else 0): while the frames take nearly the whole period, the view is drawn less often than
+//  DM_VK_MINIVIEW_MAX=<n> (live; 4 with DM_PERF_EXP and no DM_VK_MINIVIEW_EVERY set, else 0): while the frames take nearly the whole period, the view is drawn less often than
 //  that, up to every n-th frame (lo_every), and as before once there is room again.
 //  DM_VK_PROBE_CYCLE (live; default 0; with DM_PERF_EXP and nothing set, on while the small view is already drawn as seldom as DM_VK_MINIVIEW_MAX allows): the 64x64 environment probe and its blur chain (1-1.6 ms of GPU time, 50-150 draws, 31 passes) are drawn for whole rounds of
 //  the cube, then left alone for as many frames and one more, so reflections follow the surroundings up to about half a second late.
@@ -189,7 +189,7 @@ void vka_lo_sub_begin(uint64_t f) {   // each submission's start, a parked one's
     g_ev = NULL; g_left = 0; g_rt_new = 1;   // (another queue's targets may be bound)
     if (g_lf && f <= g_lf) return;   // the frame goes on (a lower number: a queue that is behind, its work counted with this frame)
     if (vka_lo_on) frame_end();
-    int exp = VKA_ENV("DM_PERF_EXP", 0) != 0, set = VKA_ENV("DM_VK_MINIVIEW_EVERY", -1), every = set >= 0 ? set : exp ? 2 : 0, most = VKA_ENV("DM_VK_MINIVIEW_MAX", set < 0 && exp ? 3 : 0), pc = VKA_ENV("DM_VK_PROBE_CYCLE", -1), cycle = pc > 0;
+    int exp = VKA_ENV("DM_PERF_EXP", 0) != 0, set = VKA_ENV("DM_VK_MINIVIEW_EVERY", -1), every = set >= 0 ? set : exp ? 2 : 0, most = VKA_ENV("DM_VK_MINIVIEW_MAX", set < 0 && exp ? 4 : 0), pc = VKA_ENV("DM_VK_PROBE_CYCLE", -1), cycle = pc > 0;
     every = every < 2 ? 0 : every > 4 ? 4 : every;   // (a target not drawn for more than four frames counts as new to the draws' asynchronous pipelines: vka_draw.c pass_redrawn)
     most = most > 4 ? 4 : most;
     if (every) every = by_load(every, most); else memset(&g_load, 0, sizeof g_load);

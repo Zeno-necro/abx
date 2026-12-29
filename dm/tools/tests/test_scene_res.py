@@ -430,9 +430,10 @@ class Profiles(unittest.TestCase):
     def test_mkw_480p(self):
         g = game.load('0400C3F00006E000')
         ps = {p[0]: p for p in scene_res.res_presets(g)}
-        self.assertEqual(list(ps), ['standard', 'quality', 'performance', 'low'])
+        self.assertEqual(list(ps), ['standard', 'quality', 'performance', 'low', 'low432', 'low360'])
         self.assertEqual((ps['low'][1], ps['low'][2], ps['low'][3], ps['low'][4], ps['low'][5]), ('848x480', 'fixed', 480, 1.0, '480p'))
-        self.assertEqual([p[0] for p in scene_res.presets(g)], ['low'])
+        self.assertEqual([ps[p][1:6] for p in ('low432', 'low360')], [('768x432', 'fixed', 432, 1.0, '432p'), ('640x360', 'fixed', 360, 1.0, '360p')])
+        self.assertEqual([p[0] for p in scene_res.presets(g)], ['low', 'low432', 'low360'])
         self.assertEqual(scene_res.field_rows(g)[0][1:], ('30_Extendted.game__GamePerformanceGraphicsConfigGParam.bgyml', ['For3D', 'Screen'], [900, 1080, 1440]))
 
 

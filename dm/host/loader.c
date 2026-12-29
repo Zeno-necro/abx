@@ -759,6 +759,10 @@ static void window_apply(module_t *m) {
 // size. render_cfg's max_render takes the written size's only when it was written (dm_rt_pool_max_render). Not on iOS (the text is signed code there)
 #include "rt_pool.h"
 __attribute__((weak)) int vka_low_ram(void);
+// A game's own levers set while its modules load (Android: android/mkw_speed.c; nothing elsewhere). dm_main_text: a module's text and patch area, still writable, and the unused
+// end of the patch area (cave, n bytes); dm_main_data: a module after its relocations
+__attribute__((weak)) void dm_main_text(module_t *m, const char *dir, uint8_t *cave, size_t n);
+__attribute__((weak)) void dm_main_data(module_t *m);
 static void rt_pool_apply(module_t *m) {
     static const rtpool_row_t rows[] = DM_GAME_RT_POOL;
     if (m->nro) return;
@@ -944,6 +948,7 @@ static void map_image(module_t *m, const char *dir) {
         m->base = a + pre;
         memcpy(m->base, raw, fl); memcpy(a, raw + fl, sz - bl - fl); if (bl) memcpy(m->base + m->back_off, raw + sz - bl, bl);
         free(raw); install_key_page(m); window_apply(m); shape_apply(m); fiber_pac_apply(m); pac_patch_text(m); rt_pool_apply(m);
+        if (dm_main_text) dm_main_text(m, dir, a + (sz - bl - fl), m->patch_len - (sz - bl - fl));
         if (bl && mprotect(m->base + m->back_off, bl, PROT_READ | PROT_EXEC)) die("%s mprotect back patch", m->name);
         uint64_t rx = (m->text_end + 0x3FFF) & ~0x3FFFull;
         if (mprotect(m->base, rx, PROT_READ | PROT_EXEC)) die("%s mprotect text", m->name);
@@ -955,6 +960,7 @@ static void map_image(module_t *m, const char *dir) {
     m->base = module_mmap(m->name, m->size);   // the module arena (see above)
     if (m->base == MAP_FAILED) die("%s mmap", m->name);
     memcpy(m->base, raw, sz); free(raw); install_key_page(m); window_apply(m); shape_apply(m); fiber_pac_apply(m); pac_patch_text(m); rt_pool_apply(m);
+    if (dm_main_text) dm_main_text(m, dir, m->base + sz, m->size - sz);
     uint64_t rx = (m->text_end + 0x3FFF) & ~0x3FFFull;
     if (mprotect(m->base, rx, PROT_READ | PROT_EXEC)) die("%s mprotect text", m->name);
     uint64_t po = m->patch_off & ~0x3FFFull;
@@ -1017,6 +1023,7 @@ void load_modules(const char *dir, const char **names, int n) {
 #endif
     force_init();
     t = now_ns(); for (int i = 0; i < g_nmod; i++) relocate(&g_mod[i]); tr = now_ns() - t;
+    for (int i = 0; dm_main_data && i < g_nmod; i++) dm_main_data(&g_mod[i]);
     force_check();
     preload_nros(dir, nros);   // mapped now, relocated when the game loads them (hle_ro.c)
     { void hlecount_seal(void); hlecount_seal(); }   // DM_HLECOUNT: relocation done, seal the counting stub pages as read-only executable

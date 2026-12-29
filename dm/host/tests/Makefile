@@ -617,6 +617,10 @@ run: $(B)/t_mkw_detail
 $(B)/t_mkw_detail: t_mkw_detail.c ../mkw_detail.h | $(B)
 	$(CLANG) -O1 -w -c -o $(B)/t_mkw_detail_zstd.o ../../third_party/zstd/zstddeclib.c
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_mkw_detail.c $(B)/t_mkw_detail_zstd.o -lm
+# Mario Kart World's small live map and model distances (../mkw_speed.h): the code words stepped through, the factor scaled once
+run: $(B)/t_mkw_speed
+$(B)/t_mkw_speed: t_mkw_speed.c ../mkw_speed.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_mkw_speed.c -lm
 # The dirty-page tracker's kept range for a series of page runs (../../gfx/nvn/nvn_dirty.c nvn_dirty_since_hint). The tracker's source without its host/dm.h line (dm.h needs a game
 # profile and builds only for Apple and Android): the test stands in for what it uses of it, so it also builds on Linux
 run: $(B)/t_dirty_hint
@@ -679,7 +683,7 @@ run: $(B)/t_lsfg_order
 $(B)/t_lsfg_order: t_lsfg_order.c $(VKA)/lsfg/lsfg_order.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_lsfg_order.c
 # The host tests above that build on Linux with clang alone and need no game (.github/workflows/build-apk.yml runs them for every APK; tests.yml runs all of them on macOS)
-LINUX_APK_T = t_android_gputag t_android_relay t_android_chunkadapt t_android_presentwait t_android_viewmemo t_android_keepdesc t_android_nice t_android_lessoften t_android_prime t_guest_bg t_android_fbrule t_android_fgroom t_android_imspare t_dirty_hint t_lsfg_pacer t_lsfg_order t_mkw_detail
+LINUX_APK_T = t_android_gputag t_android_relay t_android_chunkadapt t_android_presentwait t_android_viewmemo t_android_keepdesc t_android_nice t_android_lessoften t_android_prime t_guest_bg t_android_fbrule t_android_fgroom t_android_imspare t_dirty_hint t_lsfg_pacer t_lsfg_order t_mkw_detail t_mkw_speed
 .PHONY: apk-host-tests
 apk-host-tests: $(addprefix $(B)/,$(LINUX_APK_T))
 	for t in $(LINUX_APK_T); do $(B)/$$t || exit 1; done

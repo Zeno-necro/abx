@@ -1265,6 +1265,14 @@ The Vulkan layer (`dm/gfx/vk/hle_vk.m`) was written for Hades; Super Mario Galax
 - **Cause:** two geometry shaders (GX points and lines expanded to quads) are not translated (Metal has no geometry stage).
 - **Found on:** [Super Mario Galaxy](../../dm/games/010099C022B96000/README.md).
 
+### A second live view of the scene costs a third of a frame (Android)
+
+- **Symptom:** a game runs clearly slower in the modes that show a small live picture of the surroundings (a map, a mirror, a camera feed) than in the others, at any resolution: recording and GPU time both grow by a quarter to a third. The log's `[vk] second small view` line names the picture's size and its draws.
+- **Cause:** the small picture is a second camera's view of the whole scene. Its pixels cost little, but every object in it is culled, recorded and transformed again: 1,100 of the 2,700 draws of a Mario Kart World frame at 480p, 3 to 9 ms of recording and 2 to 4 ms of GPU time on an Adreno 740.
+- **Fix:** two ways. (1) For any game: the replay finds the view by its structure and draws it only every second to fourth frame, its finished picture staying in between (`vka_lessoften.h`; `DM_VK_MINIVIEW_EVERY`, `DM_VK_MINIVIEW_MAX`). (2) For a game whose own request for the view is known: the host takes the request away, so the game neither culls nor draws it (`DM_MKW_HIDE_MAP`, `dm/host/mkw_speed.h`). The loader calls a game's code twice for that (Android, weak symbols): `dm_main_text` while a module's text is still writable, with the unused end of its patch area for a few words of code, and `dm_main_data` after the relocations, for a pointer in the module's data. The word at each place is compared first; another one leaves the game as it is, with a `[RED]` line. `dm_game_env_changed` follows a switch set in the running game: the added code reads a word of the host's, so no code page changes while the game runs. A game's distance factor is reached the same way (`DM_MKW_LOD`).
+- **Check:** `t_mkw_speed` (the code words stepped through one by one, the factor scaled once), `t_android_lessoften`; not run on a phone yet (2026-12-29). The cost is measured (an AYN Thor's logs, frames with and without the view in one scene), what leaving it out gains in a race is not.
+- **Found on:** [Mario Kart World](../../dm/games/0400C3F00006E000/README.md) (the round live map; the places in the game are adriadam10's mkw-recomp's, MIT).
+
 ### A Vulkan 1.1 loader on Android 12 (the replay needs Vulkan 1.3)
 
 - **Symptom:** (Android 12, API 31/32) the game runs with sound and responds to input, but the display stays black. The log has `[vk] Vulkan instance 1.1: the replay needs 1.3`, then `[RED] vk: ... is not in placed memory: the GPU does not see it`. A custom Turnip driver's physical device reports Vulkan 1.4 and the promoted extensions behind that loader.

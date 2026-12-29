@@ -82,6 +82,8 @@ tex_soft	on
 # into a race (open, only with them). The reporter's Snapdragon 8 Gen 3 on Turnip ran 10-20 fps on 0.3.12 and 30-60 with DM_VK_EVENT_WAIT=0. Open: the cost of a cut (not the waits'
 # order) is the cause; DM_VK_EVENT_WAIT=1 honours them for an A/B
 event_wait	off
+# The small live map: the round picture of the surroundings some modes show is a second camera's view of the whole scene (1,100 of a frame's 2,700 draws at 480p). README "The small live map"
+option	DM_MKW_HIDE_MAP	Hide the small live map	The round live picture in the corner draws the whole course a second time in every frame. Hiding it is the biggest single gain in speed where the game shows it. Everything else stays as it is.	live
 option	DM_VK_ZSTAND	Compact empty terrain targets	May reduce memory use by replacing some blank terrain images with smaller ones. This experimental option can cause visual glitches, so turn it off if terrain edges or sampling look wrong.	restart
 # agl's render buffer binding: Donkey Kong Bananza's clears are wrapped in render conditions; the same engine, not yet checked on this game
 render_cond	on
@@ -94,6 +96,8 @@ graphics_scale	2560x1440	1	console
 graphics_scale	1920x1080	0	handheld
 graphics_scale	1280x720	2	handheld
 graphics_scale	848x480	0	handheld
+graphics_scale	768x432	0	handheld
+graphics_scale	640x360	0	handheld
 # The game's internal 3D and screen resolutions come from System/GymlArchive/general_format.Product_180.sarc.zs: its BYML member
 # Gyml/GamePerformanceGraphicsConfigGParam/30_Extendted.game__GamePerformanceGraphicsConfigGParam.bgyml holds the heights in Resolution{Low,Middle}{For3D,Screen} and the split-screen
 # For3DForDiv/For3DForDiv4 fields (1.8.0: 900, 1080 or 1440 lines). With the handheld operation mode the 3D scene renders at all of For3D's lines and the screen at Screen's lines, so
@@ -103,11 +107,16 @@ scene_res_fields	System/GymlArchive/general_format.Product_180.sarc.zs	30_Extend
 # Resolution presets (dm/games/README.md res_preset): the window rows above with the game's own scene sizing (default: no RomFS overlay). The first is the default and keeps
 # the start without presets (Phone 1080p: handheld scale 0); Quality is console scale 1 (2048x1152, the game's own). Low is the true 480p internal render: 480 lines for the
 # 3D scene and the screen, about 848x480 (the final composite still outputs the game's 3840x2160 frame, stretched). Performance is recommended on the Adreno 740 (recommend rows).
+# 432p and 360p are the same with 432 and 360 lines (768x432, 640x360: whole 16:9 sizes), for a GPU that is still the limit at 480p.
 scene_output	848x480	848x480	open
+scene_output	768x432	768x432	open
+scene_output	640x360	640x360	open
 res_preset	standard	1920x1080	default	Standard
 res_preset	quality	2560x1440	default	Quality
 res_preset	performance	1280x720	default	Performance
 res_preset	low	848x480	fixed:480	480p
+res_preset	low432	768x432	fixed:432	432p
+res_preset	low360	640x360	fixed:360	360p
 
 # Game settings > Aspect ratio (dm/games/README.md "Aspect ratio without a variant"): the picture shapes the 3D cameras and the 2D layer follow (dm/host/android/mkw_wide.c, patches.py OBS rows).
 # The picture is fitted at that shape (DM_VK_PICTURE_ASPECT) and the cameras take the same ratio; 16:9 stays the default (README.md "Aspect ratio")

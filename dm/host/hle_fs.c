@@ -530,6 +530,7 @@ static void detail_say(const char *what, const char *s) {   // in pieces a log l
         s += k; while (*s == ' ') s++;
     }
 }
+__attribute__((weak)) int dm_mkw_lod_live(void);   // android/mkw_speed.c: the models' distances are set in the running game (DM_MKW_LOD)
 static void detail_mount(const char *name) {
     const char *ov = getenv("DM_ROMFS_OVERLAY"), *e = getenv("DM_MKW_DETAIL"), *x = getenv("DM_PERF_EXP"); size_t on = ov ? strlen(ov) : 0; int exp = x && atoi(x);
     // DM_MKW_LINES (the launcher, for the 480p preset when the pack has no overlay for it): the scene's height in lines, set in the same file
@@ -537,7 +538,7 @@ static void detail_mount(const char *name) {
     int lines = le ? atoi(le) : 0; if (lines < 240 || lines > 1440) lines = 0;
     int pct = mkw_detail_pick(e ? atoi(e) : 0, exp, (lines && lines <= 480) || (on >= 4 && !strcmp(ov + on - 4, "/low")));
     // The light counts keep the game's number under DM_PERF_EXP too: what they save is not known, and scenes with more lights than that would look different
-    mkw_want w = {.pct = pct, .lines = lines, .sub = mkw_lower_pick(se ? atoi(se) : 0, exp ? 50 : 100), .load = mkw_load_pick(oe, 0), .lights = mkw_lower_pick(ge ? atoi(ge) : 0, 100)};
+    mkw_want w = {.pct = pct, .lines = lines, .sub = mkw_lower_pick(se ? atoi(se) : 0, exp ? 50 : 100), .load = mkw_load_pick(oe, 0), .lights = mkw_lower_pick(ge ? atoi(ge) : 0, 100), .lod_own = dm_mkw_lod_live && dm_mkw_lod_live()};
     PATH_LOCK();
     mount_t *m = NULL; for (int i = 0; i < g_nmnt; i++) if (!strcmp(g_mnt[i].name, name)) { m = &g_mnt[i]; break; }
     if (!m || strstr(m->overlay, "/romfs_detail")) return;
@@ -564,7 +565,7 @@ static void detail_mount(const char *name) {
     if (why) LOG("[RED] detail distance (DM_MKW_DETAIL) %d %%, scene height (DM_MKW_LINES) %d, second view (DM_MKW_SUBVIEW) %d %%, load level (DM_MKW_LOAD) %d, lights (DM_MKW_LIGHTS) %d %% not applied: %s: %s",
                  w.pct, w.lines, w.sub, w.load, w.lights, MKW_DETAIL_FILE, why);
     else {
-        LOG("detail distance (DM_MKW_DETAIL): models and grass at %d %% of the game's distances (%d model, %d grass values changed, %d left)", w.pct, g.lod, g.grass, g.bad);
+        LOG("detail distance (DM_MKW_DETAIL): %s at %d %% of the game's distances (%d model, %d grass values changed, %d left)", w.lod_own ? "grass (the models by DM_MKW_LOD)" : "models and grass", w.pct, g.lod, g.grass, g.bad);
         if (lines) LOG("%sscene height (DM_MKW_LINES) %d lines: %s", g.res ? "" : "[RED] ", lines, g.res ? "set for this start, the pack has no overlay for it" : "not applied, the file's own heights are not the ones this knows");
         if (w.sub != 100) LOG("%ssecond view (DM_MKW_SUBVIEW): model distances at %d %% of the game's in the small second view (%d values in %d of %d LodInfo2GParam members changed, %d left)%s%s",
                               g.sub ? "" : "[RED] ", w.sub, g.sub, g.sub_models, g.models, g.sub_left, g.sub ? ", such as " : "", g.sub_eg);

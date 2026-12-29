@@ -22,7 +22,8 @@
 _Atomic uint32_t vka_env_gen = 1;   // 1: call sites' zeroed caches read their switch on the first call
 // The launcher's environment set (nxlaunch.c, after its setenv lines): a switch read before it (the present thread starts with the window, before the game's environment:
 // DM_VK_FSR was read as unset and FSR stayed off until a live change) is read again at its next call
-__attribute__((visibility("default"))) void nxhost_env_changed(void) { atomic_fetch_add(&vka_env_gen, 1); }
+__attribute__((weak)) void dm_game_env_changed(void);   // a game's own levers (dm/host/android/mkw_speed.c); tests and other hosts have none
+__attribute__((visibility("default"))) void nxhost_env_changed(void) { atomic_fetch_add(&vka_env_gen, 1); if (dm_game_env_changed) dm_game_env_changed(); }
 
 // ---------- Switches ----------
 enum { NOVR = 64 };
@@ -103,6 +104,7 @@ static void apply(void) {
     }
     pthread_mutex_unlock(&g_emu);
     atomic_fetch_add(&vka_env_gen, 1);
+    if (dm_game_env_changed) dm_game_env_changed();
     (void)pre;   // the present reads DM_VK_PRETRANSFORM through VKA_ENV and makes a new swapchain when it changed (vka_present.c)
     if (lsfg) nxhost_framegen_set(lsfg_int("DM_LSFG", 0) != 0, lsfg_int("DM_LSFG_MULT", 2), lsfg_int("DM_LSFG_TARGET", 0), lsfg_int("DM_LSFG_FLOW", 75));
 }

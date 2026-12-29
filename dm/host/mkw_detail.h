@@ -34,7 +34,7 @@ static inline int mkw_load_pick(const char *env, int unset) { return env && *env
 #define MKW_LEVELS 64     // the most load level dictionaries of one member (the ones in the log have three)
 #define MKW_STEPS (1 << 20)   // the most entries of those
 #define MKW_BUDGET 4096   // the most dictionaries and lists walked in one member (the LodInfo2GParam members in the log have well under 100)
-typedef struct { int pct, lines, sub, load, lights; } mkw_want;   // the settings; 100, 0, 100, 0, 100 change nothing
+typedef struct { int pct, lines, sub, load, lights, lod_own; } mkw_want;   // the settings; 100, 0, 100, 0, 100 change nothing. lod_own: LODDistanceRatio stays as it is (DM_MKW_LOD, mkw_speed.h, sets the models' distances)
 typedef struct {
     int lod, grass, bad, res;                                 // DM_MKW_DETAIL: distances changed, and left as their value was out of reason; DM_MKW_LINES: scene heights set
     int models, cut;                                          // LodInfo2GParam members seen; members of any kind whose walk ended at MKW_BUDGET or MKW_STEPS
@@ -211,7 +211,7 @@ static void mkw_value(mkw_dt *t, const char *key, int listed, uint8_t type, size
         return;
     }
     if (t->kind == MKW_DT_GFX && !listed && t->w->lights != 100 && mkw_light_key(key)) { mkw_light(t, key, type, t->base + at, w); return; }
-    int lod = t->kind == MKW_DT_GFX && !listed && !strcmp(key, "LODDistanceRatio");
+    int lod = t->kind == MKW_DT_GFX && !listed && !t->w->lod_own && !strcmp(key, "LODDistanceRatio");
     int grass = t->kind == MKW_DT_GRASS && ((!listed && !strcmp(key, "AreaDist")) || (listed && !strcmp(key, "LodDist")));
     int sub = t->kind == MKW_DT_MODEL && !listed && t->w->sub != 100 && !strcmp(key, "RatioForSubMonitor");
     if (!(sub || (type == 0xD2 && (lod || grass)))) return;

@@ -159,10 +159,12 @@ DM_MEM_RSSLOG	developer	Memory			text			both
 DM_MEM_RSSLOG_FULL	developer	Memory			text			both							
 DM_METAL_CAPTURE	internal	Diagnostics			text			both						Mac or iOS only	
 DM_METAL_HUD	internal	Game			text			both						Mac or iOS only	
-DM_MKW_DETAIL	friendly	Graphics	Detail distance	the game drops frames in races (a shorter distance draws less)	choice	Full (100)=100;Medium (75)=75;Short (50)=50;Very short (25)=25	Full (Short with Experimental performance on)	game	Models and grass turn into simpler ones closer to you, and the change can be visible.			0400C3F00006E000	slow;fps;lag		
+DM_MKW_DETAIL	friendly	Graphics	Detail distance	the game drops frames in races (a shorter distance draws less)	choice	Full (100)=100;Medium (75)=75;Short (50)=50;Very short (25)=25	Full (Short with Experimental performance on)	game	Models and grass turn into simpler ones closer to you, and the change can be visible. The grass follows at the next start.			0400C3F00006E000	slow;fps;lag		live
+DM_MKW_HIDE_MAP	developer	Graphics			text			both							
 DM_MKW_LIGHTS	advanced	Graphics	Fewer lights	the game drops frames in night or city races (fewer lamps light the scene)	choice	Full (100)=100;Medium (75)=75;Half (50)=50;Few (25)=25	Full (also with Experimental performance on)	game	Experimental: not tried on a phone. Lamps can go dark or flicker, and the game may crash.			0400C3F00006E000	slow;fps;lag		
 DM_MKW_LINES	developer	Graphics			text			both							
 DM_MKW_LOAD	advanced	Graphics	Heaviest-course model detail	the game drops frames in races (every course uses the simpler models of the heaviest ones)	toggle	Off=0;On=1	Off (also with Experimental performance on)	game	Experimental: not tried on a phone. Models turn into simpler ones closer to you, on top of Detail distance.			0400C3F00006E000	slow;fps;lag		
+DM_MKW_LOD	developer	Graphics			text			both							
 DM_MKW_SUBVIEW	advanced	Graphics	Second view detail	the game drops frames while a small second view of the course is on screen	choice	Full (100)=100;Medium (75)=75;Short (50)=50;Very short (25)=25	Full (Short with Experimental performance on)	game	Experimental: not tried on a phone. Models in the small view are simpler.			0400C3F00006E000	slow;fps;lag		
 DM_MODULE_ARENA	developer	Memory			text			both							
 DM_MOTION	developer	Input			text			both							
@@ -656,7 +658,7 @@ DM_VK_MESH_PREPASS_DEPTH	developer	Graphics			text			both
 DM_VK_MESH_PREPASS_SIDE	developer	Graphics			text			both							
 DM_VK_MESH_PREPASS_SKIP	friendly	Graphics	Mesh prepass workaround	the picture shows spikes or flicker on models (it is a workaround for Qualcomm's driver)	toggle	Off=0;On=1	On with Qualcomm's driver when its mesh shaders are on, else off	both							
 DM_VK_MESH_SKIP	developer	Diagnostics			text			both							
-DM_VK_MINIVIEW_EVERY	advanced	Performance	Small second view less often	the game drops frames while a small second view of the course is on screen	choice	Every frame=0;Every 2nd frame=2;Every 3rd frame=3	Every frame (every 2nd or 3rd with Experimental performance on)	both	The small view moves less smoothly than the rest of the picture.				slow;fps;lag		
+DM_VK_MINIVIEW_EVERY	advanced	Performance	Small second view less often	the game drops frames while a small second view of the course is on screen	choice	Every frame=0;Every 2nd frame=2;Every 3rd frame=3	Every frame (every 2nd to 4th with Experimental performance on)	both	The small view moves less smoothly than the rest of the picture.				slow;fps;lag		
 DM_VK_MINIVIEW_MAX	developer	Graphics			text			both							
 DM_VK_NANSCAN	developer	Diagnostics			text			both							
 DM_VK_NANSCAN_BIG	developer	Diagnostics			text			both							
