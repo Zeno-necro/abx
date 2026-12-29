@@ -30,6 +30,7 @@ OOT = '0400486024DEC000'   # its rows: the driver on Qualcomm's own driver, the 
 STUB = '''package dev.nxnative.android;
 public final class BuildConfig {
     public static final String NX_PROFILES = "";
+    public static final String NX_DMSH_VK_CHAIN = "c0ffee000001", NX_DMSH_VK_ABI = "abc123abc123", NX_DMSH_VK_ABI_COMPAT = "", NX_DMSH_VK_ABI_SAME = "";
 }
 '''
 
