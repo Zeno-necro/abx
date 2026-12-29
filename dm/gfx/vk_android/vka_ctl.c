@@ -72,7 +72,7 @@ static const char *const g_live[] = {"DM_VK_DRAW", "DM_VK_STATS", "DM_VK_HANG_S"
                                      "DM_LSFG", "DM_LSFG_MULT", "DM_LSFG_TARGET", "DM_LSFG_FLOW", "DM_VK_DISPATCH_ORDER", "DM_VK_GW_STAB", "DM_VK_GW_INDEX", "DM_VK_WBF_LIST", "DM_VK_ADPF_TGT_PCT", "DM_VK_CORE_CENSUS", "DM_VK_PRIME", "DM_VK_PRIME_AUTO", "DM_VK_PIN_BG", "DM_GUEST_BG",
                                      "DM_VK_NDSR", "DM_VK_NDSR_SHARP", "DM_VK_NDSR_INPUT", "DM_VK_PRESENT_NEAREST", "DM_VK_PRESENT_SCALE", "DM_VK_PRUNE_FUTILE",
                                      "DM_VK_GATE_MAPS_CACHED", "DM_VK_MAPS_ADAPT", "DM_VK_MAPS_IDLE_S", "DM_VK_SPEC_HOLD", "DM_VK_SPEC_HOLD_PCT", "DM_VK_SPEC_HOLD_BUDGET_US", "DM_VK_SPEC_MIN_S",
-                                     "DM_VK_MINIVIEW_EVERY", "DM_VK_MINIVIEW_MAX", "DM_VK_PROBE_CYCLE", NULL};   // (the Upscaler: the in-game panel sends the first, second and fourth; Screen scaling the last)
+                                     "DM_VK_MINIVIEW_EVERY", "DM_VK_MINIVIEW_MAX", "DM_VK_PROBE_CYCLE", "DM_VK_STAGE_MEMO", NULL};   // (the Upscaler: the in-game panel sends the first, second and fourth; Screen scaling the last)
 static int in(const char *const *t, const char *k) { for (; *t; t++) if (!strcmp(*t, k)) return 1; return 0; }
 
 void dm_gfx_ctl_env(const char *key, const char *val) {   // the control thread

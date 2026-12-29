@@ -1435,7 +1435,7 @@ static inline uint64_t cntvct(void) { uint64_t v; __asm__ volatile("mrs %0, cntv
 typedef struct { VkWriteDescriptorSet w[512]; VkDescriptorBufferInfo bi[512]; VkDescriptorImageInfo ii[512]; VkBufferView bv[512]; uint64_t ad[512]; uint8_t dim[512]; uint32_t n; } writes_t;   // ad: a guest buffer's address (0 = other); dim: the shape the shader declares (set_no_nulls)
 static writes_t g_w;
 // The stage memo (vka_stagememo.h; "The stage memo" below): what each stage keeps from the draw before, and the places of g_w built since the last graphics push
-static vksg_memo g_sg[VKA_NSTAGE]; static vksg_bits g_wnew;
+static vksg_memo g_stm[VKA_NSTAGE]; static vksg_bits g_wnew;
 // The words that decide what a push does with the write at place k: its binding, type and count, then its descriptor
 static void push_words(const void *ctx, uint32_t k, uint64_t x[4]) {
     (void)ctx; const VkWriteDescriptorSet *w = &g_w.w[k];
@@ -1467,7 +1467,7 @@ static vka_res g_res[512];   // the NaN scan's own walk (DM_VK_NANSCAN_FS)
 // every draw). 2: built again all the same and compared, the first difference reported. Off while a diagnostic wants to see every binding. Every other writer of g_w's
 // positions ends its entry: the claim words, the instanced start's windows, memu_write, a set that is not pushed
 static vkkd_ent g_kd[512]; static vkkd_rec g_kr; static vkkd_now g_kn;   // the entry of each position; the record being built and what it stands on
-static void w_other(uint32_t k) { g_kd[k].kind = VKKD_NONE; vksg_set(&g_wnew, k); vksg_drop(g_sg, VKA_NSTAGE, -1, k, k + 1); }   // place k is written by something else than a stage's records
+static void w_other(uint32_t k) { g_kd[k].kind = VKKD_NONE; vksg_set(&g_wnew, k); vksg_drop(g_stm, VKA_NSTAGE, -1, k, k + 1); }   // place k is written by something else than a stage's records
 static uint64_t g_kd_i, g_kd_ik, g_kd_b, g_kd_bk;   // sampled textures and uniform buffers asked, and kept
 static int keep_mode(void) {
     static int diag = -1;
@@ -1600,7 +1600,7 @@ static int write_one(const vka_dstate *d, int st, const vka_shader *sh, const vk
 // One stage's results as descriptor writes. 0 = the draw cannot run (logged)
 static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const vka_res *r, int n, int pool, c0_at *c0) {
     int keep = keep_mode();
-    vksg_drop(g_sg, VKA_NSTAGE, -1, g_w.n, g_w.n + (uint32_t)n);
+    vksg_drop(g_stm, VKA_NSTAGE, -1, g_w.n, g_w.n + (uint32_t)n);
     for (int i = 0; i < n; i++) {
         if (g_w.n == 512) { VRED_ONCE("more than 512 descriptors in one draw"); return 0; }
         if (!write_one(d, st, sh, &r[i], g_w.n, pool, c0, keep)) return 0;
@@ -1643,7 +1643,7 @@ static void stage_masks(vka_shader *s, const vka_res *r, const uint8_t *dim0, in
 // What is known of the textures of a stage just walked with the memo: each has its image, so nothing is made before or in the pass for them (make_images), and which are read
 // through integer views (tex_masks). 0 = not known (one has no image yet, is a stand-in or a buffer texture; storage images and texel buffers): the draw asks each itself
 static int stage_facts(int st, vka_shader *s) {
-    vksg_memo *m = &g_sg[st]; vka_res *r = g_wk.r[st]; uint32_t reg, tgen; const _Atomic uint32_t *ver = vka_tex_gens(&reg, &tgen);
+    vksg_memo *m = &g_stm[st]; vka_res *r = g_wk.r[st]; uint32_t reg, tgen; const _Atomic uint32_t *ver = vka_tex_gens(&reg, &tgen);
     if (!ver || m->other) return 0;
     if (vksg_facts_ok(m, reg, tgen, ver)) return 1;
     m->nt = 0;
@@ -1685,7 +1685,7 @@ static int stage_stays(const vka_shader *sh, int st, const vka_res *r, uint32_t 
 }
 // DM_VK_STAGE_MEMO=2: the stage's records and the writes about to be kept (all but todo) made again and compared. 0 = a write could not be made
 static int stage_check(const vka_dstate *d, int st, const vka_shader *sh, uint32_t k0, uint64_t tok, const vksg_bits *todo) {
-    const vksg_memo *m = &g_sg[st]; const vka_res *r = g_wk.r[st]; char why[200]; int pool = 0;
+    const vksg_memo *m = &g_stm[st]; const vka_res *r = g_wk.r[st]; char why[200]; int pool = 0;
     int n = vka_walk(&d->b, st, sh->e, sh->b, sh->lib->h->ssbo_align, V.sb_align, rd_cb, NULL, g_wkt, VKSG_MAX, &pool, why, sizeof why), bad = n != m->n || pool != m->pool;
     for (int i = 0; i < n && !bad; i++) { const vka_res *a = &r[i], *b = &g_wkt[i];
         bad = a->what != b->what || a->desc != b->desc || a->flags != b->flags || a->binding != b->binding || a->elem != b->elem || a->bank != b->bank || a->tid != b->tid || a->sid != b->sid || a->addr != b->addr || a->size != b->size; }
@@ -1703,9 +1703,9 @@ static int stage_check(const vka_dstate *d, int st, const vka_shader *sh, uint32
 }
 // A stage's writes with the memo (its textures known): the block of the draw before with what changed made again. tok: stage_token. 0 = the draw cannot run (logged)
 static int stage_put(const vka_dstate *d, int st, const vka_shader *sh, uint64_t tok) {
-    vksg_memo *m = &g_sg[st]; const vka_res *r = g_wk.r[st]; uint32_t k0 = g_w.n, n = (uint32_t)m->n; vksg_bits todo;
+    vksg_memo *m = &g_stm[st]; const vka_res *r = g_wk.r[st]; uint32_t k0 = g_w.n, n = (uint32_t)m->n; vksg_bits todo;
     if (k0 + n > 512) { VRED_ONCE("more than 512 descriptors in one draw"); return 0; }
-    vksg_drop(g_sg, VKA_NSTAGE, st, k0, k0 + n);
+    vksg_drop(g_stm, VKA_NSTAGE, st, k0, k0 + n);
     int kept = vksg_block(m, k0, tok, &todo); g_sg_b++; g_sg_bk += (uint64_t)kept; g_sg_wn += n;
     if (kept && UB.n) for (uint32_t i = 0; i < n; i++)   // an inline update deferred to the pass's end changes these bytes (ub_overlaps)
         if (r[i].what == VKA_R_BUF && r[i].desc == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && ub_overlaps(r[i].addr, g_w.bi[k0 + i].range)) vksg_set(&todo, i);
@@ -1726,13 +1726,13 @@ static void walk_all(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE]) {
     for (int st = 0; st < VKA_NSTAGE; st++) {
         vka_shader *s = sh[st]; g_wk.n[st] = 0; g_wk.pool[st] = 0; g_wk.q[st] = 0; if (!s) continue;
         if (memo && st != 5) {
-            g_wk.n[st] = vksg_walk(&g_sg[st], s, d->s_tex[st], env, &d->b, st, s->e, s->b, s->lib->h->ssbo_align, V.sb_align, rd_cb, NULL, g_wk.r[st], g_wkt, &g_wk.pool[st], g_wk.why[st], sizeof g_wk.why[st]);
+            g_wk.n[st] = vksg_walk(&g_stm[st], s, d->s_tex[st], env, &d->b, st, s->e, s->b, s->lib->h->ssbo_align, V.sb_align, rd_cb, NULL, g_wk.r[st], g_wkt, &g_wk.pool[st], g_wk.why[st], sizeof g_wk.why[st]);
             g_sg_n++;
             if (g_wk.n[st] < 0) continue;
-            if (stage_facts(st, s)) { g_wk.q[st] = 1; g_sg_q++; } else vksg_give(&g_sg[st], g_wk.r[st]);
+            if (stage_facts(st, s)) { g_wk.q[st] = 1; g_sg_q++; } else vksg_give(&g_stm[st], g_wk.r[st]);
             continue;
         }
-        if (st != 5) vksg_forget(&g_sg[st]);
+        if (st != 5) vksg_forget(&g_stm[st]);
         g_wk.n[st] = vka_walk(&d->b, st, s->e, s->b, s->lib->h->ssbo_align, V.sb_align, rd_cb, NULL, g_wk.r[st], 512, &g_wk.pool[st], g_wk.why[st], sizeof g_wk.why[st]);
     }
     if (g_prof) g_ps[0] += cntvct() - t0_;
@@ -1748,7 +1748,7 @@ static void tex_masks(vka_shader *const sh[VKA_NSTAGE], uint64_t tu[5], uint64_t
     for (size_t j = 0; j < sizeof st_of / sizeof *st_of; j++) {
         int st = st_of[j]; vka_shader *s = sh[st]; if (!s) continue;
         int rg = vka_shader_tex_range(s); if (rg < 0 || rg >= 5) continue;
-        if (g_wk.q[st]) { tu[rg] |= g_sg[st].um; ts[rg] |= g_sg[st].sm; continue; }   // (known, its records retyped with it: stage_facts)
+        if (g_wk.q[st]) { tu[rg] |= g_stm[st].um; ts[rg] |= g_stm[st].sm; continue; }   // (known, its records retyped with it: stage_facts)
         vka_res *r = g_wk.r[st]; uint64_t um, sm, lo = (uint64_t)rg * DMSH_VK_STAGE_BINDINGS;
         stage_masks(s, r, NULL, g_wk.n[st], lo, &um, &sm);
         if (!(um | sm)) continue;
@@ -1919,7 +1919,7 @@ static int draw_writes(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) {
     if (sh[2] && sh[2]->gs_fx > 0) return 2;
     for (int st = 0; st < VKA_NSTAGE; st++) {
         if (!sh[st] || (st == 1 && d->rast_discard)) continue;
-        if (g_wk.q[st]) { if (g_sg[st].wr) return 2; continue; }   // (it has no storage image)
+        if (g_wk.q[st]) { if (g_stm[st].wr) return 2; continue; }   // (it has no storage image)
         const vka_res *r = g_wk.r[st];
         for (int i = 0; i < g_wk.n[st]; i++) { if ((r[i].flags & DMSH_VK_BF_RW) || r[i].what == VKA_R_GMEM_LOG) return 2; any |= r[i].what == VKA_R_IMG; }
     }
@@ -1929,7 +1929,7 @@ static int draw_writes(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) {
 // menus and the HUD have none, shadow maps no colour), whose pixel shader writes no memory
 static int coarse_ok(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) {
     if (!sh[1] || d->rast_discard || !d->ds.dt || R.df == VK_FORMAT_UNDEFINED || !R.ncolor || R.samples > 1 || R.full_w < 640 || R.full_h < 360) return 0;
-    if (g_wk.q[1]) return !g_sg[1].wr;
+    if (g_wk.q[1]) return !g_stm[1].wr;
     const vka_res *r = g_wk.r[1];
     for (int i = 0; i < g_wk.n[1]; i++) if ((r[i].flags & DMSH_VK_BF_RW) || r[i].what == VKA_R_IMG || r[i].what == VKA_R_GMEM_LOG) return 0;
     return 1;
@@ -1937,7 +1937,7 @@ static int coarse_ok(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) {
 // Which of the open pass's targets a stage samples, of those in want: VKSG_COLOR, VKSG_DEPTH (0: none)
 static int stage_in_pass(int st, int want) {
     if (g_wk.q[st]) {
-        vksg_memo *m = &g_sg[st]; uint32_t reg, tgen, pass = vka_tex_pass(); vka_tex_gens(&reg, &tgen);
+        vksg_memo *m = &g_stm[st]; uint32_t reg, tgen, pass = vka_tex_pass(); vka_tex_gens(&reg, &tgen);
         if (m->tgen == tgen) {   // (its images are the ones its textures have now)
             if ((m->inp & VKSG_ASK) || m->pass != pass) { m->inp = 0; m->pass = pass; for (int i = 0; i < m->nt; i++) m->inp |= (uint8_t)vka_tex_im_in_pass(m->t[i].im); }
             return m->inp & want;

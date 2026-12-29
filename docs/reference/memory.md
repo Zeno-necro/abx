@@ -729,7 +729,7 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 
 ### A warm start wrote back the pipeline cache it had just read (Android)
 
-- **Symptom:** (Android, Turnip) a few seconds into a start with a full cache, a save of the size just read: `pipeline cache …: 124385493 bytes read`, then `pipeline cache: 124385493 bytes written … (2136 pipelines made this run) … 1402 ms`, beside the title or the first scene.
+- **Symptom:** (Android, Turnip) a few seconds into a start with a full cache, a save of the size just read: `pipeline cache …: 124385493 bytes read`, then `pipeline cache: 124385493 bytes written … (1999 pipelines made this run) … 1402 ms`, beside the title or the first scene.
 - **Cause:** the save goes by the number of pipelines made this run, and one made out of the cache file counts. The driver wrote the whole cache out again under its lock, with nothing new in it.
 - **Fix:** Turnip only (`vka_pso.c` `save_now`, `g_pc_file_n`): a save is left out while the driver's cache has the size of the file it was read from (when that is stamped with the played library) or was last written as. Mesa's cache only grows (an object is added under its key and stays), so the same size is the same content; what another driver's data does at an unchanged size is not known. `DM_VK_PCACHE_SAME=1` writes it all the same.
 - **Check:** the log line `pipeline cache: N bytes as in its file, not written again`. **Open:** not run on a phone yet.

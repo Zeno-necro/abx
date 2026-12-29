@@ -308,6 +308,7 @@ In the order they block. Line numbers are those of `dm/gfx/vk_android/vka_tex.c`
 
 ## Found on this game
 
+- [Every draw worked out again what it shares with the draw before](../../../docs/reference/frame-rate.md#every-draw-worked-out-again-what-it-shares-with-the-draw-before-android-experimental-switch) (Android): 2,700 draws at 3.5-4.1 us each on an AYN Thor, most of it the same bindings asked again.
 - [A cold pipeline cache compiled beside the first races](../../../docs/reference/rendering.md#a-cold-pipeline-cache-compiled-beside-the-first-races-android) (Android): after a change of the GPU driver 1,208 of the list's 3,429 pipelines in the first 4,500 frames, 233,926 draws skipped; the first submission now waits until the list is made.
 - [A stop right after a race lost the shaders it made](../../../docs/reference/memory.md#a-stop-right-after-a-race-lost-the-shaders-it-made-android) (Android): Stop saves them first.
 - [A warm start wrote back the pipeline cache it had just read](../../../docs/reference/memory.md#a-warm-start-wrote-back-the-pipeline-cache-it-had-just-read-android) (Android): 124 MB in 1.4 s beside the title on a Galaxy S10.
