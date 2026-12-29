@@ -47,6 +47,9 @@ typedef struct {
 } vksg_memo;
 
 static inline void vksg_forget(vksg_memo *m) { m->sh = NULL; m->facts = 0; m->blk = 0; }
+// One draw in VKSG_CHECK is compared with doing all of it (vka_draw.c sg_mode). A prime: a frame's draws take turns
+enum { VKSG_CHECK = 257 };
+static inline int vksg_turn(uint32_t *since) { if (++*since < VKSG_CHECK) return 0; *since = 0; return 1; }
 
 // What a shader's records are filled from, in the order vka_walk answers them
 static inline void vksg_plan(vksg_memo *m, const dmsh_vk_entry *e, const dmsh_vk_bind *bs, uint32_t align) {

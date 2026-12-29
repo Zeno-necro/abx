@@ -1619,9 +1619,23 @@ static vka_res g_wkt[VKSG_MAX];   // room for a walk that is compared with the r
 // it is read, tested every descriptor for being the one already at its place, compared all of them with the last push and made the pipeline's key again. The memo keeps, a stage
 // each, the records, what is known of the textures and the block of writes made from them, each while everything it stands on does (vka_stagememo.h, tested against doing
 // all of it at every draw), and a push compares only the places built since the last one. 2: what is kept is made again all the same and compared, the first difference
-// reported. Mario Kart World on the Thor records 2,700 draws a frame at 3.5-4.1 us each, 2.6-3.2 us of it in these steps (2026-12-25)
-static uint64_t g_sg_n, g_sg_q, g_sg_b, g_sg_bk, g_sg_w, g_sg_wn, g_sg_key, g_sg_keyk;   // stages walked, their textures known; blocks, kept; writes made, of how many; pipeline keys, kept
-static int sg_mode(void) { return keep_mode() == 1 ? VKA_ENV("DM_VK_STAGE_MEMO", VKA_ENV("DM_PERF_EXP", 0) != 0) : 0; }
+// reported. Mario Kart World on the Thor records 2,700 draws a frame at 3.5-4.1 us each, 2.6-3.2 us of it in these steps (2026-12-25). With 1 too, one draw in VKSG_CHECK is
+// compared, and a difference ends the memo for the run: what the rules miss in some game or driver is off the screen after a moment, and the log says what it was
+static uint64_t g_sg_n, g_sg_q, g_sg_b, g_sg_bk, g_sg_w, g_sg_wn, g_sg_key, g_sg_keyk, g_sg_ck;   // stages walked, their textures known; blocks, kept; writes made, of how many; pipeline keys, kept; draws compared
+static int g_sg_off;   // a compared draw differed
+static int sg_switch(void) { return keep_mode() == 1 ? VKA_ENV("DM_VK_STAGE_MEMO", VKA_ENV("DM_PERF_EXP", 0) != 0) : 0; }
+static int sg_mode(int draw) {   // this draw's (draw 0: a dispatch, whose stage keeps nothing): 0 off, 1 on, 2 on and compared
+    static uint32_t since; int m = sg_switch();
+    if (!m) g_sg_off = 0;   // (switched off: when it is on again it is tried again)
+    if (m != 1) return m;
+    if (g_sg_off) return 0;
+    if (!draw || !vksg_turn(&since)) return 1;
+    g_sg_ck++; return 2;
+}
+static void sg_differs(void) {   // (the caller's line says in what)
+    if (g_sg_off || sg_switch() != 1) return;
+    g_sg_off = 1; VRED("DM_VK_STAGE_MEMO: a compared draw differs: off for this run, every draw works everything out again");
+}
 // The integer views of a stage's textures (tex_masks): bits from binding lo on. dim0: the shapes as walked (NULL: the records' own). Both 0: none, or the rewrite refuses the module
 static void stage_masks(vka_shader *s, const vka_res *r, const uint8_t *dim0, int n, uint64_t lo, uint64_t *uo, uint64_t *so) {
     uint64_t um = 0, sm = 0, fm = 0; *uo = *so = 0;
@@ -1683,21 +1697,40 @@ static int stage_stays(const vka_shader *sh, int st, const vka_res *r, uint32_t 
     default: return 0;
     }
 }
-// DM_VK_STAGE_MEMO=2: the stage's records and the writes about to be kept (all but todo) made again and compared. 0 = a write could not be made
+// A compared draw: the stage's records walked again and what is known of its textures asked again. 0 = they differ (reported)
+static int stage_ask(const vka_dstate *d, int st, vka_shader *s) {
+    const vksg_memo *m = &g_stm[st]; const vka_res *r = g_wk.r[st]; const char *bad = NULL; char why[200]; int pool = 0;
+    if (!m->rewalk) {   // (else they were walked for this very draw; walked again they may read what the game is writing)
+        int n = vka_walk(&d->b, st, s->e, s->b, s->lib->h->ssbo_align, V.sb_align, rd_cb, NULL, g_wkt, VKSG_MAX, &pool, why, sizeof why); if (n != m->n || pool != m->pool) bad = "bindings";
+        for (int i = 0; i < n && !bad; i++) { const vka_res *a = &r[i], *b = &g_wkt[i];
+            if (a->what != b->what || a->desc != b->desc || a->flags != b->flags || a->binding != b->binding || a->elem != b->elem || a->bank != b->bank || a->tid != b->tid || a->sid != b->sid
+                || a->addr != b->addr || a->size != b->size) bad = "bindings"; }
+    }
+    uint64_t um = 0, sm = 0; int pend = 0, rg = VKA_ENV("DM_VK_TEX_RETYPE", 1) ? vka_shader_tex_range(s) : -1;
+    if (rg >= 0 && rg < 5) stage_masks(s, r, m->dim0, m->n, (uint64_t)rg * DMSH_VK_STAGE_BINDINGS, &um, &sm);
+    for (int i = 0; i < m->n && !pend; i++) if (r[i].what == VKA_R_TEX && r[i].tid)
+        pend = vka_tex_id_pending_rec(r[i].tid, r[i].dim) || vka_tex_id_stand_rec(r[i].tid, r[i].dim, r[i].sid) || vka_tbuf_pending(r[i].tid, r[i].dim);
+    uint32_t reg, tgen; vka_tex_gens(&reg, &tgen);
+    if (!bad && reg == m->reg && tgen == m->tgen) bad = um != m->um || sm != m->sm ? "integer textures" : pend ? "images" : NULL;   // (else another thread registered one meanwhile: no error)
+    if (!bad) return 1;
+    VRED_ONCE("DM_VK_STAGE_MEMO: the %s kept for shader %016llx (stage %d) are not what asking again gives", bad, (unsigned long long)s->key, st);
+    sg_differs();
+    return 0;
+}
+// ... and the writes about to be kept (all but todo) made again. 0 = one could not be made
 static int stage_check(const vka_dstate *d, int st, const vka_shader *sh, uint32_t k0, uint64_t tok, const vksg_bits *todo) {
-    const vksg_memo *m = &g_stm[st]; const vka_res *r = g_wk.r[st]; char why[200]; int pool = 0;
-    int n = vka_walk(&d->b, st, sh->e, sh->b, sh->lib->h->ssbo_align, V.sb_align, rd_cb, NULL, g_wkt, VKSG_MAX, &pool, why, sizeof why), bad = n != m->n || pool != m->pool;
-    for (int i = 0; i < n && !bad; i++) { const vka_res *a = &r[i], *b = &g_wkt[i];
-        bad = a->what != b->what || a->desc != b->desc || a->flags != b->flags || a->binding != b->binding || a->elem != b->elem || a->bank != b->bank || a->tid != b->tid || a->sid != b->sid || a->addr != b->addr || a->size != b->size; }
-    if (bad) VRED_ONCE("DM_VK_STAGE_MEMO=2: the bindings kept for shader %016llx (stage %d) are not what walking them again gives", (unsigned long long)sh->key, st);
+    const vksg_memo *m = &g_stm[st]; const vka_res *r = g_wk.r[st];
     for (uint32_t i = 0; i < (uint32_t)m->n; i++) {
         if (vksg_has(todo, i)) continue;
         uint64_t a[4], b[4]; vkkd_ent e = g_kd[k0 + i]; push_words(NULL, k0 + i, a);
         if (!write_one(d, st, sh, &r[i], k0 + i, m->pool, NULL, 0)) return 0;
         push_words(NULL, k0 + i, b);
         if (!memcmp(a, b, sizeof a)) g_kd[k0 + i] = e;
-        else if (stage_token() == tok) VRED_ONCE("DM_VK_STAGE_MEMO=2: the descriptor kept at binding %u of shader %016llx (texture ID %d sampler ID %d, address %#llx) is not what making it again gives", r[i].binding,
-                                                 (unsigned long long)sh->key, r[i].tid, r[i].sid, (unsigned long long)r[i].addr);
+        else if (stage_token() == tok) {
+            VRED_ONCE("DM_VK_STAGE_MEMO: the descriptor kept at binding %u of shader %016llx (texture ID %d sampler ID %d, address %#llx) is not what making it again gives", r[i].binding,
+                      (unsigned long long)sh->key, r[i].tid, r[i].sid, (unsigned long long)r[i].addr);
+            sg_differs();
+        }
     }
     return 1;
 }
@@ -1722,15 +1755,15 @@ static int stage_put(const vka_dstate *d, int st, const vka_shader *sh, uint64_t
 static void walk_all(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE]) {
     uint64_t t0_ = g_prof ? cntvct() : 0;
     vka_texu_elem = VKA_ENV("DM_VK_TEXU_ELEM", 1);   // see vka_bind.h (live, A/B)
-    int memo = g_wk.memo = sg_mode(); uint32_t env = atomic_load_explicit(&vka_env_gen, memory_order_acquire);
+    int memo = g_wk.memo = sg_mode(!sh[5]); uint32_t env = atomic_load_explicit(&vka_env_gen, memory_order_acquire);
     for (int st = 0; st < VKA_NSTAGE; st++) {
         vka_shader *s = sh[st]; g_wk.n[st] = 0; g_wk.pool[st] = 0; g_wk.q[st] = 0; if (!s) continue;
         if (memo && st != 5) {
             g_wk.n[st] = vksg_walk(&g_stm[st], s, d->s_tex[st], env, &d->b, st, s->e, s->b, s->lib->h->ssbo_align, V.sb_align, rd_cb, NULL, g_wk.r[st], g_wkt, &g_wk.pool[st], g_wk.why[st], sizeof g_wk.why[st]);
             g_sg_n++;
             if (g_wk.n[st] < 0) continue;
-            if (stage_facts(st, s)) { g_wk.q[st] = 1; g_sg_q++; } else vksg_give(&g_stm[st], g_wk.r[st]);
-            continue;
+            if (!stage_facts(st, s)) { vksg_give(&g_stm[st], g_wk.r[st]); continue; }
+            if (memo != 2 || stage_ask(d, st, s)) { g_wk.q[st] = 1; g_sg_q++; continue; }
         }
         if (st != 5) vksg_forget(&g_stm[st]);
         g_wk.n[st] = vka_walk(&d->b, st, s->e, s->b, s->lib->h->ssbo_align, V.sb_align, rd_cb, NULL, g_wk.r[st], 512, &g_wk.pool[st], g_wk.why[st], sizeof g_wk.why[st]);
@@ -1783,6 +1816,11 @@ static int push_same(VkPipelineBindPoint bp, VkPipelineLayout layout) {
     size_t k = 2 + 4 * (size_t)g_w.n;
     if (!c && g_wk.memo && (dedup || delta) && g_pd[0].n == k && g_pd[0].w[0] == (uint64_t)layout) {   // DM_VK_STAGE_MEMO: only a place built since the last push can differ from it
         static uint16_t at[512]; int moved; uint32_t m = vksg_push(g_pd[0].w + 2, &g_wnew, g_w.n, push_words, NULL, at, &moved);
+        if (g_wk.memo == 2) for (uint32_t i = 0; i < g_w.n; i++) {   // (a compared draw: the other places too)
+            uint64_t x[4]; push_words(NULL, i, x); if (!memcmp(x, g_pd[0].w + 2 + 4 * (size_t)i, sizeof x)) continue;
+            VRED_ONCE("DM_VK_STAGE_MEMO: the descriptor at binding %u changed since the last push without a note of it", g_w.w[i].dstBinding);
+            sg_differs(); g_pd[0].n = 0; g_pd_push++; g_pd_push_all++; g_dwn = 0; return 0;   // (all of them pushed)
+        }
         if (!m && dedup) { g_pd_skip++; g_pd_skip_all++; return 1; }
         g_pd_push++; g_pd_push_all++; g_dwn = 0;
         if (!m || moved || !delta) return 0;
@@ -1936,17 +1974,22 @@ static int coarse_ok(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) {
 }
 // Which of the open pass's targets a stage samples, of those in want: VKSG_COLOR, VKSG_DEPTH (0: none)
 static int stage_in_pass(int st, int want) {
+    int kept = -1;
     if (g_wk.q[st]) {
         vksg_memo *m = &g_stm[st]; uint32_t reg, tgen, pass = vka_tex_pass(); vka_tex_gens(&reg, &tgen);
         if (m->tgen == tgen) {   // (its images are the ones its textures have now)
             if ((m->inp & VKSG_ASK) || m->pass != pass) { m->inp = 0; m->pass = pass; for (int i = 0; i < m->nt; i++) m->inp |= (uint8_t)vka_tex_im_in_pass(m->t[i].im); }
-            return m->inp & want;
+            kept = m->inp & want; if (g_wk.memo != 2) return kept;
         }
     }
-    const vka_res *r = g_wk.r[st];
-    for (int i = 0; i < g_wk.n[st]; i++) if ((r[i].what == VKA_R_TEX || r[i].what == VKA_R_TBUF) && r[i].tid) {
-        int in = vka_tex_run_in_pass(r[i].what == VKA_R_TEX ? TRUN(st, i) : NULL, r[i].tid, r[i].dim) & want; if (in) return in; }
-    return 0;
+    const vka_res *r = g_wk.r[st]; int in = 0;
+    for (int i = 0; i < g_wk.n[st] && !in; i++) if ((r[i].what == VKA_R_TEX || r[i].what == VKA_R_TBUF) && r[i].tid)
+        in = vka_tex_run_in_pass(r[i].what == VKA_R_TEX ? TRUN(st, i) : NULL, r[i].tid, r[i].dim) & want;
+    if (kept >= 0 && !kept != !in) {   // (a compared draw)
+        uint32_t reg, tgen; vka_tex_gens(&reg, &tgen);
+        if (reg == g_stm[st].reg && tgen == g_stm[st].tgen) { VRED_ONCE("DM_VK_STAGE_MEMO: stage %d %s a target of the open pass, kept was the opposite", st, in ? "samples" : "does not sample"); sg_differs(); }
+    }
+    return in;
 }
 // After a game barrier taken inside the pass (vka_rp_game_barrier): this draw needs the pass ended first when it writes memory (earlier draws of the pass may read what it
 // overwrites), reads the texture pool directly (any texture, the pass's targets among them), or samples a texture whose image the pass draws into
@@ -2312,8 +2355,10 @@ void vka_draw_pace(char *b, size_t n, double *draw_us) {
                                                 ki ? 100.0 * kik / (double)ki : 0.0, kb ? 100.0 * kbk / (double)kb : 0.0);
     static uint64_t s0[8]; const uint64_t s1[8] = {g_sg_n, g_sg_q, g_sg_b, g_sg_bk, g_sg_w, g_sg_wn, g_sg_key, g_sg_keyk}; double s[8];
     for (int i = 0; i < 8; i++) { s[i] = (double)(s1[i] - s0[i]); s0[i] = s1[i]; }
-    if (s[0] > 0 && o < n) snprintf(b + o, n - o, ", stage memo (DM_VK_STAGE_MEMO): textures known for %.0f %% of the stages, blocks kept %.0f %%, %.1f of %.1f descriptors a stage made, pipeline keys kept %.0f %%",
-                                    100.0 * s[1] / s[0], s[2] > 0 ? 100.0 * s[3] / s[2] : 0.0, s[2] > 0 ? s[4] / s[2] : 0.0, s[2] > 0 ? s[5] / s[2] : 0.0, s[6] > 0 ? 100.0 * s[7] / s[6] : 0.0);
+    if (s[0] > 0 && o < n) snprintf(b + o, n - o, ", stage memo (DM_VK_STAGE_MEMO): textures known for %.0f %% of the stages, blocks kept %.0f %%, %.1f of %.1f descriptors a stage made, pipeline keys kept %.0f %%, %llu draws compared so far%s",
+                                    100.0 * s[1] / s[0], s[2] > 0 ? 100.0 * s[3] / s[2] : 0.0, s[2] > 0 ? s[4] / s[2] : 0.0, s[2] > 0 ? s[5] / s[2] : 0.0, s[6] > 0 ? 100.0 * s[7] / s[6] : 0.0,
+                                    (unsigned long long)g_sg_ck, g_sg_off ? ": they differ" : "");
+    else if (g_sg_off && o < n) snprintf(b + o, n - o, ", stage memo off for this run (a compared draw differed)");
 }
 #include "vka_memu_draw.inc"
 static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const p_draw *dw, const p_draw_idx *di);
@@ -2900,7 +2945,9 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     in.env = atomic_load_explicit(&vka_env_gen, memory_order_acquire); in.poly = (int32_t)d->poly.mode; in.clamp = d->depth_clamp; in.a2c = d->ms.a2c != 0;
     in.topo = mesh ? 0 : (uint8_t)topo_class(topo); in.gl = (uint8_t)!vka_depth_zero(); in.claim = g_claim_words != 0;
     int kept = kok && g_wk.memo && V.vin_dyn && !memcmp(&in, &kin, sizeof in); g_sg_key += (uint64_t)(g_wk.memo != 0); g_sg_keyk += (uint64_t)kept;
-    if (!kept) {
+    static vka_gkey kw; const int cmp = kept && g_wk.memo == 2;   // (a compared draw: made again)
+    if (cmp) { k.vin_u = k.vin_s = 0; memcpy(&kw, &k, offsetof(vka_gkey, va)); }
+    if (!kept || cmp) {
         kok = 1; memcpy(&kin, &in, sizeof in);
         memset(&k, 0, V.vin_dyn ? offsetof(vka_gkey, va) : sizeof k);   // (va, vb: only without vertex input dynamic state, vin_build; the pipeline lookup reads no further then)
         k.ncolor = (uint8_t)R.ncolor; k.samples = (uint8_t)R.samples; k.dfmt = R.df; k.sfmt = R.sf;
@@ -2960,6 +3007,10 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         if (src1_used) VRED_ONCE("a SRC1 blend factor with no dual-source module (MOD_DUAL; the profile's dual_want.tsv) or no dualSrcBlend: the second source reads as zero");
     }
     k.vin_u = k.vin_s = 0;   // (vin_build sets bits in them)
+    if (cmp && memcmp(&kw, &k, offsetof(vka_gkey, va))) {
+        VRED_ONCE("DM_VK_STAGE_MEMO: the pipeline key kept for shaders %016llx %016llx is not what making it again gives", (unsigned long long)(sh[0] ? sh[0]->key : 0), (unsigned long long)(fs ? fs->key : 0));
+        sg_differs();
+    }
 
     PT(3);
     if (!mesh) vin_build_kept(d, sh[0], &k);

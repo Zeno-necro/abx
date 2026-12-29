@@ -275,6 +275,8 @@ static int run(int d, int steps, int *where) {   // the first step that went wro
 
 int main(void) {
     int fails = 0, where = 0, at = run(D_NONE, 200000, &where);
+    { uint32_t since = 0; int n = 0; for (int i = 0; i < 10 * VKSG_CHECK; i++) n += vksg_turn(&since);   // the draws compared while the memo is on
+      if (n != 10 || since) { fails++; printf("FAIL: %d of %d draws compared\n", n, 10 * VKSG_CHECK); } }
     if (at >= 0) { fails++; printf("FAIL: step %d: check %d\n", at, where); }
     printf("t_android_stagememo: lists kept %llu, facts kept %llu, blocks kept %llu, descriptors built %llu, partial pushes %llu\n", (unsigned long long)n_same, (unsigned long long)n_facts,
            (unsigned long long)n_kept, (unsigned long long)n_made, (unsigned long long)n_delta);
