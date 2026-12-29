@@ -20,6 +20,7 @@
 #if defined(__ANDROID__)
 #include "vka.h"
 #include "vka_qsched.h"
+#include "vka_guard.h"
 #include "../nvn/nvn_mtl.h"
 #include <stdlib.h>
 #include <string.h>
@@ -72,6 +73,87 @@ static void aff_check(void) {
             while (d && (e = readdir(d))) if (e->d_name[0] != '.') { aff_set((pid_t)atoi(e->d_name), a); n++; }
             if (d) closedir(d); VLOG("DM_VK_AFF_ALL=%#x: %d threads", a, n); } }
     if (r != r_was) { r_was = r; if (r) { aff_set(0, r); VLOG("DM_VK_AFF_REPLAY=%#x", r); } }
+}
+// ---------- The watch over the recording (DM_VK_REPLAY_GUARD, live; default DM_PERF_EXP, 0; the rules: vka_guard.h) ----------
+// vk-guard looks at the worker's CPU time every other millisecond while a submission is recorded, a few microseconds each time. It runs on the performance cores below the top
+// clock and above the game's threads, so what holds the recording up does not hold it up too. While it keeps the worker away from its core the launcher leaves the worker's
+// cores alone (nxhost_replay_held, nxlaunch.c); afterwards they are the launcher's again
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/resource.h>
+static _Atomic uint64_t g_gd_rec;   // one more at each start and end of a recording: odd while one runs
+static _Atomic int g_gd_held;       // the worker is away from its core
+static pthread_t g_gd_th; static int g_gd_tid;   // the worker
+static pthread_mutex_t g_gd_mu = PTHREAD_MUTEX_INITIALIZER; static uint32_t g_gd_n[VKG_KINDS], g_gd_moves; static uint64_t g_gd_long[VKG_KINDS];   // since the last pace line
+__attribute__((visibility("default"))) int nxhost_replay_held(void) { return atomic_load(&g_gd_held); }
+void vka_guard_pace(char *b, size_t n) {   // the pace line's part, "" when nothing was counted
+    uint32_t c[VKG_KINDS], mv; uint64_t l[VKG_KINDS];
+    pthread_mutex_lock(&g_gd_mu);
+    memcpy(c, g_gd_n, sizeof c); memcpy(l, g_gd_long, sizeof l); mv = g_gd_moves; memset(g_gd_n, 0, sizeof g_gd_n); memset(g_gd_long, 0, sizeof g_gd_long); g_gd_moves = 0;
+    pthread_mutex_unlock(&g_gd_mu);
+    b[0] = 0; if (!(c[0] | c[1] | c[2] | mv)) return;
+    snprintf(b, n, "; recording that stood still for over 3 ms (DM_VK_REPLAY_GUARD): %u times ready to run without a core (%.1f ms at most, moved to other cores %u times), %u waiting for storage or swap "
+                   "(%.1f), %u asleep (%.1f)", c[VKG_READY], l[VKG_READY] / 1e6, mv, c[VKG_DISK], l[VKG_DISK] / 1e6, c[VKG_ASLEEP], l[VKG_ASLEEP] / 1e6);
+}
+static uint64_t gd_mask(const cpu_set_t *s) { uint64_t m = 0; for (int c = 0; c < 64; c++) if (CPU_ISSET(c, s)) m |= 1ull << c; return m; }
+static int gd_set(int tid, uint64_t m) { cpu_set_t s; CPU_ZERO(&s); for (int c = 0; c < 64; c++) if (m >> c & 1) CPU_SET(c, &s); return sched_setaffinity(tid, sizeof s, &s) ? errno : 0; }
+static uint64_t gd_get(int tid) { cpu_set_t s; return sched_getaffinity(tid, sizeof s, &s) ? 0 : gd_mask(&s); }
+static char gd_state(int tid) {   // the thread's state letter, 0 when it cannot be read
+    char p[64], b[256]; snprintf(p, sizeof p, "/proc/self/task/%d/stat", tid);
+    int fd = open(p, O_RDONLY | O_CLOEXEC); if (fd < 0) return 0;
+    ssize_t k = read(fd, b, sizeof b - 1); close(fd); if (k <= 0) return 0;
+    b[k] = 0; const char *e = strrchr(b, ')');   // "tid (name) S ..."
+    return e && e[1] == ' ' ? e[2] : 0;
+}
+static void gd_move(vka_guard *g, uint64_t now, uint64_t *home, uint64_t *away) {
+    uint64_t fast, perf = vka_perf_cores(&fast), own = gd_get(g_gd_tid);
+    if (!own) own = fast;   // (a paused core is left out of the answer)
+    uint64_t to = perf & ~own;
+    if (!to) return;        // it may run on every performance core already
+    atomic_store(&g_gd_held, 1);
+    int e = gd_set(g_gd_tid, to);
+    if (e) { atomic_store(&g_gd_held, 0); static int n; if (n++ < 2) VRED("DM_VK_REPLAY_GUARD: the recording waits for its core (%#llx) and the others (%#llx) were refused: errno %d", (unsigned long long)own, (unsigned long long)to, e); return; }
+    *home = own; *away = to; vkg_moved(g, now);
+    pthread_mutex_lock(&g_gd_mu); g_gd_moves++; pthread_mutex_unlock(&g_gd_mu);
+    static int nl; if (nl++ < 12) VLOG("DM_VK_REPLAY_GUARD: the recording stood ready to run for %.1f ms without its core (%#llx): on the other performance cores (%#llx) for %.1f s", (now - g->t) / 1e6,
+                                       (unsigned long long)own, (unsigned long long)to, g->stay / 1e9);
+}
+static void gd_back(vka_guard *g, uint64_t now, uint64_t home, uint64_t away) {
+    if (!(gd_get(g_gd_tid) & ~away) && gd_set(g_gd_tid, home)) { vkg_later(g, now); return; }   // (cores somebody else gave it since are left; refused while its core is paused)
+    vkg_back(g); atomic_store(&g_gd_held, 0);
+}
+static void *guard_main(void *arg) {
+    (void)arg; pthread_setname_np(pthread_self(), "vk-guard"); vka_fp_host("vk-guard");
+    clockid_t ck; int e = pthread_getcpuclockid(g_gd_th, &ck);
+    if (e) { VRED("DM_VK_REPLAY_GUARD: no watch, the recording thread's CPU time cannot be read (%d)", e); return NULL; }
+    vka_guard g = {0}; uint64_t home = 0, away = 0, idle = wns(); int up = 0;
+    for (;;) {
+        if (!VKA_ENV("DM_VK_REPLAY_GUARD", VKA_ENV("DM_PERF_EXP", 0))) {
+            if (g.moved) gd_back(&g, wns(), home, away);
+            if (!g.moved) g = (vka_guard){0};
+            up = 0; struct timespec off = {0, 300000000}; nanosleep(&off, NULL); continue;
+        }
+        if (!up) {
+            up = 1; uint64_t fast, perf = vka_perf_cores(&fast), mine = perf & ~fast ? perf & ~fast : perf;
+            if (mine) gd_set(0, mine);
+            setpriority(PRIO_PROCESS, 0, -16);
+            static int n; if (!n++) VLOG("DM_VK_REPLAY_GUARD=1: a recording that stands ready to run without a core for about 4 ms goes to the other performance cores (the watch is on cores %#llx)", (unsigned long long)mine);
+        }
+        uint64_t rec = atomic_load_explicit(&g_gd_rec, memory_order_acquire), now = wns(); struct timespec t = {0, 0};
+        clock_gettime(ck, &t);
+        if (rec & 1) idle = now;
+        int a = vkg_step(&g, now, rec, (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec);
+        if (a == VKG_LOOK) a = vkg_state(&g, now, gd_state(g_gd_tid));
+        if (a == VKG_MOVE) gd_move(&g, now, &home, &away);
+        else if (a == VKG_BACK) gd_back(&g, now, home, away);
+        if (g.n[0] | g.n[1] | g.n[2]) {
+            pthread_mutex_lock(&g_gd_mu);
+            for (int k = 0; k < VKG_KINDS; k++) { g_gd_n[k] += g.n[k]; if (g.longest[k] > g_gd_long[k]) g_gd_long[k] = g.longest[k]; g.n[k] = 0; g.longest[k] = 0; }
+            pthread_mutex_unlock(&g_gd_mu);
+        }
+        struct timespec nap = {0, (long)vkg_nap_ns(&g, now - idle)}; nanosleep(&nap, NULL);
+    }
+    return NULL;
 }
 // ---------- Queue dependencies (vka_qsched.h), on the worker thread ----------
 uint64_t vka_rp_sub_commit_sig(uint64_t reserved, uint64_t signal);   // vka_exec.c
@@ -291,6 +373,8 @@ static void qs_stats(uint64_t ticket) {
 static void *worker_main(void *arg) {
     (void)arg; pthread_setname_np(pthread_self(), "vk-replay"); vka_fp_host("vk-replay");
     t_worker = 1; int qon = qs_on();
+    uint64_t rn = 0;   // g_gd_rec's value
+    { pthread_t gt; g_gd_th = pthread_self(); g_gd_tid = gettid(); if (!pthread_create(&gt, NULL, guard_main, NULL)) pthread_detach(gt); }
     for (;;) {
         uint64_t t0 = wns();
         pthread_mutex_lock(&g_mu);
@@ -308,9 +392,11 @@ static void *worker_main(void *arg) {
         g_kick = 0;
         pthread_mutex_unlock(&g_mu);
         uint64_t t1 = wns(), c1 = have && j.kind == J_SUB ? thread_cpu_ns() : 0; g_idle_ns += t1 - t0;
+        atomic_store_explicit(&g_gd_rec, ++rn, memory_order_release);   // (a park that goes on here is recorded too)
         if (qon) qs_step(have);
-        if (!have) continue;
+        if (!have) { atomic_store_explicit(&g_gd_rec, ++rn, memory_order_release); continue; }
         aff_check();
+        if (j.kind != J_SUB) atomic_store_explicit(&g_gd_rec, ++rn, memory_order_release);   // (a present waits for the display: not watched)
         if (j.kind == J_SUB && qon) {
             qs_sub *q = calloc(1, sizeof *q);
             q->serial = j.serial; q->fence = j.fence; q->frame = j.frame; q->origin_ll = j.origin_ll; q->h = j.h; q->nh = j.nh; q->ws = j.ws; q->nws = j.nws;
@@ -338,6 +424,7 @@ static void *worker_main(void *arg) {
             if (qon) { qs_force_all(&g_qs, QS_WHY_PROG); qs_publish(); }
             vka_rp_prog_forget((const prog_t *)(uintptr_t)j.serial);
         }
+        if (rn & 1) atomic_store_explicit(&g_gd_rec, ++rn, memory_order_release);
         uint64_t t2 = wns(); g_busy_ns += t2 - t1; g_fbusy_ns += t2 - t1;
         if (j.kind == J_PRESENT) { if (g_fpres_t) vka_pso_frame_load(g_fbusy_ns, t2 - g_fpres_t); g_fpres_t = t2; g_fbusy_ns = 0; }
         if (j.kind == J_SUB) { g_sub_ns += t2 - t1; atomic_fetch_add_explicit(&g_sub_all, t2 - t1, memory_order_relaxed); atomic_fetch_add_explicit(&g_sub_cpu_all, thread_cpu_ns() - c1, memory_order_relaxed); }

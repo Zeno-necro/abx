@@ -77,6 +77,8 @@ void nxhost_fps_hold60_set(int on);   // hle_fpslock.c: a steps framework held a
 #pragma weak nxhost_main_tid
 int nxhost_main_tid(void);   // hle_thread.c: the game's main thread
 int nxhost_threads_back(int *tids, int n, uint64_t mid, uint64_t back);   // hle_thread.c: DM_GUEST_BG's background threads of the game, and the cores for them
+#pragma weak nxhost_replay_held
+int nxhost_replay_held(void);   // vka_worker.c: 1 while the watch over the recording keeps the replay thread away from its core (DM_VK_REPLAY_GUARD): its cores are not placed
 #pragma weak nxhost_pso_holding
 int nxhost_pso_holding(void);   // vka_pso.c: 1 while the game's first submission waits for its pipelines (the boot hold, DM_VK_PREPARE)
 #pragma weak nxhost_text_input_callback
@@ -629,6 +631,7 @@ static void pl_guest_recheck(const cpu_set_t *mid) {
     n = nxhost_threads_back(now, (int)(sizeof now / sizeof *now), pl_mask(mid), pl_mask(&g_pl_back));
     for (int i = 0; i < g_pl_ngb; i++) { int k = 0; while (k < n && now[k] != g_pl_gb[i]) k++; if (k == n) sched_setaffinity(g_pl_gb[i], sizeof *mid, mid); }
 }
+static int pl_held(void) { return nxhost_replay_held && nxhost_replay_held(); }   // (a core is taken from the replay thread now)
 static int pl_is_back(int tid) { for (int i = 0; i < g_pl_ngb; i++) if (g_pl_gb[i] == tid) return 1; return 0; }
 static void pl_seen_replay(int rt) { if (rt != g_pl_rtid) { g_pl_rtid = rt; g_pl_rt_ns = 0; } }   // a new replay thread: its wait from the next placement
 // DM_VK_PRIME_AUTO=1 (experimental, live; default DM_PERF_EXP, 0; with DM_VK_PRIME=1): the prime core goes to whichever of the replay thread and the game's main thread
@@ -662,7 +665,7 @@ typedef struct { double run, wait, frames; } pa_acc;
 static void pa_cost(char *b, size_t n, const pa_acc *a) { if (a->frames >= 10) snprintf(b, n, "%.1f + %.1f ms", a->run / a->frames, a->wait / a->frames); else snprintf(b, n, "not seen"); }
 static void *pa_main(void *arg) {
     (void)arg; prctl(PR_SET_NAME, "vk-place");
-    unsigned long long last[2][2] = {{0}}; int tid0[2] = {0}, miss = 0, changes = 0; unsigned tick = 0;
+    unsigned long long last[2][2] = {{0}}; int tid0[2] = {0}, miss = 0, changes = 0, held0 = 0; unsigned tick = 0;
     uint64_t t0 = 0, tlog = pl_now(); double had[2] = {0};   // seconds each had the prime core
     pa_acc acc[2][2]; memset(acc, 0, sizeof acc);   // [thread][0 on the middle cluster, 1 on the prime core]
     for (;;) {
@@ -701,7 +704,8 @@ static void *pa_main(void *arg) {
         had[owner] += (double)dt / 1e9;
         if (capped >= 0) g_pa_capped = capped;
         int moved = vka_prime_step(&g_pa, run, wait, (int)((double)(d[1][0] + d[1][1]) / 1e3 / frames)) | (g_pa_capped != c0), now_owner = g_pa.owner, now_wide = g_pa.wide, off = g_pa.off;
-        if (moved && g_pa_on) for (int i = 0; i < 2; i++) { const cpu_set_t *to = pa_set(i); sched_setaffinity(tid[i], sizeof *to, to); }   // (refused while a core is parked: the next placement does it)
+        int held = pl_held(), again = held0 && !held; held0 = held;   // (back from the watch: to the cores it has by now)
+        if ((moved || again) && g_pa_on) for (int i = 0; i < 2; i++) if (!(held && i == VKP_REPLAY)) { const cpu_set_t *to = pa_set(i); sched_setaffinity(tid[i], sizeof *to, to); }   // (refused while a core is parked: the next placement does it)
         if (off) g_pa_dead = 1;
         pthread_mutex_unlock(&g_pa_mu);
         if (now_owner != owner && ++changes <= 4)
@@ -759,7 +763,7 @@ static int prime_place(int mode, const cpu_set_t *fast, const cpu_set_t *mid) {
         name[strcspn(name, "\n")] = 0;
         const cpu_set_t *to = NULL;
         if (!strcmp(name, "vk-replay")) {
-            rt = tid;
+            rt = tid; if (mode == 1 && pl_held()) continue;
             if (mode == 2) {   // its cores stay; the clamp once per thread
                 if (tid != g_uc_tid) {
                     int r = uclamp_min_set(tid, 1024);
@@ -812,7 +816,7 @@ static int pin_bg_place(const cpu_set_t *fast, const cpu_set_t *mid) {
         if (!fgets(name, sizeof name, f)) name[0] = 0; fclose(f);
         name[strcspn(name, "\n")] = 0;
         const cpu_set_t *to = NULL;
-        if (!strcmp(name, "vk-replay")) { rt = tid; to = widen ? &g_pl_wide : fast; pl_note(lf, sizeof lf, name); }
+        if (!strcmp(name, "vk-replay")) { rt = tid; to = widen ? &g_pl_wide : fast; pl_note(lf, sizeof lf, name); if (pl_held()) continue; }
         else if (!strcmp(name, "vk-enc")) { to = mid; pl_note(lm, sizeof lm, name); }
         else if (!strncmp(name, "0x", 2)) { to = pl_is_back(tid) ? &g_pl_back : mid; games++; }
         else {
@@ -882,7 +886,7 @@ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_pinThreads(JNIEnv *env, 
         if (!fgets(name, sizeof name, f)) name[0] = 0; fclose(f);
         name[strcspn(name, "\n")] = 0;
         int g = !strcmp(name, "vk-replay") ? 1 : !strcmp(name, "vk-enc") || !strncmp(name, "0x", 2) ? 2 : 0;
-        if (!g) continue;   // not a placed thread; looked at again next time (a thread may be renamed after it starts)
+        if (!g || (g == 1 && pl_held())) continue;   // not a placed thread; looked at again next time (a thread may be renamed after it starts)
         // Checked every call, not once: the replay thread starts under the name of the game thread that made it, and Android resets every thread to all cores
         // when it moves the app between foreground and background
         const cpu_set_t *to = g == 1 ? &fast : &mid; cpu_set_t cur;

@@ -903,6 +903,13 @@ static void khz_read(void) {
     g_ncpu = (int)n;
 }
 static int core_khz(void) { static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, khz_read); return g_ncpu; }
+uint64_t vka_perf_cores(uint64_t *fast) {   // the performance cores, and the ones of them at the top clock (0: no core clocks known)
+    int n = core_khz(); uint64_t m = 0, f = 0; long top = 0;
+    for (int c = 0; c < n; c++) if (g_khz[c] > top) top = g_khz[c];
+    if (top) { vkprep_cores(g_khz, n, &m); for (int c = 0; c < n; c++) if (g_khz[c] == top) f |= 1ull << c; }
+    if (fast) *fast = f;
+    return m;
+}
 void vka_compiler_place(int all) {
     int n = core_khz(), rt = vka_rec_tid(); uint64_t m = 0, rep = 0; cpu_set_t s;
     if (n < 1) return;

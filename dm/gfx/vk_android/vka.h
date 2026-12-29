@@ -146,6 +146,7 @@ static inline int vka_compiler_thread(pthread_t *th, void *(*fn)(void *), void *
     return r ? pthread_create(th, NULL, fn, arg) : 0;
 }
 void vka_compiler_place(int all);
+uint64_t vka_perf_cores(uint64_t *fast);   // vka_pso.c: the performance cores as a mask, and the ones of them at the top clock
 void vka_pso_prepare(void);   // the boot hold (vka_pso.c, DM_VK_PREPARE): mtl_prepare, before the game's first submission
 int vka_ok(void);
 uint32_t vka_mem_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags avoid);
