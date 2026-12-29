@@ -60,6 +60,13 @@ static inline void vkg_moved(vka_guard *g, uint64_t now) {
 // It is back on its own cores; or could not go (they are still paused): later
 static inline void vkg_back(vka_guard *g) { g->moved = 0; }
 static inline void vkg_later(vka_guard *g, uint64_t now) { g->stay = now - g->moved + VKG_STAY_NS; }
+// The cores a thread that may run on own goes to when it stands ready without one (perf: the performance cores; fast: those of them at the top clock), 0: it stays. Only a
+// thread kept off some of the middle cores is helped: one that has them all waits because they are busy, and the fast core it has not got is another thread's (with
+// DM_VK_PRIME_AUTO the game's main thread's), where the two would wait for each other
+static inline uint64_t vkg_to(uint64_t own, uint64_t perf, uint64_t fast) {
+    uint64_t mid = perf & ~fast ? perf & ~fast : perf;
+    return mid & ~own ? (own & fast ? perf : mid) & ~own : 0;
+}
 // How long the watch sleeps before its next look: idle the time since a recording was last seen
 static inline uint64_t vkg_nap_ns(const vka_guard *g, uint64_t idle) {
     return g->rec & 1 ? g->stall ? 1000000ull : 2000000ull : idle < 100000000ull ? 4000000ull : idle < 5000000000ull ? 20000000ull : 250000000ull;

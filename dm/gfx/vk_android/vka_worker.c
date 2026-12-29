@@ -108,8 +108,8 @@ static char gd_state(int tid) {   // the thread's state letter, 0 when it cannot
 static void gd_move(vka_guard *g, uint64_t now, uint64_t *home, uint64_t *away) {
     uint64_t fast, perf = vka_perf_cores(&fast), own = gd_get(g_gd_tid);
     if (!own) own = fast;   // (a paused core is left out of the answer)
-    uint64_t to = perf & ~own;
-    if (!to) return;        // it may run on every performance core already
+    uint64_t to = vkg_to(own, perf, fast);
+    if (!to) return;        // it may run on every middle core already
     atomic_store(&g_gd_held, 1);
     int e = gd_set(g_gd_tid, to);
     if (e) { atomic_store(&g_gd_held, 0); static int n; if (n++ < 2) VRED("DM_VK_REPLAY_GUARD: the recording waits for its core (%#llx) and the others (%#llx) were refused: errno %d", (unsigned long long)own, (unsigned long long)to, e); return; }

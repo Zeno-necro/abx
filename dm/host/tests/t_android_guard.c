@@ -80,6 +80,11 @@ int main(void) {
       CHECK(a == VKG_BACK && t - T >= 2 * VKG_STAY_NS && t - T < 2 * VKG_STAY_NS + 10 * MS, "back within a recording after %llu ms", (unsigned long long)((t - T) / MS)); }
     // A state that cannot be read: nothing is moved
     { vka_guard g; memset(&g, 0, sizeof g); vkg_step(&g, T, 1, 0); int m = 0; for (int i = 1; i < 50; i++) { int a = vkg_step(&g, T + (uint64_t)i * MS, 1, 0); if (a == VKG_LOOK) a = vkg_state(&g, T + (uint64_t)i * MS, 0); m += a == VKG_MOVE; } CHECK(!m, "no state: %d moves", m); }
+    // Where it goes: off the one fast core (cpu 7 of 3-7) to the middle ones; never from the middle ones to the fast core, which the game's main thread has then
+    { static const struct { uint64_t own, perf, fast, to; } w[] = {
+          {0x80, 0xf8, 0x80, 0x78}, {0x78, 0xf8, 0x80, 0}, {0xf8, 0xf8, 0x80, 0}, {0xff, 0xf8, 0x80, 0}, {0x18, 0xf8, 0x80, 0x60}, {0x90, 0xf8, 0x80, 0x68}, {0x07, 0xf8, 0x80, 0x78},
+          {0xc0, 0xff, 0xc0, 0x3f}, {0x3f, 0xff, 0xc0, 0}, {0x10, 0xf0, 0xf0, 0xe0}, {0xf0, 0xf0, 0xf0, 0} };   // (two fast cores beside six; four alike)
+      for (size_t i = 0; i < sizeof w / sizeof *w; i++) CHECK(vkg_to(w[i].own, w[i].perf, w[i].fast) == w[i].to, "from %#llx: to %#llx", (unsigned long long)w[i].own, (unsigned long long)vkg_to(w[i].own, w[i].perf, w[i].fast)); }
     // The naps: short beside a recording, long when nothing was recorded for a while
     { vka_guard g; memset(&g, 0, sizeof g); g.rec = 1; CHECK(vkg_nap_ns(&g, 0) == 2 * MS, "nap"); g.stall = 1; CHECK(vkg_nap_ns(&g, 0) == MS, "nap in a stall"); g.rec = 2; CHECK(vkg_nap_ns(&g, 0) == 4 * MS && vkg_nap_ns(&g, 6000 * MS) == 250 * MS, "naps when idle"); }
     printf(fails ? "t_android_guard: %d FAILED\n" : "t_android_guard: ok\n", fails);

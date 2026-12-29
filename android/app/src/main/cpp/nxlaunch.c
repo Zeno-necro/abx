@@ -651,7 +651,9 @@ static long pa_capacity(int c) {
     FILE *f = fopen(path, "r"); long v = 0; if (f) { if (fscanf(f, "%ld", &v) != 1) v = 0; fclose(f); }
     return v;
 }
+static int g_pa_held;   // the watch over the recording has the replay on the middle cores (DM_VK_REPLAY_GUARD): the last look
 static const cpu_set_t *pa_set(int who) {   // g_pa_mu held: a thread's cores
+    if (g_pa_held && who == VKP_MAIN) return &g_pl_wide;   // (the replay's core is nobody's meanwhile: the main thread uses it while the system does not)
     return who != g_pa.owner ? &g_pa_mid : g_pa.wide || g_pa_capped ? &g_pl_wide : &g_pa_fast;
 }
 static int pa_times(int tid, unsigned long long *run, unsigned long long *wait) {
@@ -665,8 +667,8 @@ typedef struct { double run, wait, frames; } pa_acc;
 static void pa_cost(char *b, size_t n, const pa_acc *a) { if (a->frames >= 10) snprintf(b, n, "%.1f + %.1f ms", a->run / a->frames, a->wait / a->frames); else snprintf(b, n, "not seen"); }
 static void *pa_main(void *arg) {
     (void)arg; prctl(PR_SET_NAME, "vk-place");
-    unsigned long long last[2][2] = {{0}}; int tid0[2] = {0}, miss = 0, changes = 0, held0 = 0; unsigned tick = 0;
-    uint64_t t0 = 0, tlog = pl_now(); double had[2] = {0};   // seconds each had the prime core
+    unsigned long long last[2][2] = {{0}}; int tid0[2] = {0}, miss = 0, changes = 0; unsigned tick = 0;
+    uint64_t t0 = 0, tlog = pl_now(); double had[2] = {0}, away = 0;   // seconds each had the prime core, and those with the replay moved off it
     pa_acc acc[2][2]; memset(acc, 0, sizeof acc);   // [thread][0 on the middle cluster, 1 on the prime core]
     for (;;) {
         struct timespec ts = {0, 500000000}; if (!t0) ts.tv_sec = 1;
@@ -699,13 +701,16 @@ static void *pa_main(void *arg) {
             capped = pmax > 0 && mmax > 0 && pmax < mmax;
         }
         pthread_mutex_lock(&g_pa_mu);
-        int owner = g_pa.owner, wide = g_pa.wide, c0 = g_pa_capped;
-        if (!wide && !c0) for (int i = 0; i < 2; i++) { pa_acc *a = &acc[i][owner == i]; a->run += (double)d[i][0] / 1e6; a->wait += (double)d[i][1] / 1e6; a->frames += frames; }
-        had[owner] += (double)dt / 1e9;
+        int owner = g_pa.owner, wide = g_pa.wide, c0 = g_pa_capped, held0 = g_pa_held, held = pl_held(), moved = 0; g_pa_held = held;
         if (capped >= 0) g_pa_capped = capped;
-        int moved = vka_prime_step(&g_pa, run, wait, (int)((double)(d[1][0] + d[1][1]) / 1e3 / frames)) | (g_pa_capped != c0), now_owner = g_pa.owner, now_wide = g_pa.wide, off = g_pa.off;
-        int held = pl_held(), again = held0 && !held; held0 = held;   // (back from the watch: to the cores it has by now)
-        if ((moved || again) && g_pa_on) for (int i = 0; i < 2; i++) if (!(held && i == VKP_REPLAY)) { const cpu_set_t *to = pa_set(i); sched_setaffinity(tid[i], sizeof *to, to); }   // (refused while a core is parked: the next placement does it)
+        if (held || held0) away += (double)dt / 1e9;   // the watch has the replay off its core, or had it: this time says nothing about who should have the prime core
+        else {
+            if (!wide && !c0) for (int i = 0; i < 2; i++) { pa_acc *a = &acc[i][owner == i]; a->run += (double)d[i][0] / 1e6; a->wait += (double)d[i][1] / 1e6; a->frames += frames; }
+            had[owner] += (double)dt / 1e9;
+            moved = vka_prime_step(&g_pa, run, wait, (int)((double)(d[1][0] + d[1][1]) / 1e3 / frames));
+        }
+        int now_owner = g_pa.owner, now_wide = g_pa.wide, off = g_pa.off;
+        if ((moved || g_pa_capped != c0 || held != held0) && g_pa_on) for (int i = 0; i < 2; i++) if (!(held && i == VKP_REPLAY)) { const cpu_set_t *to = pa_set(i); sched_setaffinity(tid[i], sizeof *to, to); }   // (refused while a core is parked: the next placement does it)
         if (off) g_pa_dead = 1;
         pthread_mutex_unlock(&g_pa_mu);
         if (now_owner != owner && ++changes <= 4)
@@ -714,10 +719,10 @@ static void *pa_main(void *arg) {
         if (now_wide != wide) { static int nw; if (nw++ < 4) fprintf(stderr, "[nxlaunch] DM_VK_PRIME_AUTO: the prime core's thread %s\n", now_wide ? "may use the middle cluster too (it waited for the prime core)" : "on the prime core alone again"); }
         if (off || now - tlog >= 30000000000ull) {
             char m1[48], m0[48], r1[48], r0[48]; pa_cost(m1, sizeof m1, &acc[1][1]); pa_cost(m0, sizeof m0, &acc[1][0]); pa_cost(r1, sizeof r1, &acc[0][1]); pa_cost(r0, sizeof r0, &acc[0][0]);
-            fprintf(stderr, "[nxlaunch] DM_VK_PRIME_AUTO over %.0f s: the prime core with the main thread %.0f s, with the replay %.0f s, %d changes so far; a frame, running + waiting for a core: "
-                            "main thread on the prime core %s, on the middle ones %s; replay on the prime core %s, on the middle ones %s\n", had[0] + had[1], had[1], had[0], changes, m1, m0, r1, r0);
+            fprintf(stderr, "[nxlaunch] DM_VK_PRIME_AUTO over %.0f s: the prime core with the main thread %.0f s, with the replay %.0f s, taken from it %.0f s (DM_VK_REPLAY_GUARD), %d changes so far; a frame, running + waiting for a core: "
+                            "main thread on the prime core %s, on the middle ones %s; replay on the prime core %s, on the middle ones %s\n", had[0] + had[1] + away, had[1], had[0], away, changes, m1, m0, r1, r0);
             if (off) fprintf(stderr, "[nxlaunch] DM_VK_PRIME_AUTO: off, the prime core did not make the main thread's frames cheaper %d times in a row: DM_VK_PRIME's own placement for the rest of the run\n", (int)VKP_BAD);
-            tlog = now; had[0] = had[1] = 0; memset(acc, 0, sizeof acc);
+            tlog = now; had[0] = had[1] = away = 0; memset(acc, 0, sizeof acc);
         }
     }
     return NULL;
@@ -743,7 +748,7 @@ static int pa_use(const cpu_set_t *fast, const cpu_set_t *mid) {
 static int prime_place(int mode, const cpu_set_t *fast, const cpu_set_t *mid) {
     static int uc_logged, wlog;
     pl_sets(fast, mid); pl_guest_back(mid);
-    pthread_mutex_lock(&g_pa_mu);
+    pthread_mutex_lock(&g_pa_mu); g_pa_held = pl_held();
     int au = mode == 1 && pa_use(fast, mid);   // DM_VK_PRIME_AUTO: the sampler decides for the replay and the main thread
     if (!au) g_pa_on = 0;
     // Widen: the replay waited for its core(s), or the prime core is capped below the middle cluster
