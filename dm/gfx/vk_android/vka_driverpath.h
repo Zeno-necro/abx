@@ -7,6 +7,7 @@
 #ifndef VKA_DRIVERPATH_H
 #define VKA_DRIVERPATH_H
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 
 // 1 when a line of /proc/self/maps (n bytes, no newline) maps the library <folder>/<name>: its path ends with "/<folder>/<name>". The folder is matched by its last
@@ -27,5 +28,15 @@ static inline void vkdp_last(const char *dir, char *out, size_t cap) {
     size_t l = dir ? strlen(dir) : 0; while (l && dir[l - 1] == '/') l--;
     size_t s = l; while (s && dir[s - 1] != '/') s--;
     size_t k = l - s < cap - 1 ? l - s : cap - 1; if (cap) { if (k) memcpy(out, dir + s, k); out[k] = 0; }
+}
+// Whether the launcher's Resolution draws the 3D scene at 480 lines or fewer: the overlay folders (DM_ROMFS_OVERLAY, ':' between them; the player's mods may follow the scene's) hold a
+// scene_res/low, low432, low360 (game.tsv res_preset). For DM_VK_TU_AUTOTUNE's default (vka_driver.c autotune_pick)
+static inline int vkdp_low_scene(const char *folders) {
+    const char *s = folders;
+    while (s && (s = strstr(s, "/scene_res/low"))) {
+        s += 14; char *e = (char *)s; long n = *s >= '0' && *s <= '9' ? strtol(s, &e, 10) : 480;
+        if ((!*e || *e == ':' || *e == '/') && n > 0 && n <= 480) return 1;
+    }
+    return 0;
 }
 #endif

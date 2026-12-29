@@ -35,6 +35,9 @@ int main(void) {
     CHECK(maps("70f0000000-70f0800000 r-xp 00000000 fe:31 7 /data/data/a/files/gpu_drivers/turnip_v39/vulkan.ad07XX.so", "turnip_v39", "vulkan.ad07XX.so"), "a Turnip build counts");
     // DM_VK_DRIVER=<path>.so with an empty folder part: the file name alone
     CHECK(maps("70f0000000-70f0800000 r-xp 00000000 fe:31 7 /data/data/a/drv/vulkan.ad07XX.so", "", "vulkan.ad07XX.so"), "no folder: the file name decides");
+    // The Resolution that draws the scene at 480 lines or fewer (Turnip's pass mode follows it)
+    CHECK(vkdp_low_scene("/p/scene_res/low") && vkdp_low_scene("/p/scene_res/low432:/p/mods/a") && vkdp_low_scene("/p/x:/p/scene_res/low360/"), "480p and the presets under it, a mod after them");
+    CHECK(!vkdp_low_scene(NULL) && !vkdp_low_scene("") && !vkdp_low_scene("/p/scene_res/performance") && !vkdp_low_scene("/p/scene_res/low540") && !vkdp_low_scene("/p/scene_res/lower"), "other presets");
     if (fails) { printf("t_android_driverpath: %d failures\n", fails); return 1; }
     printf("t_android_driverpath: ok\n");
     return 0;

@@ -85,20 +85,27 @@ static int adreno_system_version(void) {   // the system driver's version (863 f
     }
     close(fd); return v;
 }
+static const char *gpu_model(char m[64]) {   // KGSL's name of the GPU ("Adreno740v2"), empty when it cannot be read
+    ssize_t n = 0; int fd = open("/sys/class/kgsl/kgsl-3d0/gpu_model", O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) { n = read(fd, m, 63); close(fd); }
+    m[n > 0 ? n : 0] = 0; return m;
+}
 static char g_ubwc_note[200];   // what the hint did, logged at device creation (vka_driver_notes): the driver is opened before the game's log is
 static void ubwc_hint(void) {
     if (getenv("FD_DEV_FEATURES") || !VKA_ENV("DM_VK_TU_UBWC_HINT", 1)) { snprintf(g_ubwc_note, sizeof g_ubwc_note, "Turnip: FD_DEV_FEATURES %s", getenv("FD_DEV_FEATURES") ? "set by the environment, kept" : "left alone (DM_VK_TU_UBWC_HINT=0)"); return; }
-    char m[64] = ""; int fd = open("/sys/class/kgsl/kgsl-3d0/gpu_model", O_RDONLY | O_CLOEXEC);
-    if (fd >= 0) { ssize_t n = read(fd, m, sizeof m - 1); close(fd); if (n > 0) m[n] = 0; }
+    char m[64]; gpu_model(m);
     if (strncmp(m, "Adreno740", 9)) { snprintf(g_ubwc_note, sizeof g_ubwc_note, "Turnip: not an Adreno 740 (gpu_model \"%s\"): FD_DEV_FEATURES left alone", m); return; }
     int v = adreno_system_version();
     if (!v) { snprintf(g_ubwc_note, sizeof g_ubwc_note, "Turnip on an Adreno 740: the system driver's version was not found, FD_DEV_FEATURES left alone"); return; }
     setenv("FD_DEV_FEATURES", v >= 700 ? "enable_tp_ubwc_flag_hint=1" : "enable_tp_ubwc_flag_hint=0", 0);
     snprintf(g_ubwc_note, sizeof g_ubwc_note, "Turnip on an Adreno 740 (%s), system driver V@%04d: FD_DEV_FEATURES=%s (DM_VK_TU_UBWC_HINT)", m, v, getenv("FD_DEV_FEATURES"));
 }
-// DM_VK_TU_AUTOTUNE (restart; default 1 with DM_PERF_EXP, else 0; experimental): how Turnip picks between drawing a render pass in tiles (gmem) and straight to memory
-// (sysmem). Its own default estimates from the pixels' bandwidth alone and does not see what a pass's geometry costs twice in tiles; "profiled" times each pass both ways and
-// keeps the faster. Read by the driver once, at its first device (Mesa's TU_AUTOTUNE_ALGO); a driver without it never looks. A TU_AUTOTUNE_ALGO of the environment wins
+// DM_VK_TU_AUTOTUNE (restart; default with DM_PERF_EXP 1, and 2 for a scene of 480 lines or fewer on an Adreno 7xx; else 0; experimental): how Turnip picks between drawing a
+// render pass in tiles (gmem) and straight to memory (sysmem). Its own default estimates from the pixels' bandwidth alone and does not see what a pass's geometry costs twice in tiles; "profiled" times each pass both ways and
+// keeps the faster, by the pass's targets and how many like it came before in the command buffer: the replay cuts a frame into command buffers at places that change, so passes of 5
+// and of 543 draws share a history. At 480 lines the choice needs no timing: 848x480 with 4 bytes each of colour and depth is two tiles of an Adreno 740's 3 MB, and Turnip sorts the
+// geometry by tile only from three on (tu_util.cc binning_useful), so in tiles every vertex is shaded twice; straight to memory it is shaded once, the early depth test works there too
+// (LRZ feedback, all of the 7xx) and the pixels are few. (From Turnip's source, not measured on a phone.) Read by the driver once, at its first device (Mesa's TU_AUTOTUNE_ALGO); a driver without it never looks. A TU_AUTOTUNE_ALGO of the environment wins
 static char g_tune_note[240];
 static int file_has(const char *path, const char *word) {   // whether a file's bytes hold word (1 / 0, -1 unreadable)
     int fd = open(path, O_RDONLY | O_CLOEXEC); if (fd < 0) return -1;
@@ -114,11 +121,15 @@ static void autotune_pick(const char *dir, const char *name) {
     static const char *const algo[] = {NULL, "profiled", "prefer_sysmem", "prefer_gmem"};
     const char *have = getenv("TU_AUTOTUNE_ALGO");
     if (have) { snprintf(g_tune_note, sizeof g_tune_note, "TU_AUTOTUNE_ALGO=%s set by the environment, kept", have); return; }
-    int m = VKA_ENV("DM_VK_TU_AUTOTUNE", VKA_ENV("DM_PERF_EXP", 0) != 0);
+    int m = VKA_ENV("DM_VK_TU_AUTOTUNE", -1); char gpu[64]; const char *why = "";
+    if (m < 0) {
+        m = VKA_ENV("DM_PERF_EXP", 0) != 0;
+        if (m && vkdp_low_scene(getenv("DM_ROMFS_OVERLAY")) && !strncmp(gpu_model(gpu), "Adreno7", 7)) { m = 2; why = ", a scene of 480 lines or fewer"; }
+    }
     if (m < 1 || m > 3) return;
     setenv("TU_AUTOTUNE_ALGO", algo[m], 0);
     char p[1300]; snprintf(p, sizeof p, "%s%s", dir, name); int k = file_has(p, "TU_AUTOTUNE_ALGO");
-    snprintf(g_tune_note, sizeof g_tune_note, "TU_AUTOTUNE_ALGO=%s (DM_VK_TU_AUTOTUNE=%d): this driver %s", algo[m], m,
+    snprintf(g_tune_note, sizeof g_tune_note, "TU_AUTOTUNE_ALGO=%s (DM_VK_TU_AUTOTUNE=%d%s): this driver %s", algo[m], m, why,
              k > 0 ? "knows the setting" : k == 0 ? "does not know it, nothing changes" : "could not be read to tell whether it knows it");
 }
 void vka_driver_notes(void) {

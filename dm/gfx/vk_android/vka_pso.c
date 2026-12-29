@@ -945,11 +945,12 @@ static _Atomic int g_prep_cap = 1, g_prep_long = 1;
 static _Atomic uint32_t g_pw_seen;   // records the prewarm threads are done with, whatever became of them
 static inline int prep_on(void) { return atomic_load_explicit(&g_prep, memory_order_acquire); }
 static void prep_end(const char *why);
-// The maps over the speculative compiles' share with no compile running, by the count taken at ct: what the pipelines made so far left behind. Still so at a later count: the hold ends
-static void prep_full(uint64_t ct) {
+// The maps over the speculative compiles' share with no compile running, by the count taken at ct: what the pipelines made so far left behind. 1: still so at a later count, the hold ends.
+// With g_gate_mu held, as an entry clears the time: no compile ran between the two counts (asked after the wait, an entry in between was missed and its own maps ended the hold)
+static int prep_full(uint64_t ct) {
     uint64_t first = 0;
-    if (!ct || atomic_compare_exchange_strong(&g_prep_full_t, &first, ct)) return;
-    if (vkprep_full_again(first, ct)) prep_end("the memory maps are at the limit for compiles ahead (DM_VK_SPEC_MAPS_PCT)");
+    if (!ct || atomic_compare_exchange_strong(&g_prep_full_t, &first, ct)) return 0;
+    return vkprep_full_again(first, ct);
 }
 
 // DM_VK_PREWARM_OVERLAP=1: every background compile on its own, ungated (the default on drivers other than Turnip before 2026-11-11); default 0: the gate below
@@ -1034,12 +1035,12 @@ static int gate_enter(int frame, int heavy, uint64_t spv) {
                  atomic_load(&g_gate_maps), atomic_load(&g_gate_mx), VKA_ENV("DM_VK_SPEC_MAPS_PCT", VKPG_SPEC_PCT));
         if (!held && (hold ? vkprep_may_enter(&o, slots, frame, share > VKPREP_MAPS_PER, atomic_load(&g_prep_long)) && vkprep_fits(atomic_load(&g_gate_maps), atomic_load(&g_gate_mx), o.busy, run, share)
                            : vkpg_may_enter(&o, slots, frame, heavy))) break;   // (with the lock held)
-        int full = held && hold && !o.busy;
+        int full = held && hold && !o.busy && prep_full(ct);
         if (!waited) { waited = 1; if (frame) { if (heavy) g_gate.frame_heavy_wait++; else g_gate.frame_wait++; } else { if (heavy) g_gate.spec_heavy_wait++; else g_gate.spec_wait++; } }
         struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_nsec += 250000000; if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
         pthread_cond_timedwait(&g_gate_cv, &g_gate_mu, &ts);   // (timed: memory freed elsewhere raises the slots without a gate_leave)
         pthread_mutex_unlock(&g_gate_mu);
-        if (full) prep_full(ct);
+        if (full) prep_end("the memory maps are at the limit for compiles ahead (DM_VK_SPEC_MAPS_PCT)");
         pause_point();
     }
     atomic_store_explicit(&g_prep_full_t, 0, memory_order_relaxed);
