@@ -744,6 +744,10 @@
     <string name="game_show_overlay">Pokaż nakładkę nad grą</string>
     <string name="game_default_value">Domyślne (%1$s)</string>
     <string name="game_recommended_puts_them_back">Zalecane przywraca je.</string>
+    <string name="game_fps_setup">Ustawienia na %1$d fps</string>
+    <string name="game_fps_setup_changes">Ustawienia, które najbardziej wpływają na tę liczbę klatek. Zmieni się:</string>
+    <string name="game_fps_setup_done">Ustawienia, które najbardziej wpływają na tę liczbę klatek, są włączone.</string>
+    <string name="game_fps_setup_use">Użyj tych ustawień</string>
     <string name="prepare_old_pack_folder_kept">Folder pakietu wybrany wcześniej (%1$s) zostaje bez zmian; gra używa teraz tego.</string>
     <string name="game_environment_lines">Linie środowiska %1$s</string>
     <plurals name="game_n_lines">

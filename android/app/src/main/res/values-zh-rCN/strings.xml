@@ -735,6 +735,10 @@
     <string name="game_show_overlay">在游戏上方显示浮层</string>
     <string name="game_default_value">默认（%1$s）</string>
     <string name="game_recommended_puts_them_back">“推荐”会将它们恢复。</string>
+    <string name="game_fps_setup">%1$d fps 设置</string>
+    <string name="game_fps_setup_changes">对此帧率影响最大的设置。将更改：</string>
+    <string name="game_fps_setup_done">对此帧率影响最大的设置均已就绪。</string>
+    <string name="game_fps_setup_use">使用此设置</string>
     <string name="prepare_old_pack_folder_kept">之前选择的游戏包文件夹（%1$s）保持原样；游戏现在使用此文件夹。</string>
     <string name="game_environment_lines">环境变量行 %1$s</string>
     <plurals name="game_n_lines">

@@ -61,6 +61,20 @@ final class AdvancedSettings {
         e.commit();
     }
 
+    /** One row's value as lines() passes it for a game (its own, else the one for every game); null when none is: not set, or a row or value the table no longer takes */
+    static String value(Context c, String name, String titleId) {
+        AdvancedTable.Row r = AdvancedTable.find(table(c), name);
+        String v = r == null || !r.editable() || !r.forGame(titleId) ? null : effective(c, name, titleId);
+        return v != null && r.accepts(v) ? v : null;
+    }
+
+    /** The row of a profile's option for the same switch was set (Prefs.gameOption): a value here would still win over it, so this game's own goes, and one for every game that says otherwise gets the option's for this game */
+    static void follow(Context c, String name, String titleId, boolean on) {
+        if (own(c, name, titleId) != null) set(c, name, titleId, null);
+        String all = value(c, name, titleId);
+        if (all != null && all.equals("0") == on) set(c, name, titleId, on ? "1" : "0");
+    }
+
     /** Auto again for every row: one game's (titleId) or all of them, the global ones and every game's (null) */
     static void resetAll(Context c, String titleId) {
         SharedPreferences p = Prefs.of(c);

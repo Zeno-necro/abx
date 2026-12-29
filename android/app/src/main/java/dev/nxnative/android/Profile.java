@@ -36,6 +36,7 @@ final class Profile {
     int fpsLimit;   // game.tsv fps_limit (build.gradle fpsLimitOf): the host's frame limit by default, frames a second (0 = none); the launcher offers a frame limit for it (Prefs.limited)
     boolean drs;   // game.tsv has drs_ctl rows (build.gradle drsOf): the host can steer the game's dynamic resolution (Prefs.drsGame)
     String recommend = "";   // game.tsv recommend rows (build.gradle recommendOf): "<match>|<setting>=<value> …", ';' between them; the recommended settings per phone (Recommend, Prefs.recommended)
+    String fpsSetup = "";   // game.tsv fps_setup row (build.gradle fpsSetupOf): "<fps> <setting>=<value> …"; Game settings › Performance offers it as a card (SpeedSetup, Prefs.setup)
     String skipLayers = "";   // game.tsv skip_layers (build.gradle skipLayersOf): pixel shader keys whose draws the Speedhack setting drops (Prefs.skipLayersGame), "" = not offered
     String presetFrom = "";   // game.tsv res_preset_from rows (build.gradle presetFromOf): "<old id>=<id>", ';' between them; a stored Resolution that the profile no longer has takes the id it maps to (ResPresets.mapStored)
     boolean cheats;   // game.tsv has cheats rows (build.gradle; Prepare puts the files into the pack): Game settings › Cheats and the in-game panel's Cheats section (Cheats.java)
@@ -548,6 +549,7 @@ final class Profile {
             p.timeOfDay = c.length > 29 && c[29].equals("1");
             p.cheats = c.length > 30 && c[30].equals("1");
             p.mods = c.length > 31 && c[31].equals("1");
+            p.fpsSetup = c.length > 32 ? c[32] : "";
             out.add(p);
         }
         return Collections.unmodifiableList(out);

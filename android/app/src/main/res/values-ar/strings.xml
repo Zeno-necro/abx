@@ -750,6 +750,10 @@
     <string name="game_show_overlay">إظهار الطبقة العلوية فوق اللعبة</string>
     <string name="game_default_value">افتراضي (%1$s)</string>
     <string name="game_recommended_puts_them_back">«موصى به» يعيدها.</string>
+    <string name="game_fps_setup">إعداد %1$d fps</string>
+    <string name="game_fps_setup_changes">الإعدادات الأكثر أهمية لمعدل الإطارات هذا. سيتغير ما يلي:</string>
+    <string name="game_fps_setup_done">الإعدادات الأكثر أهمية لمعدل الإطارات هذا مضبوطة.</string>
+    <string name="game_fps_setup_use">استخدام هذا الإعداد</string>
     <string name="prepare_old_pack_folder_kept">يبقى مجلد الحزمة الذي اخترته سابقًا (%1$s) كما كان؛ وتستخدم اللعبة الآن هذا المجلد.</string>
     <string name="game_environment_lines">أسطر البيئة %1$s</string>
     <plurals name="game_n_lines">

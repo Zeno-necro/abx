@@ -235,13 +235,34 @@ def recommendOf = { String game ->
         }
         match + '|' + set.join(' ')
     }.join(';') }
+// A setup for a frame rate (game.tsv fps_setup row: "<fps> <setting>=<value> …"; SpeedSetup.java, dm/games/README.md "A setup for a frame rate"): the row's words, a space between
+// them (Profile.fpsSetup), or empty. A typo fails the build; dm/tools/recommend.py also checks the adv. names and values against docs/advanced_settings.tsv
+def fpsSetupOf = { String game ->
+    def rows = tsvRows(game, 'fps_setup')
+    if (rows.isEmpty()) return ''
+    def fail = { String why -> throw new GradleException("dm/games/$game/game.tsv: fps_setup: $why (dm/games/README.md \"A setup for a frame rate\")") }
+    def words = rows[0].drop(1).collectMany { it.trim().split(/\s+/) as List }.findAll { it }
+    if (rows.size() > 1 || words.size() < 2 || !(words[0] ==~ /[1-9][0-9]{0,2}/)) fail('one row takes <fps> <setting>=<value> …')
+    def presets = presetsOf(game).split(';').findAll { it }.collect { it.split('\\|')[0] }
+    def opts = optionsOf(game).split(';').findAll { it }.collect { it.split('\\|')[0] }
+    def caps = decoupleOf(game) == '1' || fpsLimitOf(game) != '' ? ['60', '45', '40', '30', '20'] : ['own', '60', '30', '20', '15']
+    words.drop(1).each { kv ->
+        def eq = kv.indexOf('=')
+        if (eq <= 0 || eq == kv.length() - 1) fail("'$kv' is not <setting>=<value>")
+        def k = kv.substring(0, eq), v = kv.substring(eq + 1)
+        def ok = k == 'res_preset' ? v in presets : k == 'fps_cap' ? v in caps : k == 'offer' ? v.startsWith('option.') && v.substring(7) in opts :
+                 k.startsWith('option.') ? v in ['on', 'off'] && k.substring(7) in opts : k ==~ /adv\.DM[A-Z0-9_]+/ && v ==~ /[A-Za-z0-9_.-]+/
+        if (!ok) fail("$kv: not a setting and a value this game takes (res_preset, fps_cap, option.<ENV>, adv.<KEY>, offer=option.<ENV>)")
+    }
+    if (words.drop(1).every { it.startsWith('offer=') }) fail('it sets nothing')
+    words.join(' ') }
 def linkPlayOf = { String game -> tsvRows(game, 'link_play').any { it.size() > 1 && it[1].trim() == '1' } ? '1' : '' }   // opt-in join settings only for profiles with checked Link Play
 def aspectsOf = { String game -> tsvRows(game, 'aspect').findAll { it.size() > 1 && it[1].trim() }.collect { it[1].trim() }.join(',') }   // game.tsv aspect rows: the picture shapes whose 3D cameras the host follows, no module variant ("21:9,4:3"); Game settings > Aspect ratio
 // Whether the game has cheat files (game.tsv cheats rows: pack_android.py place_cheats copies them into the pack): "1", or empty. The launcher then offers Game settings › Cheats (Cheats.java)
 def cheatsOf = { String game -> tsvRows(game, 'cheats').isEmpty() ? '' : '1' }
 def timeOfDayOf = { String game -> tsvRows(game, 'time_of_day').any { it.size() > 1 && it[1].trim() == '1' } ? '1' : '' }   // the Game tab's Time of day row only for profiles whose day/night cycle follows the user clock
 def modsOf = { String game -> tsvRows(game, 'mods').any { it.size() > 1 && it[1].trim() == '1' } ? '1' : '' }   // Game settings › Mods (folders of replacement files over the RomFS; Mods.java)
-def nxProfiles = nxGames.collect { g -> [g, nameOf(g).replaceAll(/[\t\n\\"]/, ' '), shaderTotalOf(g), shaderInputsOf(g), buildsOf(g), reqsOf(g), statusOf(g), deltaOf(g), stampOf(g), resolutionOf(g), romfsChecksOf(g), gpuTsOf(g), windowOf(g), decoupleOf(g), drsOf(g), fpsLimitOf(g), dlssOf(g), presentOnlyOf(g), stepsOf(g), tsvRows(g, 'mesh_vegetation_cut').isEmpty() ? '' : '1', optionsOf(g), sceneOf(g), presetsOf(g), skipLayersOf(g), recommendOf(g), variantsOf(g), presetFromOf(g), linkPlayOf(g), aspectsOf(g), timeOfDayOf(g), cheatsOf(g), modsOf(g)].join('\\t') }.join('\\n')
+def nxProfiles = nxGames.collect { g -> [g, nameOf(g).replaceAll(/[\t\n\\"]/, ' '), shaderTotalOf(g), shaderInputsOf(g), buildsOf(g), reqsOf(g), statusOf(g), deltaOf(g), stampOf(g), resolutionOf(g), romfsChecksOf(g), gpuTsOf(g), windowOf(g), decoupleOf(g), drsOf(g), fpsLimitOf(g), dlssOf(g), presentOnlyOf(g), stepsOf(g), tsvRows(g, 'mesh_vegetation_cut').isEmpty() ? '' : '1', optionsOf(g), sceneOf(g), presetsOf(g), skipLayersOf(g), recommendOf(g), variantsOf(g), presetFromOf(g), linkPlayOf(g), aspectsOf(g), timeOfDayOf(g), cheatsOf(g), modsOf(g), fpsSetupOf(g)].join('\\t') }.join('\\n')
 def lockOf = { String key -> def f = new File(repo, 'dm/gfx/tools/dmsh_chain.lock'); f.isFile() ? (f.readLines().find { it.startsWith(key + '\t') }?.split('\t')?.getAt(1) ?: 'unknown') : 'unknown' }
 
 android {

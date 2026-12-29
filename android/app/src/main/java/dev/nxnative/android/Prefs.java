@@ -178,8 +178,16 @@ final class Prefs {
     static void sceneRes(Context c, String titleId, String name) {
         if (name == null || name.isEmpty()) of(c).edit().remove(gameKey("scene_res", titleId)).commit(); else of(c).edit().putString(gameKey("scene_res", titleId), name).commit();
     }
-    static boolean gameOption(Context c, String titleId, String env) { return of(c).getBoolean(gameKey("opt_" + env, titleId), Recommend.bool(rec(c, titleId, Recommend.OPTION + env), false)); }
-    static void gameOption(Context c, String titleId, String env, boolean on) { of(c).edit().putBoolean(gameKey("opt_" + env, titleId), on).commit(); }
+    /** Whether a profile's option is on: a value of the same switch on the Advanced pages wins at the start (its line comes later), so it is what the row shows */
+    static boolean gameOption(Context c, String titleId, String env) {
+        String adv = AdvancedSettings.value(c, env, titleId);
+        if (adv != null) return !adv.equals("0");
+        return of(c).getBoolean(gameKey("opt_" + env, titleId), Recommend.bool(rec(c, titleId, Recommend.OPTION + env), false));
+    }
+    static void gameOption(Context c, String titleId, String env, boolean on) {
+        of(c).edit().putBoolean(gameKey("opt_" + env, titleId), on).commit();
+        AdvancedSettings.follow(c, env, titleId, on);
+    }
     static boolean hold60(Context c, String titleId) { return of(c).getBoolean(gameKey("hold60", titleId), Recommend.bool(rec(c, titleId, Recommend.HOLD60), false)); }
     static void hold60(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("hold60", titleId), on).commit(); }
     static String HOLD60_TEXT() { return Tx.s(R.string.game_hold60_text); }
@@ -289,7 +297,7 @@ final class Prefs {
         if (skipLayersGame(titleId)) out.add(state(Recommend.SKIP_LAYERS, Recommend.onOff(skipLayers(c, titleId)), own(c, "vk_skip_layers", titleId), r));
         for (Profile.Option o : p.options) {
             String k = Recommend.OPTION + o.env;
-            out.add(new Recommend.State(k, o.label, Recommend.onOff(gameOption(c, titleId, o.env)), own(c, "opt_" + o.env, titleId), r.get(k)));
+            out.add(new Recommend.State(k, o.label, Recommend.onOff(gameOption(c, titleId, o.env)), own(c, "opt_" + o.env, titleId) || AdvancedSettings.value(c, o.env, titleId) != null, r.get(k)));
         }
         return out;
     }
@@ -306,6 +314,34 @@ final class Prefs {
         for (Recommend.State s : recStates(c, titleId))
             if (s.recommended != null) for (String k : Recommend.prefKeys(s.setting, dlssGame(titleId))) e.remove(gameKey(k, titleId));
         e.commit();
+    }
+
+    // ---- A game's setup for a frame rate (game.tsv fps_setup: SpeedSetup) ----
+
+    /** The game's setup; null when its profile has none */
+    static SpeedSetup setup(String titleId) { Profile p = titleId == null ? null : Profile.of(titleId); return p == null ? null : SpeedSetup.parse(p.fpsSetup); }
+
+    /** What the setup would change for the game as it stands */
+    static java.util.List<SpeedSetup.Change> setupChanges(Context c, String titleId, SpeedSetup s) {
+        return s.changes(k -> {
+            if (k.equals(Recommend.RES_PRESET)) return resolutionChoice(c, titleId);
+            if (k.equals(Recommend.FPS_CAP)) { boolean lim = limited(titleId); return Recommend.capName(lim ? paceCap(c, titleId) : fpsCap(c, titleId), lim); }
+            if (k.startsWith(Recommend.OPTION)) return Recommend.onOff(gameOption(c, titleId, k.substring(Recommend.OPTION.length())));
+            String n = k.substring(SpeedSetup.ADV.length()), own = AdvancedSettings.own(c, n, titleId);
+            if (own == null && !SpeedSetup.AUTO.equals(s.set.get(k))) own = AdvancedSettings.own(c, n, null);   // (a value for every game may be the wanted one already; auto is about this game's own)
+            return own == null ? SpeedSetup.AUTO : own;
+        }, ResPresets.presets(Profile.of(titleId)));
+    }
+
+    /** The setup put in place: the settings it would change, nothing else */
+    static void useSetup(Context c, String titleId, SpeedSetup s) {
+        for (SpeedSetup.Change ch : setupChanges(c, titleId, s)) {
+            String k = ch.setting, v = ch.want;
+            if (k.equals(Recommend.RES_PRESET)) resPreset(c, titleId, v);
+            else if (k.equals(Recommend.FPS_CAP)) fpsCap(c, titleId, Recommend.cap(v, limited(titleId)));
+            else if (k.startsWith(Recommend.OPTION)) gameOption(c, titleId, k.substring(Recommend.OPTION.length()), v.equals("on"));
+            else if (k.startsWith(SpeedSetup.ADV)) AdvancedSettings.set(c, k.substring(SpeedSetup.ADV.length()), titleId, v.equals(SpeedSetup.AUTO) ? null : v);
+        }
     }
 
     /** A recommended value's short name, as the player reads it (a changed row's "Recommended: …" line, a list's "Recommended (…)"): the preset's label, the driver's name
@@ -339,7 +375,7 @@ final class Prefs {
         if (setting.equals(Recommend.DRS)) return "Dynamic resolution " + n;
         return n;
     }
-    private static String optionLabel(String titleId, String setting) {
+    static String optionLabel(String titleId, String setting) {
         Profile p = Profile.of(titleId);
         if (p != null) for (Profile.Option o : p.options) if (setting.equals(Recommend.OPTION + o.env)) return o.label;
         return setting;

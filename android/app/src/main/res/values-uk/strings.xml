@@ -782,6 +782,10 @@
     <string name="game_show_overlay">Показувати оверлей поверх гри</string>
     <string name="game_default_value">За замовчуванням (%1$s)</string>
     <string name="game_recommended_puts_them_back">«Рекомендовані» поверне їх назад.</string>
+    <string name="game_fps_setup">Налаштування для %1$d fps</string>
+    <string name="game_fps_setup_changes">Налаштування, які найбільше впливають на цю частоту кадрів. Зміниться:</string>
+    <string name="game_fps_setup_done">Налаштування, які найбільше впливають на цю частоту кадрів, застосовано.</string>
+    <string name="game_fps_setup_use">Застосувати ці налаштування</string>
     <string name="prepare_old_pack_folder_kept">Обрану раніше папку паку (%1$s) залишено без змін; тепер гра використовує цю.</string>
     <string name="game_environment_lines">Рядки оточення: %1$s</string>
     <plurals name="game_n_lines">

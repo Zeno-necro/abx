@@ -726,6 +726,10 @@
     <string name="game_show_overlay">게임 위에 오버레이 표시</string>
     <string name="game_default_value">기본값(%1$s)</string>
     <string name="game_recommended_puts_them_back">권장 설정을 누르면 원래대로 돌아가요.</string>
+    <string name="game_fps_setup">%1$d fps 설정</string>
+    <string name="game_fps_setup_changes">이 프레임 레이트에 가장 큰 영향을 주는 설정이에요. 바뀌는 항목:</string>
+    <string name="game_fps_setup_done">이 프레임 레이트에 가장 큰 영향을 주는 설정이 모두 적용되어 있어요.</string>
+    <string name="game_fps_setup_use">이 설정 사용</string>
     <string name="prepare_old_pack_folder_kept">이전에 선택한 팩 폴더(%1$s)는 그대로 남아 있고, 이제 게임은 이 폴더를 사용해요.</string>
     <string name="game_environment_lines">환경 변수 줄 %1$s</string>
     <plurals name="game_n_lines">

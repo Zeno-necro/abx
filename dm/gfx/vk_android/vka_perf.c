@@ -13,6 +13,7 @@
 #endif
 #include "vka.h"
 #include <dlfcn.h>
+#include <errno.h>
 #include <sched.h>
 #include <stdlib.h>
 #include <sys/resource.h>
@@ -224,7 +225,7 @@ void vka_perf_frame(double period_s) {
 // ---------- The pace line (vka_pace.h) ----------
 // DM_VK_PACE_LOG=<ms> (live; default 5000, 0 off): every that many ms, on the replay thread at a present, one line with what decides a dynamic interval's frame rate:
 //   [vk] pace up to frame F (5.0 s): interval 2 60 %, 3 40 %; 24.1 fps; GPU busy p50/p90 31.2/40.3 ms, recording start to GPU end p50/p90 48.0/60.1 ms; replay recording
-//   32.0 ms a frame (its CPU 21.0), 21000 draws; GPU clock floor KGSL 100 % (0); ADPF span against 16.7 ms; window 30 fps, panel 30.00 Hz; thermal 3, headroom nan; CPU MHz 2745/3628 3129/4608; GPU MHz 680/680
+//   32.0 ms a frame (its CPU 21.0), 21000 draws; GPU clock floor KGSL 100 % (0); ADPF span against 16.7 ms; window 30 fps, panel 30.00 Hz; thermal 3, headroom nan; CPU MHz 2745/3628 3129/4608; GPU MHz 680/680; page faults a frame 3.1 major / 40 minor (this thread 0.20 / 6); RAM free 612 MiB
 // The game's controller (DKB main+0x204a18) steps up only once its measure of a frame (start to GPU end, about the span here) fits the faster interval, so the line tells
 // a frame that cannot fit (the span, the recording or the GPU time over the period of the next faster interval) from one held by the clocks: the floor, ADPF, the thermal
 // status (AThermal_getCurrentThermalStatus: 0 none, 1 light, 2 moderate, 3 severe, 4 critical) and the CPU and GPU clocks (cpufreq policies, KGSL: now / cap). The window's rate and the
@@ -249,20 +250,36 @@ static void pace_cpu(char *b, size_t n) {   // "now/cap" MHz of each cpufreq pol
     }
     if (!b[0]) snprintf(b, n, "not readable");
 }
-// "now/cap" MHz of the GPU (KGSL: gpuclk and max_gpuclk in Hz, the cap lowered by thermal limits; else devfreq's cur_freq / max_freq), "not readable" where neither is.
+// "now/cap" MHz of the GPU (KGSL: gpuclk and max_gpuclk in Hz, the cap lowered by thermal limits; else devfreq's cur_freq / max_freq, KGSL's clocks in MHz or the ones it
+// mirrors under /sys/kernel/gpu), "not readable" where none is (an app may be refused them: the errno of each is logged once, and they are not asked for again).
 // With the CPU's it tells a frame held by a clock cap (Forgejo #224, #248, #264: CPU caps of 1.7-2.0 GHz on a Galaxy S25 with Qualcomm's driver while the GPU clock floor
 // asked for its highest clock) from one that is not
 static void pace_gpu(char *b, size_t n) {
-    static const char *const pp[2][2] = {{"/sys/class/kgsl/kgsl-3d0/gpuclk", "/sys/class/kgsl/kgsl-3d0/max_gpuclk"}, {"/sys/class/kgsl/kgsl-3d0/devfreq/cur_freq", "/sys/class/kgsl/kgsl-3d0/devfreq/max_freq"}};
-    for (int k = 0; k < 2; k++) {
+    static const struct { const char *cur, *max; unsigned long hz; } pp[4] = {   // hz: their unit
+        {"/sys/class/kgsl/kgsl-3d0/gpuclk", "/sys/class/kgsl/kgsl-3d0/max_gpuclk", 1}, {"/sys/class/kgsl/kgsl-3d0/devfreq/cur_freq", "/sys/class/kgsl/kgsl-3d0/devfreq/max_freq", 1},
+        {"/sys/class/kgsl/kgsl-3d0/clock_mhz", "/sys/class/kgsl/kgsl-3d0/max_clock_mhz", 1000000}, {"/sys/kernel/gpu/gpu_clock", "/sys/kernel/gpu/gpu_max_clock", 1000000}};
+    static int refused; int e[4] = {0};
+    snprintf(b, n, "not readable"); if (refused) return;
+    for (int k = 0; k < 4; k++) {
         unsigned long cur = 0, max = 0; FILE *f;
-        if (!(f = fopen(pp[k][0], "re"))) continue;
-        int ok = fscanf(f, "%lu", &cur) == 1; fclose(f);
+        if (!(f = fopen(pp[k].cur, "re"))) { e[k] = errno; continue; }
+        errno = 0; int ok = fscanf(f, "%lu", &cur) == 1; e[k] = errno; fclose(f);
         if (!ok || !cur) continue;
-        if ((f = fopen(pp[k][1], "re"))) { if (fscanf(f, "%lu", &max) != 1) max = 0; fclose(f); }
-        snprintf(b, n, "%lu/%lu", cur / 1000000, max / 1000000); return;
+        if ((f = fopen(pp[k].max, "re"))) { if (fscanf(f, "%lu", &max) != 1) max = 0; fclose(f); }
+        snprintf(b, n, "%lu/%lu", cur * pp[k].hz / 1000000, max * pp[k].hz / 1000000); return;
     }
-    snprintf(b, n, "not readable");
+    refused = e[0] && e[1] && e[2] && e[3];
+    if (refused) VLOG("GPU clock: none of its files can be read (gpuclk: errno %d, devfreq: %d, clock_mhz: %d, /sys/kernel/gpu: %d): the pace line has no GPU MHz", e[0], e[1], e[2], e[3]);
+}
+// Page faults since the last call, a frame: the process's (major: read from a file or the compressed swap; minor) and the calling thread's own. A game short of RAM shows here:
+// what the kernel swapped out comes back one fault at a time, in whichever thread touches it
+static void pace_faults(char *b, size_t n, double nf) {
+    static struct rusage p0, t0; static int tid; struct rusage p, t;
+    if (getrusage(RUSAGE_SELF, &p) || getrusage(RUSAGE_THREAD, &t)) { snprintf(b, n, "not readable"); return; }
+    if (tid != gettid() || !(nf > 0)) snprintf(b, n, "from the next line");   // (the first window: nothing to count from)
+    else snprintf(b, n, "%.1f major / %.0f minor (this thread %.2f / %.0f)", (double)(p.ru_majflt - p0.ru_majflt) / nf, (double)(p.ru_minflt - p0.ru_minflt) / nf,
+                  (double)(t.ru_majflt - t0.ru_majflt) / nf, (double)(t.ru_minflt - t0.ru_minflt) / nf);
+    tid = gettid(); p0 = p; t0 = t;
 }
 // The second pace line: where the recording's time goes. Its parts a frame: the draws (the timed sample's mean per draw, vka_draw.c, times the draws), the texture work at each
 // submission's start (vka_tex_prepare), the rest of the start, the commit; the remainder is the walk of the other records (passes, clears, copies, barriers, state). The
@@ -315,7 +332,7 @@ static void pace_tick(double period_s) {
     if (f > 10 && f - 10 > sampled) sampled = f - 10;
     if (now - P.t0 < (uint64_t)ms * 1000000ull) return;
     double s = (now - P.t0) / 1e9, nf = f > P.f0 ? (double)(f - P.f0) : 0;
-    char itv[96], cpus[160], gpus[48]; vkpace_intervals(&P, itv, sizeof itv); pace_cpu(cpus, sizeof cpus); pace_gpu(gpus, sizeof gpus);
+    char itv[96], cpus[160], gpus[48], pfs[120]; vkpace_intervals(&P, itv, sizeof itv); pace_cpu(cpus, sizeof cpus); pace_gpu(gpus, sizeof gpus); pace_faults(pfs, sizeof pfs, nf);
     int fl = -1, flr = 0; const char *fk = vka_floor_state(&fl, &flr); int wfps = 0; double hz = 0; vka_present_rates(&wfps, &hz);
     float head; int th = pace_thermal(&head);
     int pct = H.report2 && H.wd_create && H.wd_gpu && VKA_ENV("DM_VK_ADPF_GPU", 1) ? span_pct() : 0;
@@ -323,9 +340,10 @@ static void pace_tick(double period_s) {
     char adpf[64]; if (!have) snprintf(adpf, sizeof adpf, "no session"); else if (pct) snprintf(adpf, sizeof adpf, "span against %.1f ms", tg / 1e6); else snprintf(adpf, sizeof adpf, "present period against %.1f ms", tg / 1e6);
     char flb[48]; if (fl < 0) snprintf(flb, sizeof flb, "%s", fk); else snprintf(flb, sizeof flb, "%s %d %% (%d)", fk, fl, flr);
     VLOG("pace up to frame %llu (%.1f s): interval %s; %.1f fps; GPU busy p50/p90 %.1f/%.1f ms, recording start to GPU end p50/p90 %.1f/%.1f ms; replay recording %.1f ms a frame (its CPU %.1f), %.0f draws; "
-         "GPU clock floor %s; ADPF %s; window %d fps, panel %.2f Hz; thermal %d, headroom %.2f; CPU MHz %s; GPU MHz %s",
+         "GPU clock floor %s; ADPF %s; window %d fps, panel %.2f Hz; thermal %d, headroom %.2f; CPU MHz %s; GPU MHz %s; page faults a frame %s; RAM free %llu MiB",
          (unsigned long long)f, s, itv, nf / s, vkpace_pct(P.gpu_us, P.ng, 50), vkpace_pct(P.gpu_us, P.ng, 90), vkpace_pct(P.span_us, P.ns, 50), vkpace_pct(P.span_us, P.ns, 90),
-         nf ? (rec - P.rec0) / 1e6 / nf : 0.0, nf ? (cpu - P.cpu0) / 1e6 / nf : 0.0, nf ? (draws - P.draws0) / nf : 0.0, flb, adpf, wfps, hz, th, (double)head, cpus, gpus);
+         nf ? (rec - P.rec0) / 1e6 / nf : 0.0, nf ? (cpu - P.cpu0) / 1e6 / nf : 0.0, nf ? (draws - P.draws0) / nf : 0.0, flb, adpf, wfps, hz, th, (double)head, cpus, gpus, pfs,
+         (unsigned long long)vka_mem_avail_mb());
     pace_cost(f, nf, draws - P.draws0, nf ? (rec - P.rec0) / 1e6 / nf : 0.0);
     vkpace_reset(&P, now, f, draws, rec, cpu);
 }

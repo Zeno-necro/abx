@@ -738,6 +738,10 @@
     <string name="game_show_overlay">Bindirmeyi oyunun üzerinde göster</string>
     <string name="game_default_value">Varsayılan (%1$s)</string>
     <string name="game_recommended_puts_them_back">Önerilen bunları geri getirir.</string>
+    <string name="game_fps_setup">%1$d fps ayarı</string>
+    <string name="game_fps_setup_changes">Bu kare hızı için en önemli ayarlar. Şunlar değişir:</string>
+    <string name="game_fps_setup_done">Bu kare hızı için en önemli ayarlar yapılmış.</string>
+    <string name="game_fps_setup_use">Bu ayarı kullan</string>
     <string name="prepare_old_pack_folder_kept">Daha önce seçilen paket klasörü (%1$s) olduğu gibi kalır; oyun artık bunu kullanır.</string>
     <string name="game_environment_lines">Ortam satırları %1$s</string>
     <plurals name="game_n_lines">

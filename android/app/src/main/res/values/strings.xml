@@ -788,6 +788,10 @@
     <string name="game_show_overlay">Show the overlay over the game</string>
     <string name="game_default_value">Default (%1$s)</string>
     <string name="game_recommended_puts_them_back">Recommended puts them back.</string>
+    <string name="game_fps_setup">%1$d fps setup</string>
+    <string name="game_fps_setup_changes">The settings that matter most for this frame rate. It would change:</string>
+    <string name="game_fps_setup_done">The settings that matter most for this frame rate are in place.</string>
+    <string name="game_fps_setup_use">Use this setup</string>
     <string name="prepare_old_pack_folder_kept">The pack folder picked before (%1$s) is kept as it was; the game now uses this one.</string>
     <string name="game_environment_lines">Environment lines %1$s</string>
     <plurals name="game_n_lines">

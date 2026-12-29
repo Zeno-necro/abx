@@ -287,6 +287,7 @@ One row per profile; the notes are each profile's `README.md`.
 | `av1_decoder` | Android: `hardware` (the default): AV1 movies on the phone's hardware decoder (MediaCodec), dav1d where it has none or refuses the stream; `dav1d`: dav1d frame-parallel (`hle_movie_av1.c` `mav1_send`, `DM_DAV1D_THREADS` / `DM_DAV1D_FRAME_DELAY`), its pictures converted to RGBA on the decode thread (`hle_codec_video.c`). Fire Emblem Fortune's Weave: 2560x1440 movies at 50-70 Mbit/s dropped frames on Qualcomm's `c2.qti.av1.decoder` (Adreno 740: 22-23 fps, 521 of 1200 dropped) where dav1d frame-parallel plays it at 30 fps with no drops. `DM_AV1_DAV1D_FP=1` / `0` overrides it |
 | `shader_key_skip` | `<offset>+<length>` (none by default): control-section bytes every shader key hashes as zeros, in `shader_split.py` (`key_ctl`) and the host (`hle_nvn.c` `keys_hash`), for an engine that shares one control section among shaders that differ only there. Batman: Arkham Knight: `0x770+0x78`, GLSLC's compile information (+0x778..+0x791 and +0x7d0..+0x7e7); without it the game asks for shaders the map does not have, each the control section of one record with the code area of another. It must stay clear of `+0x700..+0x75f`, which the tools read; it is a shader chain input, as every `shader_*` key |
 | `recommend <match> <setting>=<value> …` | Android, read by the launcher: the recommended settings per phone, rows in order, a later matching row winning. Only for a fact measured and written down in the game's note or `docs/reference`, cited in a comment above the row. [Recommended settings](#recommended-settings). Fire Emblem Fortune's Weave (`04007EF01F8AE000`) |
+| `fps_setup <fps> <setting>=<value> …` | Android, read by the launcher: one row, the settings that matter most for a frame rate on this game, which Game settings › Performance offers as a card (**60 fps setup**) and never applies by itself. Its numbers are in the game's note, cited in a comment above the row. [A setup for a frame rate](#a-setup-for-a-frame-rate). Mario Kart World (`0400C3F00006E000`) |
 | `shader_groups`, `shader_note` | `shader_split.py` source groups and the map header note (Engage: `engine` for `data.unity3d` and `Resources/`, `assets` for the Addressables bundles) |
 
 ### Recommended settings
@@ -308,6 +309,20 @@ One row per profile; the notes are each profile's `README.md`.
   | `vegetation` | `on`, `off` (a game with `mesh_vegetation_cut`) | Full vegetation |
   | `skip_layers` | `on`, `off` (a game with `skip_layers`) | Speedhack |
   | `option.<ENV>` | `on`, `off` (a profile `option` row) | the option's row |
+
+### A setup for a frame rate
+
+One `fps_setup` row in `game.tsv` (Android, read by the launcher: `build.gradle` `fpsSetupOf`, Profile column 32, `SpeedSetup.java`): `fps_setup <fps> <setting>=<value> …`, the few settings that the game's measurements found to matter most for that frame rate. It is not a recommendation and nothing applies it by itself: Game settings › Performance shows a card, **<fps> fps setup**, that lists what the setup would change for this player, a line each with the value now and the one it gets, and a button that stores exactly those as the game's own settings. What the row does not name stays as the player has it; with everything in place the card says so.
+
+| Setting | Values | What the button sets |
+|---|---|---|
+| `res_preset` | a `res_preset` id of the profile | Resolution, at most: a choice that draws fewer lines stays |
+| `fps_cap` | as in a `recommend` row | Frame rate cap |
+| `option.<ENV>` | `on`, `off` (a profile `option` row) | the option's row |
+| `adv.<KEY>` | a value that the switch's row in `docs/advanced_settings.tsv` takes, or `auto` | the game's own value on the Advanced pages (a `friendly` or `advanced` row that no other control owns); `auto` takes this game's own value back |
+| `offer` | `option.<ENV>` | nothing: the card shows that option's own switch, for a gain that costs a part of the picture |
+
+`python3 dm/tools/recommend.py` checks the row against the profile and the Advanced table; the build refuses an unknown setting or a value the game does not take.
 
 ### Readiness rows
 

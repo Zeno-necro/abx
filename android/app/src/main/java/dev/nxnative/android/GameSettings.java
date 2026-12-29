@@ -350,6 +350,8 @@ final class GameSettings {
             };
         }
 
+        if (perf) setupCard(a, content, id, again);
+
         Section picture = new Section(a, "picture", "🖼️", Tx.s(R.string.game_picture)), speed = new Section(a, "speed", "⏱️", Tx.s(R.string.game_speed)),
                 options = new Section(a, "options", "🌿", Tx.s(R.string.game_game_options)), controls = new Section(a, "controls", "🕹️", Tx.s(R.string.common_controls)),
                 advanced = new Section(a, "advanced", "🧪", Tx.s(R.string.settings_advanced));
@@ -544,6 +546,42 @@ final class GameSettings {
                 .setPositiveButton(Tx.s(R.string.game_reset), (x, w) -> { Prefs.resetGame(a, id); again.run(); }).setNegativeButton(Tx.s(R.string.common_cancel), null).show());
         column(a, content, all, reset);
         refresh[0].run();   // the tags, the Recommended: lines and the choice's changed line
+    }
+
+    /** The game's setup for a frame rate (game.tsv fps_setup: SpeedSetup): what it would change, a line each, and the button that does it; and the options it leaves to the player */
+    private static void setupCard(MainActivity a, LinearLayout content, String id, Runnable again) {
+        SpeedSetup s = Prefs.setup(id);
+        if (s == null) return;
+        List<SpeedSetup.Change> ch = Prefs.setupChanges(a, id, s);
+        LinearLayout card = Ui.add(content, Ui.card(a), 12);
+        card.setPadding(Ui.dp(a, 14), Ui.dp(a, 12), Ui.dp(a, 14), Ui.dp(a, 12));
+        card.addView(Ui.text(a, Tx.s(R.string.game_fps_setup, s.fps), 15, R.color.bn_text, 700));
+        Ui.add(card, Ui.small(a, ch.isEmpty() ? Tx.s(R.string.game_fps_setup_done) : Tx.s(R.string.game_fps_setup_changes)), 4);
+        for (SpeedSetup.Change c : ch) Ui.add(card, Ui.body(a, "• " + changeText(a, id, c)), 4).setTextSize(14);
+        if (!ch.isEmpty()) Ui.add(card, Ui.action(a, 0, Tx.s(R.string.game_fps_setup_use), Ui.Kind.TONAL, v -> { Prefs.useSetup(a, id, s); again.run(); }), 10);
+        LinearLayout more = null;
+        for (Profile.Option o : Profile.of(id).options) {
+            if (!s.offers.contains(o.env)) continue;
+            if (more == null) more = Ui.add(card, Ui.listCard(a), 10);
+            more.addView(new Ui.Setting(a, optionIcon(o.env), o.label, null).toggle(a, Prefs.gameOption(a, id, o.env), (b, on) -> Prefs.gameOption(a, id, o.env, on)).value(o.description).view);
+        }
+    }
+
+    /** One line of the setup's card: "Frame rate cap: 30 fps → 60 fps" */
+    private static String changeText(MainActivity a, String id, SpeedSetup.Change c) {
+        String label, now, want;
+        if (c.setting.startsWith(SpeedSetup.ADV)) {
+            String key = c.setting.substring(SpeedSetup.ADV.length()), auto = Tx.s(R.string.game_auto);
+            AdvancedTable.Row r = AdvancedTable.find(AdvancedSettings.table(a), key);
+            label = r == null ? key : r.title();
+            now = c.now.equals(SpeedSetup.AUTO) ? auto : r == null ? c.now : r.optionLabel(c.now);
+            want = c.want.equals(SpeedSetup.AUTO) ? auto : r == null ? c.want : r.optionLabel(c.want);
+        } else {
+            label = c.setting.equals(Recommend.RES_PRESET) ? Tx.s(R.string.common_resolution) : c.setting.equals(Recommend.FPS_CAP) ? Tx.s(R.string.common_frame_rate_cap) : Prefs.optionLabel(id, c.setting);
+            now = ResPresets.ADVANCED.equals(c.now) ? Tx.s(R.string.settings_advanced) : c.now.equals("unset") ? Tx.s(R.string.game_auto) : Prefs.recName(a, id, c.setting, c.now);
+            want = Prefs.recName(a, id, c.setting, c.want);
+        }
+        return label + ": " + now + " → " + want;
     }
 
     /** A phone: the sections one under the other, each a label over its card and its line; Advanced folded under its label until opened (Show / Hide) */

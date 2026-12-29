@@ -739,6 +739,10 @@
     <string name="game_show_overlay">Das Overlay über dem Spiel anzeigen</string>
     <string name="game_default_value">Standard (%1$s)</string>
     <string name="game_recommended_puts_them_back">„Empfohlen“ stellt sie wieder her.</string>
+    <string name="game_fps_setup">Einstellungen für %1$d fps</string>
+    <string name="game_fps_setup_changes">Die Einstellungen, die für diese Bildrate am meisten zählen. Geändert würde:</string>
+    <string name="game_fps_setup_done">Die Einstellungen, die für diese Bildrate am meisten zählen, sind gesetzt.</string>
+    <string name="game_fps_setup_use">Diese Einstellungen verwenden</string>
     <string name="prepare_old_pack_folder_kept">Der zuvor gewählte Paketordner (%1$s) bleibt unverändert; das Spiel nutzt jetzt diesen.</string>
     <string name="game_environment_lines">Umgebungszeilen %1$s</string>
     <plurals name="game_n_lines">

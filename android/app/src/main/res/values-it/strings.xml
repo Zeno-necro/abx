@@ -742,6 +742,10 @@
     <string name="game_show_overlay">Mostra l\'overlay sopra il gioco</string>
     <string name="game_default_value">Predefinito (%1$s)</string>
     <string name="game_recommended_puts_them_back">«Consigliato» li rimette a posto.</string>
+    <string name="game_fps_setup">Impostazioni per %1$d fps</string>
+    <string name="game_fps_setup_changes">Le impostazioni che contano di più per questo frame rate. Cambierebbe:</string>
+    <string name="game_fps_setup_done">Le impostazioni che contano di più per questo frame rate sono attive.</string>
+    <string name="game_fps_setup_use">Usa queste impostazioni</string>
     <string name="prepare_old_pack_folder_kept">La cartella di pacchetto scelta prima (%1$s) resta com\'era; ora il gioco usa questa.</string>
     <string name="game_environment_lines">Righe dell\'ambiente %1$s</string>
     <plurals name="game_n_lines">

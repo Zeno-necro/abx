@@ -741,6 +741,10 @@
     <string name="game_show_overlay">Afficher la surimpression par-dessus le jeu</string>
     <string name="game_default_value">Par défaut (%1$s)</string>
     <string name="game_recommended_puts_them_back">Recommandé les rétablit.</string>
+    <string name="game_fps_setup">Réglages pour %1$d ips</string>
+    <string name="game_fps_setup_changes">Les réglages qui comptent le plus pour cette fréquence d\'images. Ce qui changerait :</string>
+    <string name="game_fps_setup_done">Les réglages qui comptent le plus pour cette fréquence d\'images sont en place.</string>
+    <string name="game_fps_setup_use">Utiliser ces réglages</string>
     <string name="prepare_old_pack_folder_kept">Le dossier de pack choisi auparavant (%1$s) est conservé tel quel ; le jeu utilise maintenant celui-ci.</string>
     <string name="game_environment_lines">Lignes d\'environnement %1$s</string>
     <plurals name="game_n_lines">

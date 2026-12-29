@@ -72,6 +72,9 @@ recommend	gpu.vendor=0x5143,gpu.device=0x43050a01	res_preset=performance
 recommend	driver.id=18	fps_cap=30
 # Same Performance preset for Turnip id 18 on other phones (README.md, Resolution presets on the Adreno 740; Render resolution: rH0 / rH2)
 recommend	driver.id=18	res_preset=performance
+# The setup for 60 frames a second that Game settings › Performance offers as a card (README.md, The 60 fps setup): what the logs of an AYN Thor 8 GB found to matter most (2026-12-24 to
+# 2026-12-29). Not a recommendation of its own: 60 is not measured on any phone yet, and the rows above stay the default. It leaves every other setting as the player has it
+fps_setup	60	res_preset=low fps_cap=60 option.DM_VK_ZSTAND=on adv.DM_PERF_EXP=1 adv.DM_VK_PROBE_CYCLE=auto adv.DM_VK_TEX_SOFT=auto adv.DM_VK_TEX_SOFT_LEVELS=1 offer=option.DM_MKW_HIDE_MAP
 
 # ---- Graphics ----
 # Large block-compressed textures from the game's files kept without their finest level on the Vulkan replay (Android; README, Memory): ported from plumber-racer-2 (MIT,

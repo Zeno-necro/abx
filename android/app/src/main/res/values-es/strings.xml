@@ -741,6 +741,10 @@
     <string name="game_show_overlay">Mostrar la superposición sobre el juego</string>
     <string name="game_default_value">Predeterminado (%1$s)</string>
     <string name="game_recommended_puts_them_back">Recomendado los restablece.</string>
+    <string name="game_fps_setup">Ajustes para %1$d fps</string>
+    <string name="game_fps_setup_changes">Los ajustes que más cuentan para esta tasa de fotogramas. Cambiaría:</string>
+    <string name="game_fps_setup_done">Los ajustes que más cuentan para esta tasa de fotogramas están puestos.</string>
+    <string name="game_fps_setup_use">Usar estos ajustes</string>
     <string name="prepare_old_pack_folder_kept">La carpeta de paquete elegida antes (%1$s) se conserva como estaba; el juego usa ahora esta.</string>
     <string name="game_environment_lines">Líneas de entorno %1$s</string>
     <plurals name="game_n_lines">
