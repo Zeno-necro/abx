@@ -742,7 +742,7 @@ DM_VK_PSO_FAIR_MS	developer	Performance			text			both
 DM_VK_PSO_ORDER	developer	Performance			text			both							
 DM_VK_PSO_SLOTS	developer	Performance			text		1 with Turnip, 4 with other drivers	both							
 DM_VK_PUSH_DEDUP	developer	Graphics			text			both							
-DM_VK_PUSH_DELTA	developer	Performance			text			both							
+DM_VK_PUSH_DELTA	developer	Performance			text		1 with Turnip and DM_PERF_EXP, else 0	both							
 DM_VK_QS_TRACE	developer	Diagnostics			text			both							
 DM_VK_QUAD_IND	developer	Graphics			text			both							
 DM_VK_RAM_SAVER	developer	Memory			text			both							
@@ -846,7 +846,7 @@ DM_VK_VEGETATION	advanced	Graphics	Full vegetation		toggle			game		Game settings
 DM_VK_VIEW_LEARN	developer	Graphics			text			both							
 DM_VK_VIN_DYN	developer	Graphics			text		On where the device has it; off with Qualcomm's driver before 512.800	both							
 DM_VK_VIN_SKIP	developer	Graphics			text			both							
-DM_VK_VRS	developer	Performance			text			both							
+DM_VK_VRS	developer	Performance			text		1 with Turnip and DM_PERF_EXP, else 0	both							
 DM_VK_WBF_LIST	developer	Graphics			text			both							
 DM_VK_WB_FOLLOW	developer	Graphics			text			both							
 DM_VK_WORKER	developer	Graphics			text			both							

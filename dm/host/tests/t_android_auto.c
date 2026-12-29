@@ -27,6 +27,8 @@ int main(void) {
     CHECK(!val(r, n, "DM_VK_MESH") && !val(r, n, "DM_VK_GS_FILL") && !val(r, n, "DM_VK_ONE_LANE") && !val(r, n, "DM_VK_OQ_SPLIT_PASS") && !val(r, n, "DM_VK_PREWARM"),
           "Turnip: no Qualcomm rule");
     CHECK(n == 6, "Turnip: 6 rules, got %d", n);
+    n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_TURNIP, .perf_exp = 1}, r, 16);
+    CHECK(n == 8 && (v = val(r, n, "DM_VK_PUSH_DELTA")) && !strcmp(v, "1") && (v = val(r, n, "DM_VK_VRS")) && !strcmp(v, "1"), "Turnip with DM_PERF_EXP: delta pushes and coarse shading too (%d)", n);
 
     // Qualcomm's driver (512.800 or later), mesh draws through compute, profile with every key
     n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_QCOM, .mesh_ext = 1, .memu = 1, .vin_dyn_ext = 1, .prof_one_lane = 2, .prof_prepass_cut = 3, .prof_oq_split = 1}, r, 16);
@@ -42,6 +44,7 @@ int main(void) {
     // ... a profile without those keys and a device without the mesh extension: only GS fill
     n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_QCOM, .memu = 1}, r, 16);
     CHECK(n == 1 && !strcmp(r[0].key, "DM_VK_GS_FILL"), "Qualcomm, no mesh extension, empty profile: GS fill only (%d)", n);
+    CHECK(vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_QCOM, .memu = 1, .perf_exp = 1}, r, 16) == 1, "Qualcomm: DM_PERF_EXP adds no rule");
 
     // Qualcomm before 512.800: prewarm off, vertex input in the pipeline (only where the device has the dynamic state)
     n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_QCOM, .qcom_old = 1, .vin_dyn_ext = 1, .memu = 1}, r, 16);
