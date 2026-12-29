@@ -618,7 +618,7 @@ void vka_exec_hang_parts(void) {
 // how long before the hang it was handed to the queue (a device loss leaves the timeline unreadable: fence is then the first after the last one published done)
 enum { NHREC = 16 };
 static struct { uint64_t fence, frame, queue, draws, ops, skipped, t_ns, sub_ns; } g_hrec[NHREC];
-static uint64_t g_sub_draws0, g_sub_ops0, g_sub_skip0, g_sub_t0;
+static uint64_t g_sub_draws0, g_sub_ops0, g_sub_skip0, g_sub_t0, g_ca_t0;   // (g_ca_t0: when the part in progress began, ca_reset)
 void vka_exec_hang_report(uint64_t fence) {
     uint64_t t = now_ns();
     for (uint64_t f = fence; f < fence + NHREC; f++) {
@@ -893,7 +893,7 @@ static void parts_peek(unsigned k) {
 static int ca_on(void) { return VKA_ENV("DM_VK_CHUNK_ADAPT", VKA_ENV("DM_PERF_EXP", 0)) != 0; }
 // g_ca_q: the bottom query of the last part or submission handed to the queue (UINT32_MAX: none, or no timestamps); g_ca_old: its value when it was handed (the slot's
 // previous use's, until the GPU runs this use's reset; g_ca_old_ok 0: it read not ready). g_ca_t0, g_ca_w0: when the part in progress began, and the work recorded before it
-static uint32_t g_ca_q = UINT32_MAX; static uint64_t g_ca_old, g_ca_t0, g_ca_w0; static int g_ca_old_ok; static vkca_rate g_ca_rate, g_ca_look;
+static uint32_t g_ca_q = UINT32_MAX; static uint64_t g_ca_old, g_ca_w0; static int g_ca_old_ok; static vkca_rate g_ca_rate, g_ca_look;
 static uint64_t ca_work(void) { return g_stat_draws + g_stat_disp + g_stat_ops; }
 static void ca_reset(void) { g_ca_rate.valid = 0; g_ca_look.valid = 0; g_ca_t0 = now_ns(); g_ca_w0 = ca_work(); }   // a part begins
 static void ca_handed(uint32_t q) {   // before the part or submission whose bottom query is q goes to the queue (its value is read before the bottom is even recorded)

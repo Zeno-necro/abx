@@ -56,6 +56,28 @@ jobs:
             tail -60 t.log; echo "::error title=t_fpslock::$(grep -E 'rror|ssert|FAIL|undefined' t.log | cut -c1-400 | tail -12 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"; exit 1
           fi
           tail -5 t.log
+  # The host library's C code and the launcher's shim for one game, every file tried (ninja -k 0): one run names every compile error, long before the APK job gets there
+  host-compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      NDK_VER: 28.2.13676358
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.14' }
+      - name: Android NDK and CMake
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VER" "cmake;3.22.1" > /dev/null
+      - name: The host library and the launcher's shim
+        run: |
+          b="$RUNNER_TEMP/host"; g=0400C3F00006E000
+          cmake -S android/app/src/main/cpp -B "$b" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/$NDK_VER/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=31 -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON -DNX_GAMES=$g -DCMAKE_BUILD_TYPE=Debug > host.log 2>&1 || { tail -40 host.log; sh scripts/ci_annotate.sh configure host.log; exit 1; }
+          ninja -C "$b" -k 0 "nxhost_$g" "nxlaunch_$g" > host.log 2>&1 || { grep -A6 'error:' host.log | head -200; sh scripts/ci_annotate.sh compile host.log; exit 1; }
+          grep -A4 'warning:' host.log | head -120 || true
+          sh scripts/ci_annotate.sh warnings host.log notice 'dm/(gfx|host)/.*warning:|nxlaunch.c.*warning:'
   apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
@@ -108,7 +130,10 @@ jobs:
           NX_LOG_RELAY: ${{ vars.NX_LOG_RELAY }}
         run: |
           mkdir -p "$RUNNER_TEMP/apks"
-          ./gradlew --no-daemon --stacktrace -PnxPackStage="$RUNNER_TEMP/ondev/stage" -PnxApp=mkw8gb '-PnxLabel=Banana Native AYN' -PnxVersion="$NX_VERSION-ayn" -PnxMinSdk=33 -PnxBundleDriver="$NX_DRIVER_ZIP" apk
+          l="$RUNNER_TEMP/gradle.log"
+          ./gradlew --no-daemon --stacktrace -PnxPackStage="$RUNNER_TEMP/ondev/stage" -PnxApp=mkw8gb '-PnxLabel=Banana Native AYN' -PnxVersion="$NX_VERSION-ayn" -PnxMinSdk=33 -PnxBundleDriver="$NX_DRIVER_ZIP" apk > "$l" 2>&1 \
+            || { tail -300 "$l"; sh "$GITHUB_WORKSPACE/scripts/ci_annotate.sh" 'AYN edition' "$l"; exit 1; }
+          tail -30 "$l"
           # (the file names stay: the in-app updater of v0.2.1 and v0.2.2 looks for them; the release shows them under the editions' names)
           cp out/nxnative-android-mkw8gb.apk "$RUNNER_TEMP/apks/banana-native-api33-test.apk"
       - name: Android 12 edition (Vulkan 1.1 and newer)
@@ -117,7 +142,10 @@ jobs:
           NX_LOG_RELAY: ${{ vars.NX_LOG_RELAY }}
         run: |
           rm -f out/nxnative-android-mkw8gb.apk
-          ./gradlew --no-daemon --stacktrace -PnxPackStage="$RUNNER_TEMP/ondev/stage" -PnxApp=mkw8gb '-PnxLabel=Banana Native Android 12' -PnxVersion="$NX_VERSION-android12" -PnxMinSdk=31 apk
+          l="$RUNNER_TEMP/gradle.log"
+          ./gradlew --no-daemon --stacktrace -PnxPackStage="$RUNNER_TEMP/ondev/stage" -PnxApp=mkw8gb '-PnxLabel=Banana Native Android 12' -PnxVersion="$NX_VERSION-android12" -PnxMinSdk=31 apk > "$l" 2>&1 \
+            || { tail -300 "$l"; sh "$GITHUB_WORKSPACE/scripts/ci_annotate.sh" 'Android 12 edition' "$l"; exit 1; }
+          tail -30 "$l"
           cp out/nxnative-android-mkw8gb.apk "$RUNNER_TEMP/apks/banana-native-android12-api31-test.apk"
       - name: The driver is in the AYN edition only
         run: |
