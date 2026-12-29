@@ -26,6 +26,7 @@
 #include <time.h>
 uint64_t vka_frame(void);
 void vka_exec_sub_frame(uint64_t f);
+void vka_rl_push(uint64_t fence, uint64_t t0); void vka_rl_begin(uint64_t fence);   // vka_exec.c (vka_relay.h)
 void vka_rp_gate(uint64_t g, VkEvent ev);   // vka_exec.c
 static uint64_t wns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
 // Where the time goes (logged every 300 presents): the worker busy replaying, idle waiting for a job; the game waiting for room in the queue
@@ -186,7 +187,7 @@ static void qs_note_cb(void *c, int what, const qs_sub *s) {
 static int qs_run_cb(void *c, qs_sub *s) {
     (void)c;
     vka_rp_queue_activate(s->serial); vka_rp_set_queue_origin(s->origin_ll);
-    vka_gp_sub_frame(s->frame); vka_exec_sub_frame(s->frame); vka_rp_sub_cont(s->resumed || s->hi > 0); vka_rp_sub_begin();
+    vka_gp_sub_frame(s->frame); vka_exec_sub_frame(s->frame); vka_rp_sub_cont(s->resumed || s->hi > 0); vka_rl_begin(s->fence); vka_rp_sub_begin();
     int parked = 0;
     while (s->hi < s->nh) {
         int r = s->resumed ? vka_rp_resume(&s->cont, s->fence, &s->cont) : vka_rp_exec_pk(s->h[s->hi], s->fence, &s->cont);
@@ -318,7 +319,7 @@ static void *worker_main(void *arg) {
             qs_submit(&g_qs, q); qs_poll(&g_qs); qs_publish();
         } else if (j.kind == J_SUB) {
             vka_rp_queue_activate(j.serial); vka_rp_set_queue_origin(j.origin_ll);
-            vka_gp_sub_frame(j.frame); vka_exec_sub_frame(j.frame); vka_rp_sub_begin();
+            vka_gp_sub_frame(j.frame); vka_exec_sub_frame(j.frame); vka_rl_begin(j.fence); vka_rp_sub_begin();
             for (int i = 0; i < j.nh; i++) vka_rp_exec(j.h[i], j.fence);
             vka_rp_sub_commit(j.fence);
             free(j.h); free(j.ws);
@@ -417,7 +418,8 @@ uint64_t mtl_sub_commit(void) {
     job_t j = {J_SUB}; j.serial = g_pend_serial; j.origin_ll = g_pend_origin; j.nh = g_cur.nh;
     j.h = malloc((size_t)(j.nh ? j.nh : 1) * sizeof *j.h); if (j.nh) memcpy(j.h, g_cur.h, (size_t)j.nh * sizeof *j.h);
     j.fence = vka_fence_next(); j.frame = vka_frame();
-    int cap = 0; for (int i = 0; i < j.nh; i++) fence_syncs(j.h[i], j.fence, 0, &j, &cap);
+    uint64_t t0 = now_ns(); int cap = 0; for (int i = 0; i < j.nh; i++) fence_syncs(j.h[i], j.fence, 0, &j, &cap);
+    vka_rl_push(j.fence, t0);
     push(&j);
     return j.fence;
 }

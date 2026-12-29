@@ -53,6 +53,24 @@ int main(void) {
     CHECK(vkgt_ms(&g, 1 + VKGT_N, 0) == 2, "the new owner's own time: %.1f", vkgt_ms(&g, 1 + VKGT_N, 0));
     CHECK(vkgt_ms(&g, 2, 0) == -1, "frame 2 is no longer kept");
 
+    // Where the GPU stood still. Two frames of two submissions: 0.3 ms idle inside each submission, 0.5 between a frame's two, 4 between the frames
+    vkgt_idle d; memset(&d, 0, sizeof d);
+    uint64_t t = 100 * MS;
+    for (uint64_t s = 1; s <= 8; s++) { vkgt_gap(&d, s, (s + 1) / 2, t, t + 6 * MS, 3 * MS / 10); t += 6 * MS + (s & 1 ? MS / 2 : 4 * MS); }
+    CHECK(d.in_ns == 24 * MS / 10 && d.sub_ns == 2 * MS && d.frm_ns == 12 * MS && d.frames == 3 && d.breaks == 0, "four frames: %.1f in, %.1f between, %.1f frames (%d)", d.in_ns / 1e6, d.sub_ns / 1e6, d.frm_ns / 1e6, (int)d.frames);
+    // A submission not fed (its timestamps not read) leaves no gap across it; the next pair counts again
+    vkgt_gap(&d, 10, 5, t + 10 * MS, t + 12 * MS, 0);
+    CHECK(d.frm_ns == 12 * MS && d.frames == 3 && d.breaks == 0, "no gap over a submission left out");
+    vkgt_gap(&d, 11, 6, t + 13 * MS, t + 14 * MS, 0);
+    CHECK(d.frm_ns == 13 * MS && d.frames == 4, "the next pair counts");
+    // A top written while the submission before it still ran: no gap, never a wrapped one
+    vkgt_gap(&d, 12, 7, t + 13 * MS, t + 15 * MS, 0);
+    CHECK(d.frm_ns == 13 * MS && d.frames == 5, "work handed over in time: nothing idle");
+    // A loading screen's gap and a stall inside a submission are breaks, not idle time of a frame
+    vkgt_gap(&d, 13, 8, t + 415 * MS, t + 416 * MS, 0);
+    vkgt_gap(&d, 14, 9, t + 417 * MS, t + 900 * MS, 480 * MS);
+    CHECK(d.breaks == 2 && d.frm_ns == 14 * MS && d.in_ns == 24 * MS / 10, "breaks apart: %d, %.1f ms", (int)d.breaks, d.frm_ns / 1e6);
+
     if (fails) { printf("t_android_gputag: %d failed\n", fails); return 1; }
     printf("t_android_gputag: ok\n");
     return 0;

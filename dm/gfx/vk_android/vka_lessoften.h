@@ -1,8 +1,9 @@
 // Parts of the game's picture drawn less often than every frame (Android; vka_lessoften.c), free of Vulkan: dm/host/tests/t_android_lessoften.c runs it over made-up frames.
 // The replay notes what each frame binds to draw into (lo_rt), and at the frame's end two things are looked for in that order of work, by their structure alone:
-//  - the second small view (lo_mini_find, DM_VK_MINIVIEW_EVERY): after the last heavy pass of the main view, a square colour + depth pair, no power of two and well under the
-//    main view's height, that takes at least LO_HEAVY draws, and at its end a finished picture of about its size, drawn alone in a pass of a few draws. Mario Kart World draws
-//    the whole scene again that way (292x292 beside 1280x720, finished into 294x294) and pastes that picture on the frame;
+//  - the second small view (lo_mini_find, DM_VK_MINIVIEW_EVERY): after the last heavy pass of the main view, a square or nearly square colour + depth pair, no square power of two
+//    and well under the main view's height, that takes at least LO_HEAVY draws, and at its end a finished picture of about its size, drawn alone in a pass of a few draws. Mario
+//    Kart World draws the whole scene again that way (292x292 beside 1280x720, finished into 294x294; 192x196 beside 848x480, finished into 195x196: each side takes its own
+//    scale and is rounded down to a multiple of four) and pastes that picture on the frame;
 //  - the environment probe (lo_probe_find, DM_VK_PROBE_CYCLE): before the main view, a square power-of-two colour + depth pass with its blur chain (passes into four or more
 //    targets, at three or more sizes): one unbroken run of small square targets.
 // Each is left out of a frame only as a whole, only into targets nothing outside it draws or copies into (a target shared with anything else keeps all its passes), and only
@@ -90,11 +91,15 @@ static inline void lo_compute(lo_frame *f, uint64_t id, uint64_t mem) { for (int
 typedef struct {
     uint64_t id[LO_SET], mem[LO_SET]; int n;         // the targets only this part draws into: work into them alone may be left out
     uint64_t main, colour, zbuf, out, outmem;        // the main view's colour, this part's own pair, and the small view's finished picture
-    uint32_t main_w, main_h, side, out_side, draws, events;
+    uint32_t main_w, main_h, side, side_h, out_side, out_h, draws, events;   // side x side_h: the view; out_side x out_h: its finished picture
     uint64_t targets, order;                         // hashes: its targets in their order, and those with the levels and layers bound
 } lo_plan;
 static inline int lo_square(const lo_tgt *t) { return t->w && t->w == t->h; }
 static inline int lo_pow2(uint32_t v) { return v && !(v & (v - 1)); }
+static inline int lo_near(const lo_tgt *t, uint32_t part) {   // square, or its sides no further apart than the longer one / part
+    uint32_t a = t->w > t->h ? t->w : t->h, b = t->w > t->h ? t->h : t->w;
+    return b && (uint64_t)(a - b) * part <= a;
+}
 static inline uint64_t lo_mix(uint64_t h, uint64_t v) { h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2); h *= 0xff51afd7ed558ccdull; return h ^ (h >> 33); }
 static inline int lo_pair(const lo_frame *f, const lo_ev *e) { return !e->copy && e->depth && e->n >= 2 && e->draws && f->t[e->t[0]].r11; }   // draws into R11G11B10 colour with a depth buffer
 // The main view: of the pairs that are not square and take LO_HEAVY draws in the frame, the one with the most pixels. Its colour's place in f->t; -1: none
@@ -143,21 +148,24 @@ static inline int lo_mini_find(const lo_frame *f, lo_plan *p) {
     for (int i = 0; i < f->ne; i++) if (lo_pair(f, &f->e[i]) && f->e[i].t[0] == m && (at < 0 || f->e[i].draws >= LO_HEAVY)) at = i;   // the main view's last heavy pass
     for (int i = at + 1; i < f->ne && s < 0; i++) {
         const lo_ev *e = &f->e[i]; const lo_tgt *t = &f->t[e->t[0]];
-        if (lo_pair(f, e) && e->n == 2 && lo_square(t) && !lo_pow2(t->w) && t->w >= 96 && (uint64_t)t->w * 5 <= (uint64_t)p->main_h * 3 && f->t[e->t[1]].w == t->w && f->t[e->t[1]].h == t->h) s = i;
+        if (lo_pair(f, e) && e->n == 2 && lo_near(t, 8) && !(lo_square(t) && lo_pow2(t->w)) && t->w >= 96 && t->h >= 96 && (uint64_t)t->w * 5 <= (uint64_t)p->main_h * 3 &&
+            (uint64_t)t->h * 5 <= (uint64_t)p->main_h * 3 && f->t[e->t[1]].w == t->w && f->t[e->t[1]].h == t->h) s = i;
     }
     if (s < 0) return LO_W_NOVIEW;
     int c = f->e[s].t[0], z = f->e[s].t[1]; uint32_t draws = 0;
-    p->side = f->t[c].w; p->colour = f->t[c].id; p->zbuf = f->t[z].id;
+    p->side = f->t[c].w; p->side_h = f->t[c].h; p->colour = f->t[c].id; p->zbuf = f->t[z].id;
     for (int i = s; i < f->ne; i++) if (lo_pair(f, &f->e[i]) && f->e[i].t[0] == c && f->e[i].t[1] == z) { last = i; draws += f->e[i].draws; }
     if (draws < LO_HEAVY) return LO_W_NOVIEW;
     for (int i = last + 1; i < f->ne; i++) {
         const lo_ev *e = &f->e[i]; const lo_tgt *t = &f->t[e->t[0]];
-        if (!e->copy && e->n == 1 && !e->depth && e->draws && e->draws <= LO_OUT_DRAWS && t->r11 && lo_square(t) && t->w >= p->side && t->w <= p->side + p->side / 8 && t->grp != f->t[c].grp) o = i;
+        if (!e->copy && e->n == 1 && !e->depth && e->draws && e->draws <= LO_OUT_DRAWS && t->r11 && lo_near(t, 8) && t->w >= p->side && t->w <= p->side + p->side / 8 &&
+            t->h >= p->side_h && t->h <= p->side_h + p->side_h / 8 && t->grp != f->t[c].grp) o = i;
     }
     if (o < 0) return LO_W_NOOUT;
     int og = f->t[f->e[o].t[0]].grp;
-    p->out = f->t[f->e[o].t[0]].id; p->outmem = f->t[f->e[o].t[0]].mem; p->out_side = f->t[f->e[o].t[0]].w;
-    // Its targets: the square ones no larger than its finished picture that nothing before its first pass or after its last one draws or copies into
+    p->out = f->t[f->e[o].t[0]].id; p->outmem = f->t[f->e[o].t[0]].mem; p->out_side = f->t[f->e[o].t[0]].w; p->out_h = f->t[f->e[o].t[0]].h;
+    // Its targets: the square and nearly square ones (a helper's sides are rounded up to eight or so at each step: 48x56 of 192x196) no larger than its finished picture that
+    // nothing before its first pass or after its last one draws or copies into
     uint8_t in[LO_TG], no[LO_TG]; memset(in, 0, sizeof in); memset(no, 0, sizeof no);
     for (int i = 0; i < f->ne; i++) {
         const lo_ev *e = &f->e[i];
@@ -168,7 +176,7 @@ static inline int lo_mini_find(const lo_frame *f, lo_plan *p) {
         }
         for (int k = 0; k < e->n; k++) {
             const lo_tgt *t = &f->t[e->t[k]];
-            if (i >= s && i <= o && lo_square(t) && t->w <= p->out_side) in[t->grp] = 1; else no[t->grp] = 1;
+            if (i >= s && i <= o && lo_near(t, 4) && t->w <= p->out_side && t->h <= p->out_h) in[t->grp] = 1; else no[t->grp] = 1;
             if (i != o && t->grp == og) return LO_W_NOOUT;   // (its finished picture has one pass)
         }
     }
@@ -201,7 +209,7 @@ static inline int lo_probe_find(const lo_frame *f, lo_plan *p) {
         if (lo_pair(f, e) && e->draws >= 8 && lo_square(t) && lo_pow2(t->w) && t->w >= 32 && t->w <= 256) s = i;
     }
     if (s < 0) return LO_W_NOVIEW;
-    p->side = p->out_side = f->t[f->e[s].t[0]].w; p->colour = f->t[f->e[s].t[0]].id; p->zbuf = f->t[f->e[s].t[f->e[s].n - 1]].id;
+    p->side = p->side_h = p->out_side = p->out_h = f->t[f->e[s].t[0]].w; p->colour = f->t[f->e[s].t[0]].id; p->zbuf = f->t[f->e[s].t[f->e[s].n - 1]].id;
     int a = s, b = s; uint32_t sizes = 0; int nsizes = 0;
     while (a > 0 && lo_probe_ev(f, &f->e[a - 1], p->side)) a--;
     while (b + 1 < at && lo_probe_ev(f, &f->e[b + 1], p->side)) b++;
@@ -239,6 +247,20 @@ static inline int lo_mini_pre(lo_mini *m, const lo_frame *f, const lo_ev *e, int
     return m->pre = 1;
 }
 static inline void lo_mini_stop(lo_mini *m) { if (m->pre || (m->win && m->drop)) m->again = 1; else m->streak = m->drop = 0; }   // its finished picture is written by something else: drawn from now on, but what has begun to be left out stays whole
+// How often it is drawn (DM_VK_MINIVIEW_EVERY up to DM_VK_MINIVIEW_MAX): every `lo`-th frame while there is room, one frame more, up to `hi`, each time the frames of the last
+// LO_LOAD ones took more than nine tenths of the period in GPU or recording time (the frame rate hangs on the slower of the two), and one less when both took under
+// three quarters. A step saves a sixth or a twelfth of what the view costs, far less than the room between the two marks: it does not swing to and fro
+enum { LO_LOAD = 60 };
+static inline int lo_every(int now, int lo, int hi, double gpu_ms, double rec_ms, double period_ms) {   // gpu_ms, rec_ms: means of the last frames (<= 0: not known)
+    double t = gpu_ms > rec_ms ? gpu_ms : rec_ms;
+    if (hi < lo) hi = lo;
+    if (now < lo) now = lo;
+    if (now > hi) now = hi;
+    if (t <= 0 || period_ms <= 0) return now;
+    if (t > period_ms * 0.9 && now < hi) return now + 1;
+    if (t < period_ms * 0.75 && now > lo) return now - 1;
+    return now;
+}
 static inline void lo_mini_open(lo_mini *m, int every, uint64_t stamp) { m->win = 1; m->drop = m->pre || (m->left < every - 1 && stamp && stamp == m->stamp); }   // stamp: its finished picture's image now
 static inline int lo_mini_ev(lo_mini *m, const lo_frame *f, const lo_ev *e) {   // at each event, after lo_mini_open: 1 = its work is left out
     if (m->win != 1) return 0;

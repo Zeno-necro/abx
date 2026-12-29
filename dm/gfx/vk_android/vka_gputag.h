@@ -43,4 +43,26 @@ static inline double vkgt_ms(vkgt *g, uint64_t f, int span) {
     uint64_t v = atomic_load(span ? &g->r[k].span : &g->r[k].ns);
     return atomic_load(&g->r[k].key) == f + 1 ? (double)v / 1e6 : -1;   // (the place may have changed hands meanwhile)
 }
+
+// Where the GPU stood still (the "GPU idle" line): inside a submission (it had run the parts handed over and waited for the recording of the next), between two
+// submissions of a frame, and between two frames (what the game, its wait for the GPU and the start of the next frame's recording took). Fed once per submission, in the
+// order the queue ran them, by one thread; a gap is only taken between two that followed each other (seq), and one of VKGT_BREAK_NS or more is no frame's (a loading
+// screen, a pause, a stall that has its own lines): counted apart
+#define VKGT_BREAK_NS 30000000ull
+typedef struct {
+    uint64_t seq, frame, end; int have;       // the submission fed last
+    uint64_t in_ns, sub_ns, frm_ns;           // sums since the start
+    uint64_t frames, breaks;                  // gaps between frames taken, and left out
+} vkgt_idle;
+// begin, end: its first part's top and last part's bottom, ns; in_ns: its span less its busy time
+static inline void vkgt_gap(vkgt_idle *g, uint64_t seq, uint64_t frame, uint64_t begin, uint64_t end, uint64_t in_ns) {
+    if (in_ns < VKGT_BREAK_NS) g->in_ns += in_ns; else g->breaks++;
+    if (g->have && seq == g->seq + 1) {
+        uint64_t gap = begin > g->end ? begin - g->end : 0;   // (a top is written while the work before it still runs: no gap)
+        if (gap >= VKGT_BREAK_NS) g->breaks++;
+        else if (frame == g->frame) g->sub_ns += gap;
+        else { g->frm_ns += gap; g->frames++; }
+    }
+    g->have = 1; g->seq = seq; g->frame = frame; g->end = end;
+}
 #endif

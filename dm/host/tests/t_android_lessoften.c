@@ -186,6 +186,55 @@ static void t_both(void) {   // both at once: each its own
     for (int f = 0; f < 300; f++) { frame(f % 6); m += end_mini() == LO_K_LEFT; p += lo_probe_end(&P, &F) == LO_K_LEFT; CHECK(!g_other_left, "frame %d", f); }
     CHECK(m > 140 && p > 120, "both left out: %d and %d of 300", m, p);
 }
+// The same game at 848x480 (its pass order on an Adreno 740, 2026-12-25): the view is 192x196, its picture 195x196, and each helper's sides are rounded on their own
+static int g_thin;   // the view's own size is odd: 1 far from square, 2 its picture is far taller, 3 a helper also drawn after it
+static void frame480(void) {
+    static const int up[][2] = {{24, 26}, {24, 26}, {12, 13}, {12, 13}, {6, 6}, {6, 6}, {3, 3}, {3, 3}, {6, 6}, {12, 13}, {24, 26}};
+    int h = g_thin == 1 ? 240 : 196;
+    lo_frame_reset(&F); g_mini_left = g_other_left = g_kept32 = 0;
+    probe(0);
+    pair(300, 301, 848, 480, R11, 740, K_MAIN); one(302, 424, 240, R11, 1, K_MAIN); one(303, 212, 120, R11, 1, K_MAIN); one(304, 216, 120, RGBA8, 1, K_MAIN); one(305, 53, 30, R11, 1, K_MAIN);
+    one(306, 32, 32, RGBA8, 1, K_SHARED); pair(300, 301, 848, 480, R11, 790, K_MAIN);
+    one(307, 256, 256, RGBA16F, 1, K_MAIN); one(308, 16, 1, RGBA8, 1, K_MAIN);
+    pair(400, 401, 192, h, R11, 548, K_MINI);
+    lo_tgt z[1]; z[0] = mk(402, 96, 98, D24); work(z, 1, 1, 0, 1, K_MINI);
+    pair(403, 404, 48, 49, RGBA8, 1, K_MINI);
+    one(405, 192, 196, R16F, 1, K_MINI); one(406, 96, 98, R16F, 1, K_MINI); one(407, 96, 98, RGBA16F, 1, K_MINI);
+    one(408, 48, 56, RGBA8, 1, K_MINI); one(409, 24, 28, RGBA8, 1, K_MINI); one(410, 12, 14, RGBA8, 1, K_MINI); one(411, 6, 7, RGBA8, 1, K_MINI);
+    one(306, 32, 32, RGBA8, 1, K_SHARED);
+    pair(400, 401, 192, h, R11, 550, K_MINI);
+    one(412, 96, 98, R11, 1, K_MINI); one(413, 48, 52, RGBA16F, 1, K_MINI);
+    for (int i = 0; i < 11; i++) one(420 + i, up[i][0], up[i][1], RGBA16F, 1, K_MINI);
+    pair(400, 401, 192, h, R11, 1, K_MINI); one(414, 48, 49, R11, 1, K_MINI); one(415, 24, 24, R11, 1, K_MINI); pair(400, 401, 192, h, R11, 1, K_MINI);
+    one(416, 195, g_thin == 2 ? 240 : h == 240 ? 240 : 196, R11, 1, K_MINI);
+    if (g_thin == 3) one(408, 48, 56, RGBA8, 1, K_MAIN);
+    one(300, 848, 480, R11, 6, K_MAIN); one(600, 3840, 2160, RGBA8, 1, K_MAIN);
+}
+static void t_480(void) {
+    lo_plan p; fresh(0, 0); g_thin = 0; frame480(); int w = lo_mini_find(&F, &p);
+    CHECK(w == LO_OK && p.main == 300 && p.colour == 400 && p.zbuf == 401 && p.out == 416 && p.side == 192 && p.side_h == 196 && p.out_side == 195 && p.out_h == 196, "480p: %s", lo_why(w));
+    CHECK(p.n == 28, "480p: %d targets of its own", p.n);
+    g_thin = 1; frame480(); CHECK(lo_mini_find(&F, &p) == LO_W_NOVIEW, "far from square: no such view");
+    g_thin = 2; frame480(); CHECK(lo_mini_find(&F, &p) == LO_W_NOOUT, "a picture of another shape is not its own");
+    g_thin = 3; frame480(); w = lo_mini_find(&F, &p); CHECK(w == LO_OK && p.n == 27, "a helper drawn after it too stays the frame's (%d)", p.n);
+    g_thin = 0;
+    for (int every = 2; every <= 4; every++) {
+        fresh(every, 0); int left = 0;
+        for (int f = 0; f < 200; f++) {
+            frame480(); int k = end_mini();
+            CHECK(!g_other_left && g_kept32 == 2, "480p every %d frame %d: something else left out (%d, %d)", every, f, g_other_left, g_kept32);
+            CHECK(g_mini_left == 0 || g_mini_left == 548 + 550 + 2 + 25, "480p every %d frame %d: %d draws left out", every, f, g_mini_left);
+            left += k == LO_K_LEFT;
+        }
+        CHECK(left >= 190 * (every - 1) / every - 1, "480p every %d: left out in %d of 200 frames", every, left);
+    }
+}
+static void t_load(void) {   // how often, by the load
+    double per = 1000.0 / 60;
+    CHECK(lo_every(2, 2, 3, 16.5, 12, per) == 3, "the GPU is the limit"); CHECK(lo_every(2, 2, 3, 12, 16.5, per) == 3, "the recording is the limit");
+    CHECK(lo_every(3, 2, 3, 16.5, 12, per) == 3, "no further than the most"); CHECK(lo_every(3, 2, 3, 14, 12, per) == 3, "in between: as it is"); CHECK(lo_every(2, 2, 3, 14, 12, per) == 2, "in between: as it is");
+    CHECK(lo_every(3, 2, 3, 11, 9, per) == 2 && lo_every(2, 2, 3, 11, 9, per) == 2, "room again"); CHECK(lo_every(2, 2, 0, 20, 20, per) == 2, "no most: as set"); CHECK(lo_every(2, 2, 3, 0, 0, per) == 2, "no times yet");
+}
 static void t_limits(void) {
     lo_frame_reset(&F); lo_tgt a[1]; lo_plan p;
     for (int i = 0; i < LO_TG + 5; i++) { a[0] = mk(i + 1, 16, 16, R11); lo_rt(&F, a, 1, 0, 0); }
@@ -201,7 +250,7 @@ static void t_limits(void) {
     y.w = y.h = 32; CHECK(!lo_alias(&x, &y), "another size and format"); y.fmt = R11; CHECK(lo_alias(&x, &y) && lo_alias(&y, &x), "a level"); y.w = 33; CHECK(!lo_alias(&x, &y), "no level");
 }
 int main(void) {
-    t_find(); t_mini(); t_probe(); t_both(); t_limits();
+    t_find(); t_mini(); t_probe(); t_both(); t_480(); t_load(); t_limits();
     printf("t_android_lessoften: %s\n", fails ? "FAILED" : "ok");
     return fails != 0;
 }

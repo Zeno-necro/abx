@@ -45,6 +45,9 @@ class Memu(unittest.TestCase):
                 self.assertLess(w, size, k)
                 self.assertNotIn(w, taken, '%s overlaps %s' % (k, taken.get(w)))
                 taken[w] = k
+        for name in ('VKA_MEMU_R_TASK_X', 'VKA_MEMU_R_MESH_X'):   # an address of 16 bytes for the dispatch arguments: Turnip stalls the GPU twice for any other
+            self.assertEqual(words[name] % 4, 0, name)
+        self.assertEqual(size % 4, 0)
         for src in (VKA / 'memu').glob('*'):
             if src.suffix in ('.comp', '.glsl'):
                 for name in re.findall(r'VKA_MEMU_\w+', src.read_text()):

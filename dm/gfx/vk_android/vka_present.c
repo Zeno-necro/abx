@@ -63,7 +63,8 @@ void nxhost_set_window(ANativeWindow *w) {
 enum { NFRAME = 3, MAXIMG = 8, PQ = 8, PRING = 512 };
 static ANativeWindow *g_win; static VkSurfaceKHR g_surf; static VkSwapchainKHR g_swap; static VkFormat g_swap_fmt; static VkExtent2D g_ext;
 static VkImage g_simg[MAXIMG]; static VkSemaphore g_sdone[MAXIMG]; static uint32_t g_nimg;
-static struct { VkCommandBuffer cb; VkFence fence; VkSemaphore acq; vka_img *held; int used; } g_fr[NFRAME];
+static struct { VkCommandBuffer cb; VkFence fence; VkSemaphore acq; vka_img *held; int used, ts; } g_fr[NFRAME];   // ts: its copy has timestamps (g_tsp)
+static VkQueryPool g_tsp; int vka_ts_pool(VkQueryPool *p, uint32_t n); void vka_ts_mark(VkCommandBuffer cb, VkQueryPool p, uint32_t q, int end); uint64_t vka_ts_pair_ns(VkQueryPool p, uint32_t q); double vka_ts_tick_ns(void); extern _Atomic uint64_t vka_copy_gpu_ns;   // vka_exec.c
 static VkCommandPool g_ppool; static unsigned g_fi;
 static uint64_t g_refresh_ns, g_last_desired, g_drawable_ns;
 static fgr g_room; static uint64_t g_room_wait; static int g_room_want, g_room_cut;   // DM_LSFG_ROOM (vka_present_room): the display queue, this game frame's acquire waits, whether it wanted generated images, how many were left out (present thread)
@@ -884,6 +885,7 @@ static int present_one(const pq_item *it) {
     // The frame's last copy done, bounded: after a GPU hang (vka_dev.c) nothing more is presented
     for (VkResult w; !vka_hung() && (w = vk.vkWaitForFences(V.dev, 1, &g_fr[k].fence, VK_TRUE, 100000000ull)) == VK_TIMEOUT;) {}
     if (vka_hung()) { VRED_ONCE("GPU hang: nothing more is presented"); vka_tex_drop(im); return 0; }
+    if (g_fr[k].ts) { g_fr[k].ts = 0; atomic_fetch_add_explicit(&vka_copy_gpu_ns, vka_ts_pair_ns(g_tsp, 2 * k), memory_order_relaxed); }   // the copy's GPU time (the "GPU idle" line)
     if (g_fr[k].held) { vka_tex_drop(g_fr[k].held); g_fr[k].held = NULL; }
     if (g_fsr.mid[k] && !fsr_wanted()) fsr_free(k);   // FSR switched off live: frame k's fence is signalled, so its intermediate image is no longer read
     uint32_t idx; uint64_t t0 = now_ns();
@@ -897,6 +899,8 @@ static int present_one(const pq_item *it) {
     VkCommandBuffer cb = g_fr[k].cb; vk.vkResetCommandBuffer(cb, 0);
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     vk.vkBeginCommandBuffer(cb, &bi);
+    static int no_ts; int ts = !no_ts && vka_ts_pool(&g_tsp, 2 * NFRAME);   // (a pool that could not be made is not asked for again; before the replay's first submission there is none yet)
+    if (ts) vka_ts_mark(cb, g_tsp, 2 * k, 0); else if (vka_ts_tick_ns() > 0) no_ts = 1;
     int cx = 0, cy = 0, cw = im ? (int)im->w : 1, ch = im ? (int)im->h : 1;
     if (it->has_crop && it->crop[2] > 0 && it->crop[3] > 0) { cx = it->crop[0]; cy = it->crop[1]; cw = it->crop[2]; ch = it->crop[3]; }
     int ew = (int)(rot_quarter(g_pre) ? g_ext.height : g_ext.width), eh = (int)(rot_quarter(g_pre) ? g_ext.width : g_ext.height);   // the display, as the user sees it
@@ -977,6 +981,7 @@ static int present_one(const pq_item *it) {
     if (blit >= 0) vka_img_barrier(cb, g_simg[idx], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     ovl_draw(cb, k, idx);   // the launcher's overlay over the picture (generated frames too)
     if (!it->src) vka_ctl_shot_record(cb, im, g_pfmt, cx, cy, cw, ch);   // the game's own frames only
+    if (ts) { vka_ts_mark(cb, g_tsp, 2 * k, 1); g_fr[k].ts = 1; }
     vk.vkEndCommandBuffer(cb);
     VkSemaphore ws[2] = {g_fr[k].acq, V.tl}; uint64_t wv[2] = {0, it->fence}; VkPipelineStageFlags st[2] = {VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT};   // the image's first barrier is ALL_COMMANDS
     VkTimelineSemaphoreSubmitInfo ti = {VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, .waitSemaphoreValueCount = 2, .pWaitSemaphoreValues = wv, .signalSemaphoreValueCount = 1, .pSignalSemaphoreValues = wv};

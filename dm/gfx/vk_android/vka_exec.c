@@ -8,6 +8,7 @@
 #include "vka_hangparts.h"
 #include "vka_chunkadapt.h"
 #include "vka_gputag.h"
+#include "vka_relay.h"
 #include "../nvn/nvn_mtl.h"
 #include "../nvn/nvn_timestamp.h"
 #include "vka_present_rot.h"
@@ -35,12 +36,20 @@ VkCommandBuffer vka_rp_cb(void) { return g_cb; }
 typedef struct { int kind; uint32_t mode, v, type; uint64_t addr, q0, q1; } pop;   // kind 1 event, 2 counter report, 3 frame span, 4 report marker (DM_VK_RC_LOG), 5 counted samples-passed report, 6 occlusion queries given back unread (q0..q1: their sequence numbers), 7 completion time (the tick's measure, DM_VK_TSCAL; q0: the slot + 1)
 static pop *g_post; static int g_npost, g_postcap;
 static uint64_t g_frame, g_stat_ops, g_stat_draws, g_stat_skipped;
+static uint64_t g_stat_disp;   // dispatches replayed
 static uint64_t g_ca_cut, g_ca_split, g_ca_busy, g_ca_ends, g_ca_ends_idle;   // DM_VK_CHUNK_ADAPT (chunk_check): parts cut early on an idle GPU, splits inside a pass taken and skipped (GPU busy; once a pass), part ends and those with the GPU idle
+static uint64_t g_ca_ahead, g_ca_first_ns, g_ca_first_n;   // parts cut by time ahead of a busy GPU; from a submission's recording start to its first part handed over, summed, and the submissions that had one
 static void ca_reset(void);   // (with the cut, below chunk)
 static int g_origin_ll = 1, g_queue_origin_ll = 1, g_depth_zero;
 _Atomic int vka_synclog_n;   // DM_VK_SYNCLOG: lines left (mtl_wait)
 #define g_synclog vka_synclog_n
 static double ms_now(void) { return (now_ns() % 1000000000000ull) / 1e6; }
+// From a frame's GPU end to the next frame's first work (vka_relay.h): the completion thread, the game's wait and submit, the replay and the encoder thread each time their step
+static vkrl g_rl;
+void vka_rl_done(uint64_t fence, uint64_t t) { vkrl_done(&g_rl, fence, t); }                          // vka_dev.c
+void vka_rl_push(uint64_t fence, uint64_t t0) { vkrl_push(&g_rl, fence, t0, now_ns()); }              // vka_worker.c, with the next
+void vka_rl_begin(uint64_t fence) { vkrl_begin(&g_rl, fence, now_ns()); }
+_Atomic uint64_t vka_copy_gpu_ns;   // the screen copies' GPU time so far (vka_present.c)
 // Render conditions under render_cond (OP_RENDER_COND, rc_known), evaluated on the CPU at record time from the records in memory. A report reaches memory only when its
 // submission completes (post_run), so the replay keeps, per report address, the latest report recorded there: its kind and the number of the submission that recorded it
 // (open addressing, a power of two, grown at half full; one entry per address, so its size follows the game's distinct report addresses, not its reports). While that
@@ -127,6 +136,7 @@ __attribute__((visibility("default"))) void nxhost_skip_status(char *buf, size_t
     int p = atomic_load_explicit(&g_skipw_pct, memory_order_acquire);
     if (n) { if (p > 0) snprintf(buf, n, "%d %s%s", p, g_skipw.causes, g_skipw_layer ? VKS_LAYER_OFF : ""); else buf[0] = 0; }
 }
+static void idle_line(uint64_t f, double n);   // (below "GPU time")
 void mtl_set_frame(uint64_t f) {
     g_frame = f; vka_ctl_frame(f);
     { if (atomic_load_explicit(&vka_synclog_n, memory_order_relaxed) > 0) VLOG("sync frame %llu begins at %.2f ms", (unsigned long long)f, (now_ns() % 1000000000000ull) / 1e6); }
@@ -149,13 +159,17 @@ void mtl_set_frame(uint64_t f) {
           vka_memu_stats(pb, sizeof pb); if (pb[0]) VLOG("%s", pb);
           vka_rate_stats(pb, sizeof pb, n); if (pb[0]) VLOG("%s", pb);
           { void vka_memu_stop_stats(char *b, size_t n, double frames); vka_memu_stop_stats(pb, sizeof pb, n); if (pb[0]) VLOG("%s", pb); } }
-        { static uint64_t ca_c0, ca_s0, ca_b0, ca_e0, ca_i0;   // DM_VK_CHUNK_ADAPT: only while it ran
+        { static uint64_t ca_c0, ca_s0, ca_b0, ca_e0, ca_i0, ca_a0, ca_f0, ca_fn0;   // DM_VK_CHUNK_ADAPT: only while it ran
           if (g_ca_ends > ca_e0 || g_ca_split > ca_s0 || g_ca_busy > ca_b0) {
               double idle = g_ca_ends > ca_e0 ? 100.0 * (double)(g_ca_ends_idle - ca_i0) / (double)(g_ca_ends - ca_e0) : 0.0;
-              VLOG("GPU-aware parts (DM_VK_CHUNK_ADAPT): per frame %.1f parts cut early on an idle GPU, %.1f splits inside a pass taken, %.1f skipped (GPU busy); the GPU was idle at %.0f %% of part ends (%s)",
-                   (g_ca_cut - ca_c0) / n, (g_ca_split - ca_s0) / n, (g_ca_busy - ca_b0) / n, idle, idle >= 50 ? "mostly waiting for the recording: CPU-bound" : "mostly busy: GPU-bound");
+              VLOG("GPU-aware parts (DM_VK_CHUNK_ADAPT): per frame %.1f parts cut early on an idle GPU, %.1f ahead of a busy one, %.1f splits inside a pass taken, %.1f skipped (GPU busy); the GPU was idle at %.0f %% of part ends (%s); a submission's first part went to the GPU %.2f ms after its recording began",
+                   (g_ca_cut - ca_c0) / n, (g_ca_ahead - ca_a0) / n, (g_ca_split - ca_s0) / n, (g_ca_busy - ca_b0) / n, idle, idle >= 50 ? "mostly waiting for the recording: CPU-bound" : "mostly busy: GPU-bound",
+                   g_ca_first_n > ca_fn0 ? (double)(g_ca_first_ns - ca_f0) / (double)(g_ca_first_n - ca_fn0) / 1e6 : 0.0);
           }
-          ca_c0 = g_ca_cut; ca_s0 = g_ca_split; ca_b0 = g_ca_busy; ca_e0 = g_ca_ends; ca_i0 = g_ca_ends_idle; }
+          ca_c0 = g_ca_cut; ca_s0 = g_ca_split; ca_b0 = g_ca_busy; ca_e0 = g_ca_ends; ca_i0 = g_ca_ends_idle; ca_a0 = g_ca_ahead; ca_f0 = g_ca_first_ns; ca_fn0 = g_ca_first_n; }
+        idle_line(f, n);
+        // The timeline of 12 of the game's GPU waits (DM_VK_SYNCLOG's lines), twice a run in heavy frames, with the performance options on: what the averages above are made of
+        { static int left = 2; if (left && (g_stat_draws - d0) / n > 1500 && VKA_ENV("DM_PERF_EXP", 0) && atomic_load(&g_synclog) <= 0) { left--; atomic_store(&g_synclog, 12); } }
         { static uint64_t fc; if (f - fc >= 1800) { vka_disp_census(f); fc = f; } }   // (every 1,800 frames)
         vka_dobj_census(f);   // DM_VK_DISP_OBJ (its own interval)
         f0 = f; d0 = g_stat_draws; rp0 = vka_n_rp; b0 = vka_n_bar; ub0 = g_n_ub; s0 = g_n_sub; r0 = g_rec_ns; o0 = g_stat_ops; pc0 = g_n_pclear; ch0 = g_n_chunks;
@@ -413,7 +427,7 @@ static void post_run(void *ops_, int n) {   // the completion thread, in submiss
 // Without timestamps on the queue the frame reads -1 (no GPU time) instead of 0
 static struct { PFN_vkCreateQueryPool create; PFN_vkCmdResetQueryPool reset; PFN_vkCmdWriteTimestamp write; PFN_vkGetQueryPoolResults get; } qf;
 static VkQueryPool g_qp; static int g_ts_ok = -1; static double g_ts_ns;   // nanoseconds per tick
-static vkgt g_gpu;
+static vkgt g_gpu; static vkgt_idle g_gpu_idle; static uint64_t g_slot_seq[8];   // g_slot_seq: the submission in the slot, counted from 1
 static uint64_t g_slot_frame[8]; static uint8_t g_slot_ts[8]; static uint32_t g_slot_parts[8]; static uint32_t g_part_seen; static uint32_t g_part_draws[8][33];   // g_part_draws: draws recorded in each part of a slot's submission (vka_hangparts.h)
 enum { QPS = 2 * (NCHUNK + 1) };   // queries a slot: a top and a bottom per part
 static int ts_init(void) {
@@ -531,6 +545,7 @@ static void gpu_slot_done(unsigned slot) {   // the slot's fence is done: its tw
         if (pms >= logged) { logged = pms * 1.25; VLOG("GPU time: a part ran %.1f ms (part %u of %u of a submission of frame %llu; the longest so far)", pms, imax + 1, np, (unsigned long long)f); }
         uint64_t s0 = (uint64_t)(t[0] * g_ts_ns), s1 = (uint64_t)(t[2 * np - 1] * g_ts_ns);
         bns = (uint64_t)(busy * g_ts_ns); sns = s1 - s0;
+        vkgt_gap(&g_gpu_idle, g_slot_seq[slot], f, s0, s1, sns > bns ? sns - bns : 0);
         tick_sample(slot, t[2 * np - 1]);
         if (g_cal_on[slot] && atomic_load_explicit(&g_tscal, memory_order_relaxed) > 0) cal_log(slot, f, np, t, busy);
     }
@@ -539,10 +554,42 @@ static void gpu_slot_done(unsigned slot) {   // the slot's fence is done: its tw
     g_cal_on[slot] = 0;
     vkgt_done(&g_gpu, f, bns, sns);
 }
+// Two timestamps around the work of another thread's command buffer (vka_present.c: the screen copy), in a pool of its own with n queries. 0: this queue has none
+int vka_ts_pool(VkQueryPool *p, uint32_t n) {
+    if (g_ts_ok != 1) return 0;
+    if (*p) return 1;
+    VkQueryPoolCreateInfo ci = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = n};
+    if (qf.create(V.dev, &ci, NULL, p)) { *p = VK_NULL_HANDLE; return 0; }
+    return 1;
+}
+void vka_ts_mark(VkCommandBuffer cb, VkQueryPool p, uint32_t q, int end) {   // the pair at q: its begin (both reset first), or its end
+    if (!end) qf.reset(cb, p, q, 2);
+    qf.write(cb, end ? VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, p, q + (end ? 1 : 0));
+}
+uint64_t vka_ts_pair_ns(VkQueryPool p, uint32_t q) {   // read without waiting; 0: not there
+    uint64_t t[2] = {0, 0};
+    if (qf.get(V.dev, p, q, 2, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT) || t[1] <= t[0]) return 0;
+    return (uint64_t)((double)(t[1] - t[0]) * g_ts_ns);
+}
 double mtl_gpu_ms(uint64_t f) { return vkgt_ms(&g_gpu, f, 0); }   // -1: not in yet (the newest frame begun never is), or no submission
 // The submissions' spans of frame f (first part's start to last part's end, summed over its submissions): above mtl_gpu_ms by the time the GPU waited for the recording; -1 = not in yet
 double vka_gpu_span_ms(uint64_t f) { return vkgt_ms(&g_gpu, f, 1); }
 int mtl_gpu_span(uint64_t f, uint64_t *t0, uint64_t *t1) { (void)f; if (t0) *t0 = 0; if (t1) *t1 = 0; return 0; }   // GPU ticks are not on the host clock (no calibrated timestamps yet)
+
+// The GPU's idle time a frame by place (vkgt_gap), the screen copy's GPU time (part of the idle time between frames, where it runs), and the way from a frame's GPU end to
+// the next frame's first part by step (vka_relay.h): a frame whose work fits its time still runs late when these add up. Every 300 frames, on the game's presenting thread
+static void idle_line(uint64_t f, double n) {
+    static vkgt_idle i0; static uint64_t r0[VKRL_STEPS], rn0, c0;
+    vkgt_idle i1 = g_gpu_idle; uint64_t r1[VKRL_STEPS], rn = atomic_load(&g_rl.n), c1 = atomic_load(&vka_copy_gpu_ns);
+    for (int i = 0; i < VKRL_STEPS; i++) r1[i] = atomic_load(&g_rl.sum[i]);
+    double nf = (double)(i1.frames - i0.frames), nr = (double)(rn - rn0) * 1e6;
+    if (nf > 0) VLOG("GPU idle up to frame %llu, a frame: %.2f ms inside submissions, %.2f between a frame's submissions, %.2f from a frame's end to the next one's first work (of it the screen copy ran %.2f); %llu breaks of 30 ms or more left out",
+                     (unsigned long long)f, (i1.in_ns - i0.in_ns) / n / 1e6, (i1.sub_ns - i0.sub_ns) / n / 1e6, (i1.frm_ns - i0.frm_ns) / nf / 1e6, (c1 - c0) / n / 1e6, (unsigned long long)(i1.breaks - i0.breaks));
+    if (nr > 0) VLOG("from a frame's GPU end to the next frame's first part (%llu frames): the end seen to the game awake %.2f ms, to its next submission %.2f (of it %.2f reading its command lists), to the replay on it %.2f, to its first part recorded %.2f, to that part in the queue %.2f",
+                     (unsigned long long)(rn - rn0), (r1[VKRL_WAKE] - r0[VKRL_WAKE]) / nr, (r1[VKRL_SUBMIT] - r0[VKRL_SUBMIT]) / nr, (r1[VKRL_WALK] - r0[VKRL_WALK]) / nr, (r1[VKRL_BEGIN] - r0[VKRL_BEGIN]) / nr,
+                     (r1[VKRL_RECORD] - r0[VKRL_RECORD]) / nr, (r1[VKRL_QUEUE] - r0[VKRL_QUEUE]) / nr);
+    i0 = i1; memcpy(r0, r1, sizeof r0); rn0 = rn; c0 = c1;
+}
 
 void vka_perf_thread(int nice);   // vka_perf.c
 // After a hang that did not lose the device: for each submission still in flight, which of its parts the GPU started and finished (the parts' timestamp queries with
@@ -688,13 +735,14 @@ static void begin_head(const void *a) {   // the encoder thread: the next submis
     if (h.q != UINT32_MAX) { qf.reset(h.cb, g_qp, h.q, QPS); qf.write(h.cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_qp, h.q); }
     if (h.sqp) qf.reset(h.cb, h.sqp, h.sq, SEGQ);
 }
-typedef struct { VkCommandBuffer cb; VkFence vf; pop *ops; uint64_t signal, gate, fence, serial, n_ac; uint32_t q; int n; unsigned slot; } tail_arg;   // q: the bottom timestamp (UINT32_MAX: none)
+typedef struct { VkCommandBuffer cb; VkFence vf; pop *ops; uint64_t signal, gate, fence, serial, n_ac; uint32_t q; int n, rl; unsigned slot; } tail_arg;   // q: the bottom timestamp (UINT32_MAX: none); rl: as part_arg's
 static void commit_tail(const void *a) {   // the encoder thread: sub_commit's end, submit and completion post (as there), then the commit counted as made
     tail_arg t; memcpy(&t, a, sizeof t);
     if (t.q != UINT32_MAX) qf.write(t.cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_qp, t.q);
     VkResult r = vk.vkEndCommandBuffer(t.cb);
     cal_submit(t.q);
     if (!r) r = vka_submit_fence(t.cb, t.signal, !t.signal ? t.vf : VK_NULL_HANDLE, t.gate);
+    if (t.rl) vkrl_queued(&g_rl, now_ns());
     if (!r && !t.signal && t.vf) g_slot[t.slot].vf_on = 1;   // (read by vka_rp_sub_begin only once this commit was made)
     { int i = (int)(t.fence % NHREC); if (g_hrec[i].fence == t.fence) g_hrec[i].sub_ns = now_ns(); }
     if (r) {
@@ -749,7 +797,7 @@ void vka_rp_sub_begin(void) {
     g_t_slot += now_ns() - ts0;
     sh_save(k);   // the slot's segment timestamps, kept for reports whose effects run later (carried to a signal), before this use resets them
     uint64_t done = vka_done();
-    for (unsigned i = 0; i < NSLOT; i++) if (g_slot_ts[i] && g_slot[i].fence <= done) gpu_slot_done(i);
+    for (unsigned i = 0; i < NSLOT; i++) { unsigned j = (k + i) % NSLOT; if (g_slot_ts[j] && g_slot[j].fence <= done) gpu_slot_done(j); }   // (the oldest first: vkgt_gap)
     g_cb = g_slot[k].cb;
     // DM_VK_ENC_COMMIT: the reset, begin and query resets below are queued on the encoder thread (begin_head), which may still be making the last commit's calls into
     // another command buffer of the pool; DM_VK_GPUPROF records into the command buffer directly from here on, so it keeps the way below
@@ -767,7 +815,7 @@ void vka_rp_sub_begin(void) {
     if (ts_init()) {
         if (ac) ha.q = k * QPS;
         else { qf.reset(g_cb, g_qp, k * QPS, QPS); qf.write(g_cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_qp, k * QPS); }
-        g_slot_frame[k] = sub_frame(); g_slot_ts[k] = 1; g_slot_parts[k] = 1; g_part_seen = 0; vkgt_begin(&g_gpu, g_slot_frame[k]);
+        g_slot_frame[k] = sub_frame(); g_slot_seq[k] = g_slot_i; g_slot_ts[k] = 1; g_slot_parts[k] = 1; g_part_seen = 0; vkgt_begin(&g_gpu, g_slot_frame[k]);
         g_cal_on[k] = 0; atomic_store(&g_cal_post[k], 0);
         if (atomic_load_explicit(&g_tscal, memory_order_relaxed) > 0) { for (unsigned q = 0; q < 2 * (NCHUNK + 1); q++) atomic_store(&g_cal_seenq[k][q], 0); atomic_store(&g_cal_arm[k], 1); }
         g_sq_n = 0; g_sq_base = (int)k * SEGQ; g_slot_nq[k] = 0; atomic_fetch_add(&g_slot_use[k], 1);
@@ -789,7 +837,7 @@ void vka_rp_sub_begin(void) {
     { void vka_pso_pause(int on); vka_pso_pause(0); }   // the game submits: resumed (mtl_drain paused the pipeline threads)
     g_chunk_draws = VKA_ENV("DM_VK_CHUNK", 600);   // live: from the next submission
     g_nx = 0; g_chunk_d0 = g_stat_draws;
-    ca_reset();   // DM_VK_CHUNK_ADAPT: no part of this submission handed yet
+    ca_reset(); g_ca_t0 = g_sub_t0;   // DM_VK_CHUNK_ADAPT: no part of this submission handed yet (the last work handed over is the previous submission's: ca_handed at its commit)
     g_t_begin += now_ns() - tb0;
 }
 
@@ -797,7 +845,7 @@ void vka_rp_sub_begin(void) {
 // 600; 0 = one part) of the part in progress, the part is ended and submitted without a signal, and the submission goes on in the slot's next command buffer. The parts run
 // in order on the one queue, and the barriers recorded in a part cover what later parts do (submission order); only the last part signals the submission's fence.
 // On the Adreno 840 phone, Donkey Kong Bananza's level recorded ~45 ms a frame before its GPU work (~30 ms) began, and the game waited for that frame's fence (@sync_ms ~64)
-typedef struct { VkCommandBuffer cb; uint32_t q; uint64_t gate; } part_arg;   // q: the part's bottom (part_submit) or top (part_begin) timestamp query, UINT32_MAX = none; gate: see g_gate_next
+typedef struct { VkCommandBuffer cb; uint32_t q; uint64_t gate; int rl; } part_arg;   // q: the part's bottom (part_submit) or top (part_begin) timestamp query, UINT32_MAX = none; gate: see g_gate_next; rl: the first part of a frame (vka_relay.h)
 // A gate (vka_qsched.h "Waits for the CPU", vka_dev.c "Gates"): the replay's next submission to the queue waits for this value of the gate semaphore (0: none)
 static uint64_t g_gate_next;
 static uint64_t gate_take(void) { uint64_t g = g_gate_next; g_gate_next = 0; return g; }
@@ -808,6 +856,7 @@ static void part_submit(const void *a) {   // the part ends and goes to the queu
     cal_submit(pa.q);
     VkSemaphore gs = vka_gate_sem(); VkPipelineStageFlags gst = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     if (!r) r = vka_submit(cb, 0, pa.gate && gs ? 1 : 0, &gs, &pa.gate, &gst, VK_NULL_HANDLE);
+    if (pa.rl) vkrl_queued(&g_rl, now_ns());
     if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VRED("part of a submission: %d", r); vka_qtrace(QT_SUBMIT_ERR, 0, 0, 0, (uint32_t)r, 0, 0, 0, NULL); }
 }
 static void part_begin(const void *a) {
@@ -834,20 +883,30 @@ static void parts_peek(unsigned k) {
 // DM_VK_CHUNK_ADAPT=1 (experimental, live; default DM_PERF_EXP, 0): GPU-aware part cutting (vka_chunkadapt.h). Between passes a part is also cut once it has
 // DM_VK_CHUNK_MIN draws (live, default 128) when the GPU is idle, so an idle GPU starts on the submission instead of clocking down until its commit; inside a pass a part
 // is split (DM_VK_CHUNK_PASS) only when the GPU is idle, as on a tiler a split stores and reloads every attachment and buys nothing while the GPU still has work. The GPU
-// is idle when the previous submission's fence was reached and the last part handed to the queue wrote its bottom timestamp (read without waiting, as parts_peek;
-// a part still on the encoder thread has none), looked at once in VKCA_EVERY draws. 0: cut by draw count only, as before
+// is idle when the last work handed to the queue wrote its bottom timestamp (a part's, or the previous submission's last; read without waiting, as parts_peek; one still
+// on the encoder thread has none), or, while nothing of this submission was handed over, when the previous one's fence was reached; looked at once in VKCA_EVERY draws.
+// Parts also end by the time their recording took (vkca_by_time; live): between passes, before a clear that begins one and before a dispatch after DM_VK_CHUNK_US (default
+// 150) when the GPU is idle and after DM_VK_CHUNK_AHEAD_US (default 1000) whatever it does, and inside a pass of up to VKCA_PASS_PX pixels after DM_VK_CHUNK_PASS_US
+// (default 500) when it is idle (with DM_VK_CHUNK_PASS 0 never); DM_VK_CHUNK_GROW (default 120): each part asks that % of the one before. On the frames profiled on a
+// Snapdragon 8 Gen 2 (Mario Kart World, 848x480), played through these rules, a frame's GPU work began after 0.6-0.8 ms of recording instead of 2.2-2.8 and ended 1.1-1.4 ms
+// sooner. 0 for the three times: by draws only. DM_VK_CHUNK_ADAPT=0: cut by draw count only, without a look at the GPU, as before
 static int ca_on(void) { return VKA_ENV("DM_VK_CHUNK_ADAPT", VKA_ENV("DM_PERF_EXP", 0)) != 0; }
-// g_ca_q: the last handed part's bottom query (UINT32_MAX: none, or no timestamps); g_ca_old: its value when it was handed (the slot's previous use's, until the GPU
-// runs this use's reset; g_ca_old_ok 0: it read not ready)
-static uint32_t g_ca_q = UINT32_MAX; static uint64_t g_ca_old; static int g_ca_old_ok; static vkca_rate g_ca_rate;
-static void ca_reset(void) { g_ca_q = UINT32_MAX; g_ca_old = 0; g_ca_old_ok = 0; g_ca_rate.valid = 0; }
+// g_ca_q: the bottom query of the last part or submission handed to the queue (UINT32_MAX: none, or no timestamps); g_ca_old: its value when it was handed (the slot's
+// previous use's, until the GPU runs this use's reset; g_ca_old_ok 0: it read not ready). g_ca_t0, g_ca_w0: when the part in progress began, and the work recorded before it
+static uint32_t g_ca_q = UINT32_MAX; static uint64_t g_ca_old, g_ca_t0, g_ca_w0; static int g_ca_old_ok; static vkca_rate g_ca_rate, g_ca_look;
+static uint64_t ca_work(void) { return g_stat_draws + g_stat_disp + g_stat_ops; }
+static void ca_reset(void) { g_ca_rate.valid = 0; g_ca_look.valid = 0; g_ca_t0 = now_ns(); g_ca_w0 = ca_work(); }   // a part begins
+static void ca_handed(uint32_t q) {   // before the part or submission whose bottom query is q goes to the queue (its value is read before the bottom is even recorded)
+    g_ca_q = ca_on() ? q : UINT32_MAX; g_ca_old = 0; g_ca_old_ok = 0;
+    if (g_ca_q != UINT32_MAX) g_ca_old_ok = qf.get(V.dev, g_qp, q, 1, sizeof g_ca_old, &g_ca_old, sizeof g_ca_old, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS;
+}
 static int ca_probe(void *ctx) {
     (void)ctx;
-    int prev_done = 1;   // (a slot whose commit had no timeline signal reaches its value only later: busy until then)
-    if (g_slot_i >= 2) { uint64_t f = g_slot[(g_slot_i - 2) % NSLOT].fence; prev_done = !f || vka_done() >= f; }
     int got = 0; uint64_t v = 0;
-    if (prev_done && g_nx && g_ca_q != UINT32_MAX) got = qf.get(V.dev, g_qp, g_ca_q, 1, sizeof v, &v, sizeof v, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS;   // (VK_NOT_READY: not run yet)
-    return vkca_starved(prev_done, (uint32_t)g_nx, g_ca_q != UINT32_MAX, vkca_bottom_new(got, v, g_ca_old_ok, g_ca_old));
+    if (g_ca_q != UINT32_MAX) got = qf.get(V.dev, g_qp, g_ca_q, 1, sizeof v, &v, sizeof v, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS;   // (VK_NOT_READY: not run yet)
+    int last = vkca_bottom_new(got, v, g_ca_old_ok, g_ca_old), prev_done = 1;   // (a slot whose commit had no timeline signal reaches its value only later: busy until then)
+    if (!last && !g_nx && g_slot_i >= 2) { uint64_t f = g_slot[(g_slot_i - 2) % NSLOT].fence; prev_done = !f || vka_done() >= f; }
+    return vkca_starved(prev_done, (uint32_t)g_nx, g_ca_q != UINT32_MAX, last);
 }
 static uint64_t g_cur_fence;   // (below)
 static void chunk(void) {
@@ -862,11 +921,12 @@ static void chunk(void) {
     int ca = ca_on();
     if (ca) { g_ca_ends++; g_ca_ends_idle += ca_probe(NULL) != 0; }   // (before this part is counted as handed)
     VkCommandBuffer next = g_slot[k].x[g_nx++];
+    int rl = vkrl_hand(&g_rl, now_ns());
+    if (g_nx == 1) { g_ca_first_ns += now_ns() - g_sub_t0; g_ca_first_n++; }
     // The part's bottom and the next part's top timestamps (the slot's queries were reset at the submission's start, in its first part)
     uint32_t part = g_slot_parts[k]; int ts = g_slot_ts[k] && part < NCHUNK + 1;
-    part_arg pe = {g_cb, ts ? k * QPS + 2 * (part - 1) + 1 : UINT32_MAX, gate_take()}, pb = {next, ts ? k * QPS + 2 * part : UINT32_MAX, 0};
-    ca_reset();   // DM_VK_CHUNK_ADAPT: this part's bottom query and its value before the GPU writes it (read before the bottom is even recorded)
-    if (ca && pe.q != UINT32_MAX) { g_ca_q = pe.q; g_ca_old_ok = qf.get(V.dev, g_qp, pe.q, 1, sizeof g_ca_old, &g_ca_old, sizeof g_ca_old, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS; }
+    part_arg pe = {g_cb, ts ? k * QPS + 2 * (part - 1) + 1 : UINT32_MAX, gate_take(), rl}, pb = {next, ts ? k * QPS + 2 * part : UINT32_MAX, 0, 0};
+    ca_handed(pe.q);   // DM_VK_CHUNK_ADAPT
     if (ts) { g_part_draws[k][part - 1] = (uint32_t)(g_stat_draws - g_chunk_d0); g_slot_parts[k] = part + 1; }
     if (VKA_ENV("DM_VK_PARTLOG", 0)) { char zb[400]; vka_rp_zstats(zb, sizeof zb);
         VLOG("part %u of the submission of frame %llu ended at %.3f s: %llu draws%s", part, (unsigned long long)g_frame, now_ns() / 1e9, (unsigned long long)(g_stat_draws - g_chunk_d0), zb); }
@@ -880,14 +940,45 @@ static void chunk(void) {
     g_cb = next; vka_gbar_cb(g_cb);
     vka_draw_cb_switch(g_cb); vka_gp_part(g_cb);
     g_chunk_d0 = g_stat_draws; g_n_chunks++;
+    ca_reset();
 }
 void vka_part_split(void) { if (g_cb) chunk(); }   // the work recorded so far goes to the GPU as a part of its own (vka_draw.c rp_begin, DM_VK_IND_PEEK=4); no pass may be open
+static uint32_t ca_us(int v) { return v > 0 ? (uint32_t)v : 0; }
+static int ca_by_time(int between) {   // the part in progress, asked by the time its recording took (vkca_by_time)
+    vkca_times c = {ca_us(VKA_ENV("DM_VK_CHUNK_US", 150)), ca_us(VKA_ENV("DM_VK_CHUNK_PASS_US", 500)), ca_us(VKA_ENV("DM_VK_CHUNK_AHEAD_US", 1000)), ca_us(VKA_ENV("DM_VK_CHUNK_GROW", 120)), NCHUNK - 8};
+    uint64_t now = now_ns();
+    return vkca_by_time(&c, between, now - g_ca_t0, (uint32_t)g_nx, ca_work() - g_ca_w0, now, &g_ca_look, ca_probe, NULL);
+}
+static int ca_cut_time(void) {   // where no pass would be cut in two: 1 = the part was ended by time and the submission goes on in the next one
+    int t = ca_by_time(1);
+    if (t == VKCA_KEEP) return 0;
+    if (t == VKCA_CUT_AHEAD) g_ca_ahead++; else g_ca_cut++;
+    vka_disp_settle(g_cb); vka_rp_end(); chunk();
+    return 1;
+}
+// Before a dispatch (any open pass ends at it) or a clear of bound targets that will begin a pass (vka_rp_clear): a part may end here by time
+static void ca_check_other(int clear) {
+    if (!g_cb || g_nx >= NCHUNK || S.rc_skip || !ca_on()) return;
+    if (clear && !vka_rp_split_ok(&S.rt, S.has_rt)) return;
+    ca_cut_time();
+}
 static void ca_check(uint64_t in) {   // DM_VK_CHUNK_ADAPT (above): chunk_check's cuts with the GPU looked at
-    int b = vkca_between(in, g_chunk_draws, VKA_ENV("DM_VK_CHUNK_MIN", 128), vka_rp_split_ok(&S.rt, S.has_rt), &g_ca_rate, g_stat_draws, ca_probe, NULL);
+    int split = vka_rp_split_ok(&S.rt, S.has_rt);
+    if (split && ca_cut_time()) return;
+    int b = vkca_between(in, g_chunk_draws, VKA_ENV("DM_VK_CHUNK_MIN", 128), split, &g_ca_rate, g_stat_draws, ca_probe, NULL);
     if (b != VKCA_KEEP) { if (b == VKCA_CUT_STARVED) g_ca_cut++; vka_rp_end(); chunk(); return; }
     int cp = VKA_ENV("DM_VK_CHUNK_PASS", 600);
+    uint32_t w = 0, h = 0;
+    if (cp > 0 && !split && in && !(in & 15) && vka_rp_open_for(&S.rt, S.has_rt)) {   // inside a pass by time (the clock read at every 16th draw)
+        int dep = vka_rp_depth(&w, &h);
+        if ((uint64_t)w * h <= VKCA_PASS_PX && ca_by_time(0) == VKCA_CUT_STARVED) {
+            g_ca_split++;
+            if (VKA_ENV("DM_VK_PARTLOG", 0)) VLOG("part split inside a pass of %ux%u%s by time (the GPU idle)", w, h, dep ? " with depth" : "");
+            vka_rp_end(); chunk(); return;
+        }
+    }
     int open = cp > 0 && in >= (uint64_t)cp && vka_rp_open_for(&S.rt, S.has_rt);
-    uint32_t w = 0, h = 0; int dep = open ? vka_rp_depth(&w, &h) : 0;
+    w = h = 0; int dep = open ? vka_rp_depth(&w, &h) : 0;
     int s = vkca_in_pass(in, cp, open, (uint64_t)w * h >= (16ull << 20), &g_ca_rate, g_stat_draws, ca_probe, NULL);   // (the 16M-pixel guard of chunk_check)
     if (s == VKCA_SKIP_BUSY) { static uint64_t rp = UINT64_MAX; if (rp != vka_n_rp) { rp = vka_n_rp; g_ca_busy++; } return; }   // asked again VKCA_EVERY draws later
     if (s != VKCA_SPLIT) return;
@@ -953,6 +1044,7 @@ static uint64_t commit_async(uint64_t fence, uint64_t signal, int tail, pop *ops
     unsigned k = (g_slot_i - 1) % NSLOT;
     uint32_t q = UINT32_MAX;
     if (g_slot_ts[k]) { g_part_draws[k][g_slot_parts[k] - 1] = (uint32_t)(g_stat_draws - g_chunk_d0); q = k * QPS + 2 * (g_slot_parts[k] - 1) + 1; }
+    ca_handed(q);
     vka_gp_commit(g_cb, fence);   // (nothing: not with the GPU profiler)
     g_rec_ns += now_ns() - g_sub_t0;
     g_hrec[fence % NHREC] = (typeof(g_hrec[0])){fence, g_frame, S.serial, g_stat_draws - g_sub_draws0, g_stat_ops - g_sub_ops0, g_stat_skipped - g_sub_skip0, now_ns() - g_sub_t0, 0};
@@ -967,7 +1059,7 @@ static uint64_t commit_async(uint64_t fence, uint64_t signal, int tail, pop *ops
     vka_memu_retire(fence);   // (mesh draws through compute: the submission's arena)
     if (signal > atomic_load(&g_ac_sigv)) atomic_store(&g_ac_sigv, signal);   // (one writer: this thread)
     tail_arg ta = {.cb = g_cb, .vf = !signal ? g_slot[k].vf : VK_NULL_HANDLE, .ops = ops, .signal = signal, .gate = gate_take(), .fence = fence, .serial = S.serial,
-                   .n_ac = g_ac_q, .q = q, .n = n, .slot = k};
+                   .n_ac = g_ac_q, .q = q, .n = n, .rl = vkrl_hand(&g_rl, now_ns()), .slot = k};
     if (!vka_enc_call(commit_tail, &ta, sizeof ta)) { vka_enc_sync(); commit_tail(&ta); }   // (the encoder is on for this submission: always queued)
     vka_enc_detach();
     atomic_store(&g_ac_qa, g_ac_q);
@@ -1017,6 +1109,7 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     vka_enc_stop();   // every call made: the command buffer is complete
     g_t_cm_enc += now_ns() - tc0;
     unsigned k = (g_slot_i - 1) % NSLOT;
+    ca_handed(g_slot_ts[k] ? k * QPS + 2 * (g_slot_parts[k] - 1) + 1 : UINT32_MAX);
     if (g_slot_ts[k]) { g_part_draws[k][g_slot_parts[k] - 1] = (uint32_t)(g_stat_draws - g_chunk_d0); qf.write(g_cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_qp, k * QPS + 2 * (g_slot_parts[k] - 1) + 1); }
     vka_gp_commit(g_cb, fence);
     VkResult r = vk.vkEndCommandBuffer(g_cb);
@@ -1031,7 +1124,9 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     if (!signal && !g_slot[ks].vf) { VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO}; if (vk.vkCreateFence(V.dev, &fi, NULL, &g_slot[ks].vf)) g_slot[ks].vf = VK_NULL_HANDLE; }
     if (g_slot_ts[ks]) cal_submit(ks * QPS + 2 * (g_slot_parts[ks] - 1) + 1);
     vka_ind_check();   // DM_VK_IND_PEEK=4 (vka_draw.c): the last part's indirect arguments, as the GPU will read them
+    int rl = vkrl_hand(&g_rl, now_ns());
     if (!r) r = vka_submit_fence(g_cb, signal, !signal ? g_slot[ks].vf : VK_NULL_HANDLE, gate_take());
+    if (rl) vkrl_queued(&g_rl, now_ns());
     if (!r && !signal && g_slot[ks].vf) g_slot[ks].vf_on = 1;   // (no fence made: the slot waits for the timeline, as a signalled one)
     g_t_cm_sub += now_ns() - tc1;
     g_hrec[fence % NHREC].sub_ns = now_ns();
@@ -1064,11 +1159,12 @@ uint64_t mtl_last_fence(void) { return vka_fence_last(); }
 static int synclog(void) { static int last; int v = VKA_ENV("DM_VK_SYNCLOG", 0); if (v != last) { last = v; atomic_store(&g_synclog, v); } return atomic_load(&g_synclog) > 0; }
 int mtl_wait(uint64_t fence, uint64_t timeout_ns) {
     if (timeout_ns && vka_done() < fence && synclog()) {
-        double t0 = ms_now(); int r = vka_wait_done(fence, timeout_ns);
+        double t0 = ms_now(); int r = vka_wait_done(fence, timeout_ns); if (r) vkrl_woke(&g_rl, fence, now_ns());
         if (atomic_fetch_sub(&g_synclog, 1) > 0) VLOG("sync wait: frame %llu fence %llu (last reserved %llu, queued %llu, done %s): %.2f-%.2f ms, %.2f ms", (unsigned long long)g_frame, (unsigned long long)fence,
                                                 (unsigned long long)vka_fence_last(), (unsigned long long)vka_fence_queued(), r ? "yes" : "timeout", t0, ms_now(), ms_now() - t0);
         return r;
     }
+    if (timeout_ns && vka_done() < fence) { int r = vka_wait_done(fence, timeout_ns); if (r) vkrl_woke(&g_rl, fence, now_ns()); return r; }
     return vka_wait_done(fence, timeout_ns);
 }
 int mtl_wait_acq(uint64_t fence, uint64_t timeout_ns) { return vka_wait_done(fence, timeout_ns); }
@@ -2002,6 +2098,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         default: break;
         }
         if (h.op == OP_DRAW || h.op == OP_DRAW_IDX) chunk_check();   // before a draw that opens a new pass
+        else if (h.op == OP_DISPATCH || h.op == OP_CLEAR_COLOR || h.op == OP_CLEAR_DS) ca_check_other(h.op != OP_DISPATCH);
         switch (h.op) {   // a render pass a draw opened stays open across draws and state; anything else closes it first
         case OP_END: case OP_BEGIN: case OP_JUMP: case OP_CALL: case OP_SIGNAL_EVENT: case OP_REPORT_COUNTER: case OP_FENCE_SYNC: case OP_RENDER_COND: case OP_RESET_COUNTER: case OP_WAIT_EVENT: case OP_WAIT_SYNC:
         case OP_SCISSOR: case OP_COPY_STRIDE: case OP_UPDATE_UB: case OP_DRAW: case OP_DRAW_IDX: break;
@@ -2069,7 +2166,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         case OP_DRAW_IDX: if (S.rc_skip) vka_rtlog_skip(&S.rt, S.has_rt, &S.d, "skipped by a render condition");
                           if (!S.rc_skip && g_cb) { p_draw_idx t; g_stat_draws++; mdx_before_draw(p, NULL); qdx_before_draw(p, NULL); memu_before_draw(p, NULL); uint64_t sk = 0; if (g_oq_count) vka_draw_stats(NULL, &sk, NULL, NULL);
                           vka_draw(&S.d, &S.rt, S.has_rt, &S.sc, S.has_sc, NULL, draw_idx_rec(a, h.size, &t)); oq_lost(sk); } else if (!S.rc_skip && g_oq_count) g_oq_lost++; break;
-        case OP_DISPATCH: mdx_write(); qdx_write(); if (!S.rc_skip && g_cb) vka_dispatch(&S.d, a); break;
+        case OP_DISPATCH: mdx_write(); qdx_write(); if (!S.rc_skip && g_cb) { vka_dispatch(&S.d, a); g_stat_disp++; } break;
         case OP_DRAW_TEX: not_yet(h.op); if (!S.rc_skip && g_oq_count) { g_oq_lost++; g_oqs_skip++; } break;
         default: break;   // state: taken by vka_state_op above
         }

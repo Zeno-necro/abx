@@ -1,7 +1,9 @@
 // Parts of the game's picture drawn less often than every frame (Android): the replay's side of vka_lessoften.h, where the parts and the rules are described.
 //  DM_VK_MINIVIEW_EVERY=<n> (live; 2 with DM_PERF_EXP, else 0): a second small view of the whole scene (Mario Kart World's 292x292 one, on a phone 2-4 ms of GPU time and
 //  500-1,300 draws a frame, 3-8 ms of recording) is drawn every n-th frame, and its finished picture stays in between. Its picture then moves at the frame rate / n.
-//  DM_VK_PROBE_CYCLE (live; default 0, by hand only: it saves little): the 64x64 environment probe and its blur chain (1-1.6 ms of GPU time, 50-150 draws, 31 passes) are drawn for whole rounds of
+//  DM_VK_MINIVIEW_MAX=<n> (live; 3 with DM_PERF_EXP and no DM_VK_MINIVIEW_EVERY set, else 0): while the frames take nearly the whole period, the view is drawn less often than
+//  that, up to every n-th frame (lo_every), and as before once there is room again.
+//  DM_VK_PROBE_CYCLE (live; default 0; with DM_PERF_EXP and nothing set, on while the small view is already drawn as seldom as DM_VK_MINIVIEW_MAX allows): the 64x64 environment probe and its blur chain (1-1.6 ms of GPU time, 50-150 draws, 31 passes) are drawn for whole rounds of
 //  the cube, then left alone for as many frames and one more, so reflections follow the surroundings up to about half a second late.
 // vka_exec.c exec asks vka_lo_op at every draw, clear and copy: 1 = the record is left out. That happens before anything of it is looked up, so a draw left out costs neither
 // recording nor GPU time; it is not counted as a draw either (DM_VK_CHUNK's parts and the adaptive cut then see what is really recorded). State records, barriers, uniform
@@ -19,6 +21,7 @@ static uint64_t g_pid[LO_TG]; static int g_npid;   // the targets of the frame b
 static lo_ev *g_ev; static int g_rt_new = 1, g_left;   // the event the bound targets belong to (NULL: not followed); targets bound since; 0, or 1 + the part (enum) whose work this is and is left out
 static lo_mini M; static lo_probe P;
 enum { LP_MINI, LP_PROBE, LP_N };
+static struct { double gpu, rec; int n, ng, every; } g_load;   // the frames since the last look at the load; how often the view is drawn now
 static int g_every, g_cycle;                    // the switches as this frame uses them (0: off)
 typedef struct { uint64_t n[3], ng[3], rec[3], draws; double gpu[3]; } lo_sum;   // by kind (LO_K_*): frames, frames with a GPU time, recording ns, GPU ms; draws left out
 static lo_sum T[LP_N], T0[LP_N];                // since the start; at the last statistics line
@@ -97,7 +100,7 @@ void vka_lo_img_write(uint64_t serial, uint64_t mem, uint32_t w, uint32_t h) {  
     // Before this frame's own work into it: a kept picture would be written over with nothing drawn on it after, so this frame draws the part
     if (lo_known(&F, serial) < 0) {
         // (by its storage too: several textures may share one image, and the serial is the first one's)
-        if (serial == M.p.out || (mem && mem == M.p.outmem && w == M.p.out_side && h == w)) {
+        if (serial == M.p.out || (mem && mem == M.p.outmem && w == M.p.out_side && h == M.p.out_h)) {
             static int hits; if (!g_outw && hits < 60 && ++hits == 60) VLOG("%s: a dispatch writes its finished picture before it is drawn (60 frames so far): drawn in such frames", k_name[LP_MINI]);
             g_outw = 1; lo_mini_stop(&M);
         }
@@ -143,7 +146,7 @@ static void frame_end(void) {   // the frame followed so far is whole
         if (M.streak == LO_ARM && !g_said[LP_MINI]) {
             g_said[LP_MINI] = 1;
             VLOG("%s: found: %ux%u beside the main view's %ux%u, %u draws in %u passes into %d targets of its own, finished into %ux%u; drawn every %d frames from now on, its last picture kept between",
-                 k_name[LP_MINI], M.p.side, M.p.side, M.p.main_w, M.p.main_h, M.p.draws, M.p.events, M.p.n, M.p.out_side, M.p.out_side, g_every);
+                 k_name[LP_MINI], M.p.side, M.p.side_h, M.p.main_w, M.p.main_h, M.p.draws, M.p.events, M.p.n, M.p.out_side, M.p.out_h, g_every);
         }
         if (g_timed && kind[LP_MINI] == LO_K_DRAWN) kind[LP_MINI] = LO_K_NONE;
         note_why(LP_MINI, M.why);
@@ -163,22 +166,36 @@ static void frame_end(void) {   // the frame followed so far is whole
         else if (P.moved >= 60) off(LP_PROBE, "its targets or their order keep changing");
     }
     for (int i = 0; i < LP_N; i++) { T[i].n[kind[i]]++; T[i].rec[kind[i]] += rec; g_kind[i][k] = (uint8_t)kind[i]; }
-    g_kf[k] = g_lf + 1;
+    g_kf[k] = g_lf + 1; g_load.rec += (double)rec / 1e6; g_load.n++;
     if (g_lf >= 8) {   // the GPU time of a frame some back, in by now
         uint64_t f = g_lf - 8; unsigned j = (unsigned)(f % 64); double ms = g_kf[j] == f + 1 ? mtl_gpu_ms(f) : -1;
+        if (ms > 0) { g_load.gpu += ms; g_load.ng++; }
         if (ms > 0) for (int i = 0; i < LP_N; i++) { T[i].ng[g_kind[i][j]]++; T[i].gpu[g_kind[i][j]] += ms; }
     }
     if (++g_nstat >= 300) { g_nstat = 0; stats(); }
     g_npid = F.nt; for (int i = 0; i < F.nt; i++) g_pid[i] = F.t[i].id;
 }
+static int by_load(int lo, int hi) {   // how often the small view is drawn from the next frame on (lo_every), looked at every LO_LOAD frames
+    if (g_load.every < lo || g_load.every > (hi > lo ? hi : lo)) g_load.every = lo;
+    if (g_load.n < LO_LOAD) return g_load.every;
+    int64_t vka_floor_period_ns(void);
+    double gpu = g_load.ng ? g_load.gpu / g_load.ng : 0, rec = g_load.rec / g_load.n, per = (double)vka_floor_period_ns() / 1e6;
+    int now = lo_every(g_load.every, lo, hi, gpu, rec, per); static int said;
+    if (now != g_load.every && M.streak >= LO_ARM && said < 40) { said++; VLOG("%s: every %d frames now, not every %d: GPU %.2f ms, recording %.2f ms a frame, period %.2f ms (DM_VK_MINIVIEW_MAX %d)", k_name[LP_MINI], now, g_load.every, gpu, rec, per, hi); }
+    g_load.gpu = g_load.rec = 0; g_load.n = g_load.ng = 0; g_load.every = now;
+    return now;
+}
 void vka_lo_sub_begin(uint64_t f) {   // each submission's start, a parked one's going on too
     g_ev = NULL; g_left = 0; g_rt_new = 1;   // (another queue's targets may be bound)
     if (g_lf && f <= g_lf) return;   // the frame goes on (a lower number: a queue that is behind, its work counted with this frame)
     if (vka_lo_on) frame_end();
-    int exp = VKA_ENV("DM_PERF_EXP", 0) != 0, every = VKA_ENV("DM_VK_MINIVIEW_EVERY", exp ? 2 : 0), cycle = VKA_ENV("DM_VK_PROBE_CYCLE", 0) != 0;
+    int exp = VKA_ENV("DM_PERF_EXP", 0) != 0, set = VKA_ENV("DM_VK_MINIVIEW_EVERY", -1), every = set >= 0 ? set : exp ? 2 : 0, most = VKA_ENV("DM_VK_MINIVIEW_MAX", set < 0 && exp ? 3 : 0), pc = VKA_ENV("DM_VK_PROBE_CYCLE", -1), cycle = pc > 0;
     every = every < 2 ? 0 : every > 4 ? 4 : every;   // (a target not drawn for more than four frames counts as new to the draws' asynchronous pipelines: vka_draw.c pass_redrawn)
+    most = most > 4 ? 4 : most;
+    if (every) every = by_load(every, most); else memset(&g_load, 0, sizeof g_load);
+    if (pc < 0 && exp && every && most > 2 && every >= most) cycle = 1;   // (by the load too: the view already drawn as seldom as it may be)
     if (!every) g_dead[LP_MINI] = 0;   // (turned off by hand: asked for again later, it tries again)
-    if (!cycle) g_dead[LP_PROBE] = 0;
+    if (!cycle && !pc) g_dead[LP_PROBE] = 0;
     if (g_dead[LP_MINI]) every = 0;
     if (g_dead[LP_PROBE]) cycle = 0;
     if (every && !g_every) { memset(&M, 0, sizeof M); memset(&T[LP_MINI], 0, sizeof T[0]); memset(&T0[LP_MINI], 0, sizeof T0[0]); }

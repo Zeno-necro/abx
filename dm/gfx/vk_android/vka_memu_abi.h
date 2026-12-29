@@ -9,6 +9,8 @@
 // Each emulated draw of a batch has a record of VKA_MEMU_REC_WORDS words in the batch's records buffer (host-visible scratch). The replay fills the "in" words
 // (and copies an indirect draw's {count, first} into COUNT / FIRST on the GPU), the setup pass and the distribution pass fill the "out" words; the record's
 // dispatch and draw words are the arguments of the draw's vkCmdDispatchIndirect and vkCmdDraw[Indexed]Indirect.
+// Both dispatches start at a multiple of four words: Turnip on an Adreno 740 reads group counts straight from an address aligned to 16 bytes, and for any other it waits
+// for the GPU to be idle, copies them, clears its caches and waits again, for every dispatch (Mesa tu_cmd_buffer.cc tu_dispatch).
 // The arena (one device-local buffer per submission, vka_memu.c) holds every draw's task payloads, task mesh-workgroup counts (then their offsets), vertices and
 // primitives; its words are handed out by the counter in the arena's control buffer (word 0; word 1 the most ever asked, for the host to grow the arena).
 //
@@ -21,8 +23,8 @@
 
 #define VKA_MEMU_REC_WORDS 32
 #define VKA_MEMU_R_TASK_X 0       // out: the task dispatch {x, y, z} (words 0-2)
-#define VKA_MEMU_R_MESH_X 3       // out: the mesh dispatch {x, y, z} (words 3-5)
-#define VKA_MEMU_R_DRAW 6         // out: the draw, indexed {indexCount, instanceCount, firstIndex, vertexOffset, firstInstance}, else {vertexCount, instanceCount, firstVertex, firstInstance}
+#define VKA_MEMU_R_DRAW 3         // out: the draw, indexed {indexCount, instanceCount, firstIndex, vertexOffset, firstInstance}, else {vertexCount, instanceCount, firstVertex, firstInstance}
+#define VKA_MEMU_R_MESH_X 8       // out: the mesh dispatch {x, y, z} (words 8-10)
 #define VKA_MEMU_R_COUNT 11       // in: task workgroups, or mesh workgroups without a task (the direct count, or word 0 of the indirect record)
 #define VKA_MEMU_R_FIRST 12       // in: the first workgroup (the direct draw's, or word 1 of the indirect record)
 #define VKA_MEMU_R_FLAGS 13       // in: VKA_MEMU_F_*

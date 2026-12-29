@@ -495,8 +495,12 @@ DM_VK_BISECT	developer	Diagnostics			text			both
 DM_VK_CAPTURE	internal	Diagnostics			text			both						Mac or iOS only	
 DM_VK_CHUNK	developer	Graphics			text			both							
 DM_VK_CHUNK_ADAPT	developer	Graphics			text			both							
+DM_VK_CHUNK_AHEAD_US	developer	Graphics			text			both							
+DM_VK_CHUNK_GROW	developer	Graphics			text			both							
 DM_VK_CHUNK_MIN	developer	Graphics			text			both							
 DM_VK_CHUNK_PASS	developer	Graphics			text			both							
+DM_VK_CHUNK_PASS_US	developer	Graphics			text			both							
+DM_VK_CHUNK_US	developer	Graphics			text			both							
 DM_VK_CLASSIC_RP	advanced	Performance	Classic render passes		toggle			game		Game settings > Classic render passes					
 DM_VK_COALESCE_PCT	developer	Graphics			text			both							
 DM_VK_CORE_CENSUS	developer	Diagnostics			text			both							
@@ -616,6 +620,7 @@ DM_VK_IND_PEEK_LINES	developer	Diagnostics			text			both
 DM_VK_INSTANCE	advanced	Performance	Instanced draws		toggle			game		Game settings > Instanced draws					
 DM_VK_INSTANCE_FAST	developer	Diagnostics			text			both							
 DM_VK_KEEP_DESC	developer	Performance			text			both							
+DM_VK_KGSL_FILTER	developer	Graphics			text			both							
 DM_VK_LAYER	advanced	Graphics	Shaders while playing		toggle			game		Game settings > Shaders while playing					
 DM_VK_LAYER_DIR	internal	Graphics			text			both						set by the launcher	
 DM_VK_LAYER_DROP	developer	Graphics			text			both							
@@ -651,7 +656,8 @@ DM_VK_MESH_PREPASS_DEPTH	developer	Graphics			text			both
 DM_VK_MESH_PREPASS_SIDE	developer	Graphics			text			both							
 DM_VK_MESH_PREPASS_SKIP	friendly	Graphics	Mesh prepass workaround	the picture shows spikes or flicker on models (it is a workaround for Qualcomm's driver)	toggle	Off=0;On=1	On with Qualcomm's driver when its mesh shaders are on, else off	both							
 DM_VK_MESH_SKIP	developer	Diagnostics			text			both							
-DM_VK_MINIVIEW_EVERY	advanced	Performance	Small second view less often	the game drops frames while a small second view of the course is on screen	choice	Every frame=0;Every 2nd frame=2;Every 3rd frame=3	Every frame (every 2nd with Experimental performance on)	both	Experimental: not tried on a phone. The small view moves less smoothly than the rest of the picture.				slow;fps;lag		
+DM_VK_MINIVIEW_EVERY	advanced	Performance	Small second view less often	the game drops frames while a small second view of the course is on screen	choice	Every frame=0;Every 2nd frame=2;Every 3rd frame=3	Every frame (every 2nd or 3rd with Experimental performance on)	both	The small view moves less smoothly than the rest of the picture.				slow;fps;lag		
+DM_VK_MINIVIEW_MAX	developer	Graphics			text			both							
 DM_VK_NANSCAN	developer	Diagnostics			text			both							
 DM_VK_NANSCAN_BIG	developer	Diagnostics			text			both							
 DM_VK_NANSCAN_DRAWS	developer	Diagnostics			text			both							
@@ -718,7 +724,7 @@ DM_VK_PREWARM_SEED	developer	Graphics			text			both
 DM_VK_PREWARM_WHY	developer	Diagnostics			text			both							
 DM_VK_PRIME	developer	Graphics			text			both							
 DM_VK_PRIME_AUTO	advanced	Performance	Share the fastest core	single frames take long (needs DM_VK_PRIME=1, which Experimental performance sets)	toggle	Off=0;On=1	Off (On with Experimental performance on)	both	Experimental: not tried on a phone. It turns itself off when it does not help.				slow;fps;lag		
-DM_VK_PROBE_CYCLE	advanced	Performance	Reflections updated less often	the graphics chip is the limit (it saves little)	toggle	Off=0;On=1	Off (also with Experimental performance on)	both	Experimental: not tried on a phone. Reflections can lag behind by up to half a second.				slow;fps;lag		
+DM_VK_PROBE_CYCLE	advanced	Performance	Reflections updated less often	the graphics chip is the limit (it saves little)	toggle	Off=0;On=1	Off (on when needed with Experimental performance)	both	Experimental: not tried on a phone. Reflections can lag behind by up to half a second.				slow;fps;lag		
 DM_VK_PROF	developer	Diagnostics			text			both							
 DM_VK_PRUNE_FUTILE	developer	Graphics			text			both							
 DM_VK_PRUNE_MS	developer	Graphics			text		3 ms a frame; none while the system stalls on memory	both							
