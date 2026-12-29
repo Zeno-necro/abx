@@ -591,6 +591,11 @@ $(B)/t_android_viewmemo: t_android_viewmemo.c $(VKA)/vka_viewmemo.h | $(B)
 run: $(B)/t_android_keepdesc
 $(B)/t_android_keepdesc: t_android_keepdesc.c $(VKA)/vka_keepdesc.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_keepdesc.c
+# What a draw's shader stages keep from the draw before: records, facts about their textures, descriptor blocks, the push's comparison (vka_stagememo.h; vka_draw.c "The stage
+# memo", DM_VK_STAGE_MEMO), over the real binding walk (vka_bind.c), against doing all of it at every draw, and each condition left out in turn
+run: $(B)/t_android_stagememo
+$(B)/t_android_stagememo: t_android_stagememo.c $(VKA)/vka_stagememo.h $(VKA)/vka_bind.c $(VKA)/vka_bind.h ../../gfx/nvn/dmsh_abi_vk.h ../../gfx/nvn/dmsh_abi.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_stagememo.c $(VKA)/vka_bind.c
 # The replay and encoder threads' priority (vka_nice.h; DM_VK_REPLAY_NICE, DM_VK_ENC_NICE)
 run: $(B)/t_android_nice
 $(B)/t_android_nice: t_android_nice.c $(VKA)/vka_nice.h | $(B)
@@ -689,7 +694,7 @@ run: $(B)/t_lsfg_order
 $(B)/t_lsfg_order: t_lsfg_order.c $(VKA)/lsfg/lsfg_order.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_lsfg_order.c
 # The host tests above that build on Linux with clang alone and need no game (.github/workflows/build-apk.yml runs them for every APK; tests.yml runs all of them on macOS)
-LINUX_APK_T = t_android_gputag t_android_relay t_android_chunkadapt t_android_presentwait t_android_viewmemo t_android_keepdesc t_android_nice t_android_lessoften t_android_prime t_guest_bg t_android_fbrule t_android_fgroom t_android_imspare t_dirty_hint t_lsfg_pacer t_lsfg_order t_mkw_detail t_mkw_speed
+LINUX_APK_T = t_android_gputag t_android_relay t_android_chunkadapt t_android_presentwait t_android_viewmemo t_android_keepdesc t_android_stagememo t_android_nice t_android_lessoften t_android_prime t_guest_bg t_android_fbrule t_android_fgroom t_android_imspare t_dirty_hint t_lsfg_pacer t_lsfg_order t_mkw_detail t_mkw_speed
 .PHONY: apk-host-tests
 apk-host-tests: $(addprefix $(B)/,$(LINUX_APK_T))
 	for t in $(LINUX_APK_T); do $(B)/$$t || exit 1; done
