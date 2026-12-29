@@ -251,7 +251,7 @@ static int run(int d, int steps, int *where) {   // the first step that went wro
         case 10: { int st = pick(NST); B.img[st][pick(NSLOT)] = handle(); ST[st] = ++stamps; break; }
         case 11: case 12: { int i = 1 + pick(NID - 1); T[i].im = pick(NIM); T[i].cls = pick(3) ? 0 : pick(3); T[i].made = pick(4) != 0; atomic_fetch_add(&TV[i], 1); reg++; break; }   // registered again
         case 13: S[1 + pick(NSID - 1)] = (uint32_t)pick(40) + 60; reg++; break;
-        case 14: IH[pick(NIM)] = ++hnds; tgen++; break;                                  // swapped in place, or gone and another in its place
+        case 14: { int im = pick(NIM); IH[im] = ++hnds; tgen++; if (!pick(3)) for (int i = 1; i < NID; i++) if (T[i].im == im) T[i].made = 0; break; }   // swapped in place, or gone: made again when next used
         case 15: case 16: new_pass(); break;
         case 17: frame++; break;
         case 18: fence++; break;

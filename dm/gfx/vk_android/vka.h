@@ -455,6 +455,11 @@ int vka_tex_id_in_pass_rec(int id, uint8_t dim);
 typedef struct { int id; uint32_t ver, tgen, pass; uint8_t dim, made, inp; } vka_trun;   // DM_VK_TEX_RUN: a place in the draws' walk and what its texture answered last
 int vka_tex_run_pending(vka_trun *e, int id, uint8_t dim);   // vka_tex_id_pending_rec / vka_tex_id_in_pass_rec, answered from e while nothing they stand on moved (e NULL: asked)
 int vka_tex_run_in_pass(vka_trun *e, int id, uint8_t dim);
+const _Atomic uint32_t *vka_tex_gens(uint32_t *reg, uint32_t *tgen);   // DM_VK_STAGE_MEMO (vka_stagememo.h): the count of all registrations, the view memo's generation, and each ID's registrations
+uint32_t vka_tex_pass(void);                      // the open pass's number: a new one for each set of attachments (vka_tex_feedback)
+int vka_tex_im_in_pass(const void *im);           // vka_tex_id_in_pass, of an image
+const void *vka_tex_look(int id, uint8_t dim);    // the image texture ID id has (its vka_img, only to be compared), NULL = none, or one the draw has to ask about itself
+extern uint32_t vka_rt_ser;                       // raised whenever the render targets the recording has set may be others (vka_exec.c S.rt; vka_draw.c rt_open)
 int vka_tex_id_target(int id);                      // the NVN target texture ID id stands for (its view's), -1 = not registered
 int vka_tex_id_can_cube(int id);                    // 1 when texture ID id's image (or registration) can form a Vulkan cube / cube-array view
 int vka_tex_id_buffer(int id, uint64_t *addr, uint32_t *elems, int *format);   // a buffer texture: its storage's guest address, elements and NVN format; 0 = not one

@@ -31,7 +31,9 @@ jobs:
       - run: python -m pip install -q lz4 "capstone>=5,<6" fonttools
       # The replay's and the frame generation's pure parts, and the dirty-page tracker, compiled with clang and its sanitizers (dm/host/tests/Makefile LINUX_APK_T): seconds
       - name: Host tests of frame generation, GPU times, the view memo and the dirty-page tracker
-        run: make -C dm/host/tests apk-host-tests fileback
+        run: |
+          make -C dm/host/tests apk-host-tests fileback > host-tests.log 2>&1 || { tail -80 host-tests.log; sh scripts/ci_annotate.sh 'host tests' host-tests.log error 'error:|FAIL|ERROR: |runtime error|Error [0-9]'; exit 1; }
+          tail -60 host-tests.log
       - name: Tool and launcher tests
         run: |
           mkdir -p logs

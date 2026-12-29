@@ -241,6 +241,7 @@ void vka_tex_alias_stats(char *b, size_t n) {
              by[0][0] / 1e6, cnt[0], by[0][1] / 1e6, by[1][0] / 1e6, cnt[1], by[1][1] / 1e6, by[2][0] / 1e6, cnt[2], by[2][1] / 1e6, gw / 1e6);
 }
 static _Atomic uint32_t g_tgen, *g_tver, *g_sver;   // the recording thread's view memo: see unref_locked
+static _Atomic uint32_t g_tregn;                    // raised after each registration of a texture or sampler ID is in place (vka_tex_gens)
 static _Atomic uint8_t *g_tisbuf;                   // per texture ID: registered as a buffer texture (vka_tex_id_is_buffer)
 static smap_ent *map_get(uint64_t s) { return vksm_get(&g_smap, s); }
 static void map_put(uint64_t s, vka_img *im) { vksm_put(&g_smap, s, im); }   // (no memory for a new key: the texture has no entry, so its next lookup makes its image again; the old image goes when its refs do)
@@ -3165,10 +3166,11 @@ static void treg(int id, const tex_t *t, const view_t *v, int img) {
     ridx_move(id, g_treg[id].t.serial, t->serial);   // (the reverse index, DM_VK_REDIRTY_INDEX: before the registration is overwritten)
     treg_ent *e = &g_treg[id]; e->t = *t; e->has_v = v != NULL; if (v) e->v = *v; e->img = (uint8_t)img; e->pgen = nvn_pool_live(t->pool, NULL, NULL);
     dirty(&g_tdirty, &g_ntd, &g_tdcap, &g_tdflag, 1 << 20, id);
-    if (!g_tver) g_tver = calloc(1 << 20, sizeof *g_tver);
-    if (g_tver) atomic_fetch_add_explicit(&g_tver[id], 1, memory_order_release);
     if (!g_tisbuf) g_tisbuf = calloc(1 << 20, 1);
     if (g_tisbuf) atomic_store_explicit(&g_tisbuf[id], (v && v->set_target ? v->target : t->d.target) == NVN_TEXTURE_TARGET_BUFFER, memory_order_release);
+    if (!g_tver) g_tver = calloc(1 << 20, sizeof *g_tver);
+    if (g_tver) atomic_fetch_add_explicit(&g_tver[id], 1, memory_order_release);   // (after everything it says something new about)
+    atomic_fetch_add_explicit(&g_tregn, 1, memory_order_release);
     pthread_mutex_unlock(&g_tmu);
 }
 int vka_tex_id_is_buffer(int id) {   // (no lock: the draw path asks it for every texture binding)
@@ -3193,6 +3195,7 @@ void mtl_reg_samp(int id, const samp_par *p) {
     g_sreg[id] = *p; dirty(&g_sdirty, &g_nsd, &g_sdcap, &g_sdflag, 4096 * 4, id);
     if (!g_sver) g_sver = calloc(4096 * 4, sizeof *g_sver);
     if (g_sver) atomic_fetch_add_explicit(&g_sver[id], 1, memory_order_release);
+    atomic_fetch_add_explicit(&g_tregn, 1, memory_order_release);
     pthread_mutex_unlock(&g_tmu);
 }
 void mtl_set_tex_pool_n(int n) { (void)n; }
@@ -3575,6 +3578,29 @@ int vka_tex_keep_holds(int id, uint8_t dim, VkImageView v, uint32_t tver, uint32
         return !in_fb(m->im) && !(m->st == VKVM_AGAIN && memo_reval() == 2);   // (DM_VK_MEMO_REVAL=2: its comparison comes first)
     }
     return 0;
+}
+// What the stage memo (vka_draw.c stage_facts, DM_VK_STAGE_MEMO) keeps its answers by. vka_tex_gens: how many registrations there were so far and the view memo's generation, read
+// before anything else is asked, and each ID's own count of registrations (NULL: nothing may be kept). vka_tex_pass: the open pass's number (g_fb_serial: its targets).
+// vka_tex_look: the image ID id has now, whatever numeric class it was last viewed in; NULL = none yet, refused, a buffer texture or a stand-in image, which the draw asks
+// itself. An image never becomes a stand-in after its creation, so the answer holds while the ID's count and the generation stand
+const _Atomic uint32_t *vka_tex_gens(uint32_t *reg, uint32_t *tgen) {
+    *reg = atomic_load_explicit(&g_tregn, memory_order_acquire); *tgen = atomic_load_explicit(&g_tgen, memory_order_acquire);
+    return VKA_ENV("DM_VK_TEX_MEMO", 1) ? g_tver : NULL;
+}
+uint32_t vka_tex_pass(void) { return g_fb_serial; }
+int vka_tex_im_in_pass(const void *im) { return in_fb(im) ? (((const vka_img *)im)->f.kind >= 3 ? 2 : 1) : 0; }
+const void *vka_tex_look(int id, uint8_t dim) {
+    if (id <= 0 || id >= (1 << 20) || !g_tver || vka_tex_id_is_buffer(id)) return NULL;
+    static const uint8_t cls[3] = {0, DMSH_VK_DIM_UINT, DMSH_VK_DIM_SINT};
+    for (int c = 0; c < (dim & (DMSH_VK_DIM_UINT | DMSH_VK_DIM_SINT) ? 1 : 3); c++) {
+        uint8_t x = dim | cls[c]; vmemo *w = vkvm_set(g_vm, id, x);
+        for (int k = 0; k < 2; k++) if (vm_live(&w[k], id, x) && w[k].im) return w[k].im->stand ? NULL : w[k].im;
+    }
+    pthread_mutex_lock(&g_tmu);
+    const smap_ent *e = id < g_ntreg && g_treg[id].t.serial ? map_get(g_treg[id].t.serial) : NULL;
+    const vka_img *im = e && e->im && !e->im->stand ? e->im : NULL;
+    pthread_mutex_unlock(&g_tmu);
+    return im;
 }
 int vka_tex_id_pending_rec(int id, uint8_t dim) {   // 0 at once when the memo holds the ID (its image was made)
     if (id > 0 && id < (1 << 20) && VKA_ENV("DM_VK_TEX_MEMO", 1) && vm_find(id, dim)) return 0;
