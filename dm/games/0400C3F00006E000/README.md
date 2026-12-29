@@ -308,6 +308,7 @@ In the order they block. Line numbers are those of `dm/gfx/vk_android/vka_tex.c`
 
 ## Found on this game
 
+- [The command encoder keeps a core the game's threads queue for](../../../docs/reference/frame-rate.md#the-command-encoder-keeps-a-core-the-games-threads-queue-for-android-experimental-switch) (Android): 10.7-15 ms a frame on a core for 5 ms of calls on an AYN Thor, while the main thread waited 3.7 ms for one.
 - [The recording waits for a core the system took](../../../docs/reference/frame-rate.md#the-recording-waits-for-a-core-the-system-took-android-experimental-switch) (Android): single frames of up to 348 ms in a race with 14 ms of CPU in them on an AYN Thor.
 - [Every draw worked out again what it shares with the draw before](../../../docs/reference/frame-rate.md#every-draw-worked-out-again-what-it-shares-with-the-draw-before-android-experimental-switch) (Android): 2,700 draws at 3.5-4.1 us each on an AYN Thor, most of it the same bindings asked again.
 - [A cold pipeline cache compiled beside the first races](../../../docs/reference/rendering.md#a-cold-pipeline-cache-compiled-beside-the-first-races-android) (Android): after a change of the GPU driver 1,208 of the list's 3,429 pipelines in the first 4,500 frames, 233,926 draws skipped; the first submission now waits until the list is made.

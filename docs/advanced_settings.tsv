@@ -505,6 +505,7 @@ DM_VK_CHUNK_PASS_US	developer	Graphics			text			both
 DM_VK_CHUNK_US	developer	Graphics			text			both							
 DM_VK_CLASSIC_RP	advanced	Performance	Classic render passes		toggle			game		Game settings > Classic render passes					
 DM_VK_COALESCE_PCT	developer	Graphics			text			both							
+DM_VK_COMPLETE_NICE	developer	Performance			text			both							
 DM_VK_CORE_CENSUS	developer	Diagnostics			text			both							
 DM_VK_CS_ASYNC	developer	Graphics			text			both							
 DM_VK_CS_SHARED_OVER	developer	Diagnostics			text			both							
@@ -535,6 +536,7 @@ DM_VK_EAGER_TEX	developer	Diagnostics			text			both
 DM_VK_ENC	developer	Graphics			text			both							
 DM_VK_ENC_BATCH	developer	Graphics			text			both							
 DM_VK_ENC_COMMIT	developer	Graphics			text			both							
+DM_VK_ENC_NAP	developer	Performance			text			both							
 DM_VK_ENC_NICE	developer	Performance			text			both							
 DM_VK_ENC_SPIN	developer	Performance			text			both							
 DM_VK_ENC_TAIL	developer	Graphics			text			both							
