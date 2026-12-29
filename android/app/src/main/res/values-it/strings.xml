@@ -1374,4 +1374,14 @@
     <string name="game_fast_fp16_shader_math">Calcolo shader FP16 veloce</string>
     <string name="game_fp16_on_turnip_faster">Mezza precisione a 16 bit su Turnip: calcolo shader più veloce, meno calore</string>
     <string name="game_fp16_default_precision">Precisione predefinita</string>
+    <string name="game_shaders_title">Preparazione degli shader</string>
+    <string name="game_shaders_count">%1$s di %2$s</string>
+    <string name="game_shaders_seconds_left">Circa %1$d s rimanenti</string>
+    <string name="game_shaders_minutes_left">Circa %1$d min rimanenti</string>
+    <string name="game_shaders_almost_done">Quasi finito</string>
+    <string name="game_shaders_time_unknown">Calcolo del tempo rimanente…</string>
+    <string name="game_shaders_starting">Avvio del gioco…</string>
+    <string name="game_shaders_note">Gli shader di cui questo gioco ha già avuto bisogno vengono creati ora, così non lo rallentano mentre giochi. Ci vuole così tanto solo la prima volta e dopo un cambio del driver GPU.</string>
+    <string name="game_shaders_skip_note">Salta avvia subito il gioco; il resto viene creato mentre giochi.</string>
+    <string name="game_stopping">Arresto del gioco…</string>
 </resources>

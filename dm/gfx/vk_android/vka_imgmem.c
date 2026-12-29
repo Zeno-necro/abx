@@ -50,7 +50,8 @@ static uint64_t spare_room(uint32_t type) {   // the most free bytes in one bloc
     return m;
 }
 static void *spare_main(void *a) {
-    (void)a; pthread_setname_np(pthread_self(), "vk-imgspare"); setpriority(PRIO_PROCESS, 0, 5);   // (it inherits its creator's nice otherwise, the replay's)
+    (void)a; pthread_setname_np(pthread_self(), "vk-imgspare"); vka_fp_host("vk-imgspare");
+    setpriority(PRIO_PROCESS, 0, 5); vka_compiler_place(0);   // (it inherits its creator's nice and cores otherwise: the replay's, so a block was zeroed on the core that records the frame)
     pthread_mutex_lock(&g_imu);
     for (;;) {
         while (!SP.want) pthread_cond_wait(&g_spcv, &g_imu);

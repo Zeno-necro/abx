@@ -308,6 +308,9 @@ In the order they block. Line numbers are those of `dm/gfx/vk_android/vka_tex.c`
 
 ## Found on this game
 
+- [A cold pipeline cache compiled beside the first races](../../../docs/reference/rendering.md#a-cold-pipeline-cache-compiled-beside-the-first-races-android) (Android): after a change of the GPU driver 1,208 of the list's 3,429 pipelines in the first 4,500 frames, 233,926 draws skipped; the first submission now waits until the list is made.
+- [A stop right after a race lost the shaders it made](../../../docs/reference/memory.md#a-stop-right-after-a-race-lost-the-shaders-it-made-android) (Android): Stop saves them first.
+- [A warm start wrote back the pipeline cache it had just read](../../../docs/reference/memory.md#a-warm-start-wrote-back-the-pipeline-cache-it-had-just-read-android) (Android): 124 MB in 1.4 s beside the title on a Galaxy S10.
 - [A second live view of the scene costs a third of a frame](../../../docs/reference/rendering.md#a-second-live-view-of-the-scene-costs-a-third-of-a-frame-android) (Android): the round live map in the corner, 1,100 of 2,700 draws; it can be left out, or drawn every second to fourth frame.
 - [A same-core handoff waits without a timer per handoff](../../../docs/reference/threads.md#a-same-core-handoff-waits-without-a-timer-per-handoff) (Android): same-core wake handoffs no longer poll a 50 us timer per handoff (upstream #2872, Catherine: Full Body); ported to this fork, not checked on this game.
 - [A Vulkan 1.1 loader on Android 12 (the replay needs Vulkan 1.3)](../../../docs/reference/rendering.md#a-vulkan-11-loader-on-android-12-the-replay-needs-vulkan-13): Android 12's 1.1 loader behind Turnip rejected the replay (`Vulkan instance 1.1: the replay needs 1.3`), leaving pools unplaced and a black screen with sound; the replay now takes the promoted-extension compatibility path (fixed in code, phone check pending).

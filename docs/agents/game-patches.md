@@ -123,7 +123,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 | [Kirby and the Forgotten Land - Nintendo Switch 2 Edition](#kirby-and-the-forgotten-land---nintendo-switch-2-edition) | 5 | 0 | 0 | 0 | 0 | `build` → `game` |
 | [Luigi's Mansion 3](#luigis-mansion-3) | 0 | 0 | 0 | 0 | 1 | `build` → `engine` |
 | [Mario + Rabbids® Sparks of Hope](#mario--rabbids-sparks-of-hope) | 1 | 0 | 0 | 0 | 0 | `build` → `game` |
-| [Mario Kart World](#mario-kart-world) | 0 | 5 | 0 | 0 | 1 | `build` → `game` ×2 |
+| [Mario Kart World](#mario-kart-world) | 0 | 5 | 0 | 0 | 2 | `build` → `game` ×2 |
 | [Mario Tennis Fever](#mario-tennis-fever) | 0 | 9 | 0 | 0 | 3 | `build` → `game` ×4 |
 | [Metroid Dread](#metroid-dread) | 0 | 0 | 1 | 0 | 0 | `build` → unreviewed |
 | [Monster Hunter Rise](#monster-hunter-rise) | 0 | 0 | 0 | 0 | 1 | `build` → `engine` |
@@ -443,6 +443,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
   - gate 16417 at `+0x1805f18`: nn::ui2d text setup, before its bl to the same getter; x0 pointed at a scaled copy, pane in x21
   - gate 24609 at `+0x17f5088`: view-projection product made on the CPU, after ldp q0,q4,[x21,#0x10]; q0 (x row) or q4 (y row) scaled
   - host [mkw_wide.c:33](../../dm/host/android/mkw_wide.c#L33): build check
+  - host [mkw_speed.h:24](../../dm/host/mkw_speed.h#L24): build check
 
 ### Mario Tennis Fever
 

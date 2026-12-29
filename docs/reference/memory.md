@@ -719,6 +719,22 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Then (2026-11-08):** "the save that is due" still waited for the 20 s interval, so a slow pipeline made in the last seconds of a run was lost (compute pipeline `3d0d6d61bb9076e7`, 3.1 s, made 5 s after the last save of a stopped run and again 2.3 s in the next): a pipeline of over 1 s now asks for a save due 3 s after the last one (`DM_VK_PCACHE_SAVE_SLOW_S`; [a first start compiled a whole scene's pipelines in one frame](rendering.md#a-first-start-compiled-a-whole-scenes-pipelines-in-one-frame-on-the-vulkan-replay)).
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) on the Honor PNM-N49.
 
+### A stop right after a race lost the shaders it made (Android)
+
+- **Symptom:** (Android) each start makes the same pipelines again (`made in the background`, `draws skipped waiting`), although the runs before played the same courses. Their logs end with `stopped by the user`, and the last `pipeline cache: … bytes written` line is minutes older: 631 pipelines in the file of a run that had made 1,208.
+- **Cause:** the saves in play wait: for a quiet moment without new pipelines, and for the end of a race (`DM_VK_PCACHE_LOAD_HOLD`, up to 600 s with the RAM saver), because a save holds the driver's cache lock and cost frames of 134-293 ms. The in-game panel's Stop ended the process at once, with everything made since the last save.
+- **Fix:** general, in the launcher (`GameActivity.stopGame`). Stop has the host suspend the game first (`nxhost_lifecycle(1)`, as on the way to the background), which saves the cache and the list (`mtl_drain`), and then ends the process; a cover says "Stopping the game…" meanwhile, and after 8 s the process ends without it. The boot hold saves every 30 s for the same reason. After Alpine Native (build 504, GPL-3.0-or-later).
+- **Check:** `dm/tools/tests/test_android_preparescreen.py` (the order of the suspend and the end). **Open:** not run on a phone yet; a process Android ends in play still loses what was not saved.
+- **Found on:** [Mario Kart World](../../dm/games/0400C3F00006E000/README.md#found-on-this-game) on an AYN Thor (0.3.8, 2026-12-25).
+
+### A warm start wrote back the pipeline cache it had just read (Android)
+
+- **Symptom:** (Android, Turnip) a few seconds into a start with a full cache, a save of the size just read: `pipeline cache …: 124385493 bytes read`, then `pipeline cache: 124385493 bytes written … (2136 pipelines made this run) … 1402 ms`, beside the title or the first scene.
+- **Cause:** the save goes by the number of pipelines made this run, and one made out of the cache file counts. The driver wrote the whole cache out again under its lock, with nothing new in it.
+- **Fix:** Turnip only (`vka_pso.c` `save_now`, `g_pc_file_n`): a save is left out while the driver's cache has the size of the file it was read from (when that is stamped with the played library) or was last written as. Mesa's cache only grows (an object is added under its key and stays), so the same size is the same content; what another driver's data does at an unchanged size is not known. `DM_VK_PCACHE_SAME=1` writes it all the same.
+- **Check:** the log line `pipeline cache: N bytes as in its file, not written again`. **Open:** not run on a phone yet.
+- **Found on:** [Mario Kart World](../../dm/games/0400C3F00006E000/README.md#found-on-this-game) on a Galaxy S10 (Adreno 640, Turnip, 0.3.8, 2026-12-25).
+
 ### A shader library update that threw the pipeline cache away (Android)
 
 - **Symptom:** the first start after an app or shader update sits on a black loading screen for minutes, every pipeline logged as made again (some 3.3 s each on Qualcomm's driver, 3-4 s on Turnip), although few or none of the game's shaders changed. The log's cache line: `[vk] pipeline cache …/vk_pipelines.bin (2923527 bytes) is of another shader library: started empty (its shaders would all be loaded; the next save replaces it)`. Every release changes the library's version, so every player met it after every update.

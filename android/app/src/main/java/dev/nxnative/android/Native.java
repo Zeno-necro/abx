@@ -178,4 +178,9 @@ final class Native {
     static native int ndsrStatus();
     /** The skipped-work warning (vka_exec.c nxhost_skip_status): "<percent> <causes>" once the replay skipped a large share of the game's draws for causes of the GPU driver or for shaders missing from the pack, "" before or when it is off; SkipNotice reads it */
     static native String skipStatus();
+    /** The shader preparation (vka_pso.c nxhost_pso_prepare_status, "The boot hold"): "<done> <total> <seconds left or -1>" while the game's first submission waits for its pipelines,
+     *  "" before it or while it may be over in a moment, "-" once it is over or when this run has none; PrepareScreen reads it */
+    static native String prepareStatus();
+    /** The player's Skip on that screen: the game goes on, the rest is made beside it */
+    static native void prepareSkip();
 }

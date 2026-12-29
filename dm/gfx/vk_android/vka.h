@@ -135,6 +135,18 @@ int vka_init(void);   // 1 = the device is up (idempotent, any thread); 0 = no V
 uint64_t vka_fp_host(const char *who);
 static inline void vka_fp_back(uint64_t was) { vka_fp_leave(was); }
 int vka_fp_guest(void);
+// Threads that call the driver's shader compiler (vka_pso.c: the prewarm, the asynchronous and optimizer threads, a waited compute compile, the boot hold). vka_compiler_thread starts
+// one with the stack of a process's main thread, VKA_COMPILER_STACK: Android's default for a pthread is about 1 MiB, and a compiler that recurses over a long chain of dependent
+// instructions can need more (Qualcomm's v863.1 ran over it in Pokémon Pokopia's compute pipelines; after Alpine Native, GPL: NOTICE.md). Only the pages the stack grows into are
+// used; a stack the system refuses: the default one. vka_compiler_place (vka_pso.c): the calling thread's cores, all: 1 in the boot hold, 0 beside the game
+enum { VKA_COMPILER_STACK = 8 << 20 };
+static inline int vka_compiler_thread(pthread_t *th, void *(*fn)(void *), void *arg) {
+    pthread_attr_t a; int r = -1;
+    if (!pthread_attr_init(&a)) { if (!pthread_attr_setstacksize(&a, VKA_COMPILER_STACK)) r = pthread_create(th, &a, fn, arg); pthread_attr_destroy(&a); }
+    return r ? pthread_create(th, NULL, fn, arg) : 0;
+}
+void vka_compiler_place(int all);
+void vka_pso_prepare(void);   // the boot hold (vka_pso.c, DM_VK_PREPARE): mtl_prepare, before the game's first submission
 int vka_ok(void);
 uint32_t vka_mem_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags avoid);
 VkResult vka_submit(VkCommandBuffer cb, uint64_t signal, uint32_t nwait, const VkSemaphore *wait, const uint64_t *wait_vals, const VkPipelineStageFlags *stages, VkSemaphore bin_signal);
@@ -393,6 +405,7 @@ void vka_tex_prep_parts(char *b, size_t n, double frames);   // the pace log's `
 void vka_tex_uploads(VkCommandBuffer cb);
 VkDescriptorSet vka_bindless_set(void);
 VkDescriptorSetLayout vka_bindless_layout(void);
+void vka_bindless_up(void);   // the pools' tables made, once: before any pipeline layout (any thread)
 void vka_barrier_at(VkCommandBuffer cb, const char *file, int line);   // a full memory barrier (the replay orders every transfer op after the previous one)
 void vka_xp_ts(VkCommandBuffer cb, int site);   // DM_VK_XP_TS experiment (vka_tex.c)
 #define vka_barrier(cb) vka_barrier_at(cb, __FILE_NAME__, __LINE__)   // the site names the step that ends there in DM_VK_GPUPROF's report (vka_gprof.c)

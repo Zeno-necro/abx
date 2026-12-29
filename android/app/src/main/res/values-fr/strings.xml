@@ -1374,4 +1374,14 @@
     <string name="game_fast_fp16_shader_math">Calcul de shaders FP16 rapide</string>
     <string name="game_fp16_on_turnip_faster">Demi-précision 16 bits sur Turnip : shaders plus rapides, moins de chaleur</string>
     <string name="game_fp16_default_precision">Précision par défaut</string>
+    <string name="game_shaders_title">Préparation des shaders</string>
+    <string name="game_shaders_count">%1$s sur %2$s</string>
+    <string name="game_shaders_seconds_left">Environ %1$d s restantes</string>
+    <string name="game_shaders_minutes_left">Environ %1$d min restantes</string>
+    <string name="game_shaders_almost_done">Presque terminé</string>
+    <string name="game_shaders_time_unknown">Calcul du temps restant…</string>
+    <string name="game_shaders_starting">Démarrage du jeu…</string>
+    <string name="game_shaders_note">Les shaders dont ce jeu a déjà eu besoin sont créés maintenant, pour ne pas le ralentir pendant que vous jouez. C\'est aussi long seulement la première fois et après un changement de pilote GPU.</string>
+    <string name="game_shaders_skip_note">Passer lance le jeu tout de suite ; le reste est créé pendant que vous jouez.</string>
+    <string name="game_stopping">Arrêt du jeu…</string>
 </resources>

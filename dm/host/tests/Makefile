@@ -103,6 +103,7 @@ run: $(B)/t_language $(B)/t_motion $(B)/t_heap_size $(B)/t_touch $(B)/t_gesture 
 	$(B)/t_android_driverpath
 	$(B)/t_android_rsslog
 	$(B)/t_android_psogate
+	$(B)/t_android_prep
 	$(B)/t_android_hangparts
 	$(B)/t_android_chunkadapt
 	$(B)/t_android_gputag
@@ -558,6 +559,11 @@ $(B)/t_android_wbfollow: t_android_wbfollow.c $(VKA)/vka_wbfollow.h | $(B)
 run: $(B)/t_android_wbfollow
 $(B)/t_android_psogate: t_android_psogate.c $(VKA)/vka_psogate.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_psogate.c
+
+# The boot hold's rules (vka_prep.h; vka_pso.c "The boot hold")
+run: $(B)/t_android_prep
+$(B)/t_android_prep: t_android_prep.c $(VKA)/vka_prep.h $(VKA)/vka_psogate.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_prep.c
 # Where in a submission the GPU stopped, from the parts' timestamps (vka_hangparts.h; vka_exec.c vka_exec_hang_parts)
 $(B)/t_android_hangparts: t_android_hangparts.c $(VKA)/vka_hangparts.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_hangparts.c

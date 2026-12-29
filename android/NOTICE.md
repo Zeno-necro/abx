@@ -101,6 +101,9 @@ taps it, from the public GitHub release pages of [AlpineBuilds/alpine-releases](
 and [StevenMXZ/Adreno-Tools-Drivers](https://github.com/StevenMXZ/Adreno-Tools-Drivers);
 thanks to their authors. Each download keeps its own licence: Mesa's Turnip driver is MIT-licensed, Qualcomm's Adreno driver binaries are proprietary.
 
+**The shader preparation at the start, the compiler threads' cores and Stop's save** (`dm/gfx/vk_android/vka_prep.h`, "The boot hold" and `vka_compiler_place` in `vka_pso.c`, `PrepareScreen.java`, `PrepareView.java`, `GameActivity.stopGame`) follow Alpine Native's
+(builds 504-512 of [Alpine](https://github.com/AlpineBuilds/alpine-releases), GPL-3.0-or-later): the idea of holding the first submission for the list of earlier runs' pipelines, its limits and what they were measured from. The code is this project's own.
+
 **The optional Mario Kart World camera and 2D layer aspect (`dm/host/android/mkw_wide.c`, with the five gates in `dm/games/0400C3F00006E000/patches.py`) is GPL-3.0-or-later.**
 The sites (the camera aspect stores, DrawInfo's projection getter calls and the rows read of 1.8.0) and the idea of widening a view's aspect where it is stored and keeping the 2D layer in the middle 16:9 come from adriadam10's [mkw-recomp](https://github.com/adriadam10/mkw-recomp) (MIT; `recomp/patches-mkw-180.txt`, `runtime/core/boot/patches.c`). The Android file re-expresses them as host callbacks on rewriter gates (the original instruction of a site is a branch in two cases, so the gates sit on the instruction before it), keeps the game's frame 16:9 and adds the vertical field-of-view correction for pictures narrower than 16:9. It lives under `dm/host/android/` so the Mac and iPhone builds do not include it.
 

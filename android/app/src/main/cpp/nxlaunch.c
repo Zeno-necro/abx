@@ -77,6 +77,8 @@ void nxhost_fps_hold60_set(int on);   // hle_fpslock.c: a steps framework held a
 #pragma weak nxhost_main_tid
 int nxhost_main_tid(void);   // hle_thread.c: the game's main thread
 int nxhost_threads_back(int *tids, int n, uint64_t mid, uint64_t back);   // hle_thread.c: DM_GUEST_BG's background threads of the game, and the cores for them
+#pragma weak nxhost_pso_holding
+int nxhost_pso_holding(void);   // vka_pso.c: 1 while the game's first submission waits for its pipelines (the boot hold, DM_VK_PREPARE)
 #pragma weak nxhost_text_input_callback
 #pragma weak nxhost_user_select_callback
 #pragma weak nxhost_ctrl_callback
@@ -587,7 +589,9 @@ static int g_uc_tid;   // the replay thread given uclamp_min by DM_VK_PRIME=2 (c
 // threads, never the fast cores); fg the frame's helper threads (the middle cluster), bg the background ones
 static cpu_set_t g_pl_wide, g_pl_back; static int g_pl_ready;
 static const char *const g_pl_fg[] = {"vk-enc", "vk-complete", "vk-tlsig", "vk-present", "vk-upload", "vk-upasync", NULL};
-static const char *const g_pl_bg[] = {"vk-psoasync", "vk-prewarm", "vk-psopt", "vk-pcache", "vk-rss", "vk-maps", NULL};
+static const char *const g_pl_bg[] = {"vk-psoasync", "vk-prewarm", "vk-psopt", "vk-pcache", "vk-imgspare", "vk-rss", "vk-maps", NULL};
+// A background thread's cores: middle and small; in the boot hold the prewarm threads have the fast and the middle ones, as they place themselves (vka_pso.c pw_place): the game waits
+static const cpu_set_t *pl_bg_to(const char *name) { return nxhost_pso_holding && !strcmp(name, "vk-prewarm") && nxhost_pso_holding() ? &g_pl_wide : &g_pl_back; }
 static void pl_sets(const cpu_set_t *fast, const cpu_set_t *mid) {
     if (g_pl_ready) return;
     int n = (int)sysconf(_SC_NPROCESSORS_CONF); if (n > CPU_SETSIZE) n = CPU_SETSIZE;
@@ -770,7 +774,7 @@ static int prime_place(int mode, const cpu_set_t *fast, const cpu_set_t *mid) {
         else {
             for (int k = 0; au && g_pl_bgx[k] && !to; k++) if (!strcmp(name, g_pl_bgx[k])) to = &g_pl_back;
             for (int k = 0; g_pl_fg[k] && !to; k++) if (!strcmp(name, g_pl_fg[k])) to = mid;
-            for (int k = 0; g_pl_bg[k] && !to; k++) if (!strcmp(name, g_pl_bg[k])) to = &g_pl_back;
+            for (int k = 0; g_pl_bg[k] && !to; k++) if (!strcmp(name, g_pl_bg[k])) to = pl_bg_to(name);
         }
         if (!to) continue;
         cpu_set_t cur;
@@ -813,7 +817,7 @@ static int pin_bg_place(const cpu_set_t *fast, const cpu_set_t *mid) {
         else if (!strncmp(name, "0x", 2)) { to = pl_is_back(tid) ? &g_pl_back : mid; games++; }
         else {
             for (int k = 0; g_pl_fg[k] && !to; k++) if (!strcmp(name, g_pl_fg[k])) { to = mid; pl_note(lm, sizeof lm, name); }
-            for (int k = 0; g_pl_bg[k] && !to; k++) if (!strcmp(name, g_pl_bg[k])) { to = &g_pl_back; pl_note(lb, sizeof lb, name); }
+            for (int k = 0; g_pl_bg[k] && !to; k++) if (!strcmp(name, g_pl_bg[k])) { to = pl_bg_to(name); pl_note(lb, sizeof lb, name); }
         }
         if (!to) continue;
         cpu_set_t cur;
@@ -930,6 +934,18 @@ JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_drsSet(JNIEnv *env, jcla
 #pragma weak nxhost_ndsr_status
 int nxhost_ndsr_status(void);   // vka_draw.c
 JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_ndsrStatus(JNIEnv *env, jclass cls) { (void)env; (void)cls; return nxhost_ndsr_status ? nxhost_ndsr_status() : -1; }
+// The boot hold's screen (PrepareScreen): "<done> <total> <seconds left, -1 not known yet>" while the first submission waits for the game's pipelines (DM_VK_PREPARE), "" before, "-" once
+// it is over (or with a host that has none); its Skip button ends the wait
+#pragma weak nxhost_pso_prepare_status
+#pragma weak nxhost_pso_prepare_skip
+void nxhost_pso_prepare_status(char *buf, size_t n);   // vka_pso.c
+void nxhost_pso_prepare_skip(void);
+JNIEXPORT jstring JNICALL Java_dev_nxnative_android_Native_prepareStatus(JNIEnv *env, jclass cls) {
+    (void)cls; char buf[96] = "-";
+    if (nxhost_pso_prepare_status) nxhost_pso_prepare_status(buf, sizeof buf);
+    return (*env)->NewStringUTF(env, buf);
+}
+JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_prepareSkip(JNIEnv *env, jclass cls) { (void)env; (void)cls; if (nxhost_pso_prepare_skip) nxhost_pso_prepare_skip(); }
 // The skipped-work notice (SkipNotice): "<percent> <causes>" once the replay's warning fired (DM_VK_SKIP_WARN), else ""
 #pragma weak nxhost_skip_status
 void nxhost_skip_status(char *buf, size_t n);   // vka_exec.c

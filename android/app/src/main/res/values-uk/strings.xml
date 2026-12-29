@@ -1465,4 +1465,14 @@
         <item>SGSR 1</item>
         <item>Пристрій (економія енергії)</item>
     </string-array>
+    <string name="game_shaders_title">Підготовка шейдерів</string>
+    <string name="game_shaders_count">%1$s із %2$s</string>
+    <string name="game_shaders_seconds_left">Залишилося близько %1$d с</string>
+    <string name="game_shaders_minutes_left">Залишилося близько %1$d хв</string>
+    <string name="game_shaders_almost_done">Майже готово</string>
+    <string name="game_shaders_time_unknown">Обчислення часу, що залишився…</string>
+    <string name="game_shaders_starting">Запуск гри…</string>
+    <string name="game_shaders_note">Шейдери, які вже були потрібні цій грі, створюються зараз, щоб не сповільнювати її, коли ви граєте. Так довго це триває лише першого разу та після зміни драйвера GPU.</string>
+    <string name="game_shaders_skip_note">«Пропустити» запускає гру відразу; решта створюється, поки ви граєте.</string>
+    <string name="game_stopping">Зупинення гри…</string>
 </resources>

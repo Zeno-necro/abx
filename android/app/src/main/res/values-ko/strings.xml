@@ -1360,4 +1360,14 @@
         <item>SGSR 1</item>
         <item>기기(절전)</item>
     </string-array>
+    <string name="game_shaders_title">셰이더 준비 중</string>
+    <string name="game_shaders_count">%2$s개 중 %1$s개</string>
+    <string name="game_shaders_seconds_left">약 %1$d초 남음</string>
+    <string name="game_shaders_minutes_left">약 %1$d분 남음</string>
+    <string name="game_shaders_almost_done">거의 다 됐어요</string>
+    <string name="game_shaders_time_unknown">남은 시간을 계산하고 있어요…</string>
+    <string name="game_shaders_starting">게임을 시작하고 있어요…</string>
+    <string name="game_shaders_note">이 게임에 필요했던 셰이더를 지금 만들어 플레이 중에 느려지지 않게 해요. 처음 시작할 때와 GPU 드라이버를 바꾼 뒤에만 이만큼 걸려요.</string>
+    <string name="game_shaders_skip_note">건너뛰면 게임이 바로 시작되고, 나머지는 플레이하는 동안 만들어져요.</string>
+    <string name="game_stopping">게임을 중지하고 있어요…</string>
 </resources>

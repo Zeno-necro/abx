@@ -1395,4 +1395,14 @@
     <string name="game_fast_fp16_shader_math">حسابات تظليل FP16 سريعة</string>
     <string name="game_fp16_on_turnip_faster">نصف دقة 16 بت على Turnip: تظليل أسرع وحرارة أقل</string>
     <string name="game_fp16_default_precision">الدقة الافتراضية</string>
+    <string name="game_shaders_title">جارٍ تجهيز المُظلِّلات</string>
+    <string name="game_shaders_count">%1$s من %2$s</string>
+    <string name="game_shaders_seconds_left">بقي نحو %1$d ث</string>
+    <string name="game_shaders_minutes_left">بقي نحو %1$d د</string>
+    <string name="game_shaders_almost_done">أوشك على الانتهاء</string>
+    <string name="game_shaders_time_unknown">جارٍ حساب الوقت المتبقي…</string>
+    <string name="game_shaders_starting">جارٍ بدء اللعبة…</string>
+    <string name="game_shaders_note">تُبنى الآن المُظلِّلات التي احتاجتها هذه اللعبة من قبل، كي لا تبطئها أثناء اللعب. لا يستغرق ذلك كل هذا الوقت إلا في المرة الأولى وبعد تغيير تعريف GPU.</string>
+    <string name="game_shaders_skip_note">«تخطٍّ» يبدأ اللعبة الآن؛ ويُبنى الباقي أثناء اللعب.</string>
+    <string name="game_stopping">جارٍ إيقاف اللعبة…</string>
 </resources>

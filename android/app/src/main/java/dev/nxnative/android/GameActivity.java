@@ -319,6 +319,45 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (!skipShown) ui.postDelayed(skipRun, 30000);
     }
     /**
+     * The shader preparation screen (PrepareScreen, PrepareView): the host holds the game's first submission until the pipelines earlier runs needed are made (vka_pso.c "The boot
+     * hold", DM_VK_PREPARE); asked for four times a second until the host answers that it is over or not coming. Over the picture and the controls, under Paused and the in-game panel
+     */
+    private static boolean prepareOver;   // the run's: a recreated screen does not ask again
+    private PrepareView prepareView;
+    private final Runnable prepareRun = this::prepareTick;
+    private void prepareTick() {
+        if (prepareOver || rootView == null) return;
+        String s = Native.prepareStatus();
+        PrepareScreen p = PrepareScreen.parse(s);
+        if (p != null) {
+            if (prepareView == null) {
+                Native.note("shader preparation: its screen shown (" + s + ")");
+                prepareView = new PrepareView(this, () -> { Native.note("shader preparation: skipped by the player"); Native.prepareSkip(); });
+                prepareView.setAlpha(0);
+                rootView.addView(prepareView, rootView.indexOfChild(pausedView), new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+                prepareView.animate().alpha(1).setDuration(200).start();
+            }
+            prepareView.set(p);
+        } else if (PrepareScreen.over(s)) {
+            prepareOver = true;
+            PrepareView v = prepareView;
+            prepareView = null;
+            if (v != null) v.animate().alpha(0).setDuration(400).withEndAction(() -> rootView.removeView(v)).start();
+            return;
+        }
+        ui.postDelayed(prepareRun, 250);
+    }
+    private void prepareStart() {
+        ui.removeCallbacks(prepareRun);
+        if (!prepareOver) ui.post(prepareRun);
+    }
+    /**
+     * The host holds the game for its shaders: a return from the background does not pause it then. Nothing plays yet, the preparation would wait for the tap as well, and a tap meant
+     * for Paused can land on Skip (seen by Alpine Native on an AYN Thor Max)
+     */
+    private boolean preparing() { return prepareView != null || PrepareScreen.parse(Native.prepareStatus()) != null; }
+
+    /**
      * The shader layer (LayerWatch): shaders the game asked for and its prepared library lacks are built while it runs; "Building shaders (N)" is shown small and see-through at the very top middle
      * while requests are pending (Prefs.layerLabel: Off, the count alone, or the full words). One watcher; a recreated screen starts it again
      */
@@ -874,6 +913,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             pinStart();   // Use fast cores (Game settings, Settings), or DM_VK_PRIME / DM_PERF_EXP
             skipStart();
             layerStart();
+            prepareStart();
             // DM_TEST_CRASH (a test crash, ExitWatch): the test app only
             if (!testApp() && user.removeIf(kv -> kv.startsWith("DM_TEST_CRASH="))) unknownNotes.add("[nxlaunch] DM_TEST_CRASH not taken: the test app only");
             env.addAll(user);
@@ -1044,11 +1084,12 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         int hostPaused = Native.paused();
         if (hostPaused < 0) Native.lifecycle(5);   // a host without nxhost_paused: its pause is not known, so it is continued and paused again by the setting alone
         // Pause-on-return only after a real trip to the background: a screen recreated while it showed (a wallpaper colour or theme change) does not pause the game
-        if (hostPaused == 1 || hostInBackground && Prefs.pauseOnReturn(this, titleId())) { paused = true; Native.lifecycle(4); pausedView.setVisibility(View.VISIBLE); }
+        if (hostPaused == 1 || hostInBackground && Prefs.pauseOnReturn(this, titleId()) && !preparing()) { paused = true; Native.lifecycle(4); pausedView.setVisibility(View.VISIBLE); }
         ui.postDelayed(this::fpsTick, 500);
         pinStart();
         skipStart();
         layerStart();
+        prepareStart();
     }
 
     /** The game's screen was stopped (the game in the background) and not started again; a stop for a configuration change is no trip to the background */
@@ -1070,6 +1111,29 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         // On its own handler: onDestroy clears ui's callbacks
         new Handler(Looper.getMainLooper()).postDelayed(() -> android.os.Process.killProcess(android.os.Process.myPid()), 300);
     }
+
+    /**
+     * The in-game panel's Stop: the host suspends the game first, as on the way to the background, which saves the shaders it made since the last save (vka_exec.c mtl_drain); then the
+     * process ends. The saves in play wait for a quiet moment, so a stop right after a race lost all that race had made, and the next start made them again (0.3.8 on an AYN Thor;
+     * also found by Alpine Native, build 504). A cover says so meanwhile, a second or two with a large cache; this screen stays until the end, so that no new start of a game lands in the
+     * ending process. After 8 s the process ends without it
+     */
+    void stopGame() {
+        if (stopping) return;
+        stopping = true;
+        Native.note("stopped by the user");
+        ExitWatch.stopped();
+        if (rootView != null) rootView.addView(PrepareView.stopping(this), new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        Thread late = new Thread(() -> { android.os.SystemClock.sleep(8000); android.os.Process.killProcess(android.os.Process.myPid()); }, "stop-late");
+        late.setDaemon(true);
+        late.start();
+        new Thread(() -> {
+            Native.lifecycle(1);
+            // On its own handler: onDestroy clears ui's callbacks
+            new Handler(Looper.getMainLooper()).post(() -> { backToFrontend(); android.os.Process.killProcess(android.os.Process.myPid()); });
+        }, "stop-save").start();
+    }
+    private boolean stopping;
 
     /** A game a frontend started (FrontendLaunch): the app's task goes behind the frontend, so its stop shows the frontend, not Home */
     void backToFrontend() { if (getIntent().getBooleanExtra("frontend", false)) moveTaskToBack(true); }
@@ -1370,7 +1434,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         super.onStart();
         if (!started) return;
         // back from the background: stays suspended (4 before 2, so the host never lets it run in between) until the tap
-        if (stopped && !paused && Prefs.pauseOnReturn(this, titleId()) && !getIntent().getBooleanExtra("no_pause", false)) {
+        if (stopped && !paused && Prefs.pauseOnReturn(this, titleId()) && !getIntent().getBooleanExtra("no_pause", false) && !preparing()) {
             paused = true; Native.lifecycle(4);
             if (!controls.editing()) pausedView.setVisibility(View.VISIBLE);   // the layout editor stays usable; its Done shows Paused (onEditEnd)
         }

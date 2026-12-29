@@ -1367,4 +1367,14 @@
     <string name="game_fast_fp16_shader_math">Hızlı FP16 gölgelendirici matematiği</string>
     <string name="game_fp16_on_turnip_faster">Turnip\'te 16 bit yarım duyarlık: daha hızlı gölgelendirme, daha az ısı</string>
     <string name="game_fp16_default_precision">Varsayılan duyarlık</string>
+    <string name="game_shaders_title">Gölgelendiriciler hazırlanıyor</string>
+    <string name="game_shaders_count">%1$s / %2$s</string>
+    <string name="game_shaders_seconds_left">Yaklaşık %1$d sn kaldı</string>
+    <string name="game_shaders_minutes_left">Yaklaşık %1$d dk kaldı</string>
+    <string name="game_shaders_almost_done">Neredeyse bitti</string>
+    <string name="game_shaders_time_unknown">Kalan süre hesaplanıyor…</string>
+    <string name="game_shaders_starting">Oyun başlatılıyor…</string>
+    <string name="game_shaders_note">Bu oyunun daha önce ihtiyaç duyduğu gölgelendiriciler, siz oynarken oyunu yavaşlatmasın diye şimdi oluşturuluyor. Yalnızca ilk seferde ve GPU sürücüsü değiştikten sonra bu kadar uzun sürer.</string>
+    <string name="game_shaders_skip_note">Atla, oyunu hemen başlatır; kalanlar siz oynarken oluşturulur.</string>
+    <string name="game_stopping">Oyun durduruluyor…</string>
 </resources>

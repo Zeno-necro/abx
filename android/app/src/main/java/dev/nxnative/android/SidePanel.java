@@ -652,7 +652,10 @@ final class SidePanel extends FrameLayout {
         Button stop = new Button(act);
         stop.setText(Tx.s(R.string.game_stop_the_game));
         stop.setOnClickListener(v -> padDialog(new AlertDialog.Builder(act).setTitle(Tx.s(R.string.game_stop_the_game_2)).setMessage(Tx.s(R.string.game_the_game_ends_unsaved_progress))
-                .setPositiveButton(Tx.s(R.string.common_stop), (d, w) -> { Native.note("stopped by the user"); ExitWatch.stopped(); if (act instanceof GameActivity) ((GameActivity) act).backToFrontend(); android.os.Process.killProcess(android.os.Process.myPid()); })
+                .setPositiveButton(Tx.s(R.string.common_stop), (d, w) -> {
+                    if (act instanceof GameActivity) ((GameActivity) act).stopGame();
+                    else { Native.note("stopped by the user"); ExitWatch.stopped(); android.os.Process.killProcess(android.os.Process.myPid()); }
+                })
                 .setNegativeButton(Tx.s(R.string.game_keep_running), null).show()));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.topMargin = Math.round(24 * getResources().getDisplayMetrics().density);

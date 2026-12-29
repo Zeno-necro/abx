@@ -2990,7 +2990,7 @@ static VkImageView g_null_view;
 enum { PFB_BYTES = 1 << 17, PFB_RING = 8, PFB_WANT = 1, PFB_NULL = 2, PFB_MADE = 4 };
 static _Atomic int g_pfb = -1;   // -1 not decided; 0 off; 1 on (the bitmap and the ring made)
 static vka_span g_pfb_map, g_pfb_ring;
-static VkDescriptorSetLayout g_pfb_dsl; static VkDescriptorPool g_pfb_dpool; static VkDescriptorSet g_pfb_set;   // the bitmap's set (made in bindless_init)
+static VkDescriptorSetLayout g_pfb_dsl; static VkDescriptorPool g_pfb_dpool; static VkDescriptorSet g_pfb_set;   // the bitmap's set (made with it, at device init)
 static struct { uint64_t fence; uint32_t n; int busy, unsafe; } g_pfb_r[PFB_RING];   // (under g_tmu)
 static _Atomic int g_pfb_any, g_pfb_bad;   // the submission being recorded has a draw or dispatch that reads the pool / one with an unsafe sampler in its pool
 static uint8_t *g_pfb_st;   // (under g_tmu) per texture ID: PFB_WANT, PFB_NULL (its slot was last written with the null view)
@@ -3114,8 +3114,7 @@ static void pfb_consume_locked(VkCommandBuffer cb) {
     }
 }
 
-static void bindless_init(void) {
-    static int done; if (done) return; done = 1;
+static void bindless_make(void) {
     if (!V.uab) { VRED("no update-after-bind descriptor indexing: the texture and sampler pools have no tables"); return; }
     VkPhysicalDeviceDescriptorIndexingProperties p12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_PROPERTIES};
     VkPhysicalDeviceProperties2 p2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &p12}; vk.vkGetPhysicalDeviceProperties2(V.pd, &p2);
@@ -3144,6 +3143,9 @@ static void bindless_init(void) {
         VRED("bindless set (%u textures, %u samplers, %u images): %d", g_ntex_slots, g_nsamp_slots, g_nimg_slots, r); g_set = VK_NULL_HANDLE; return; }
     VLOG("bindless tables: %u textures, %u samplers, %u images (update after bind)%s", g_ntex_slots, g_nsamp_slots, g_nimg_slots, pfb ? "; the pool reads' bitmap in a set of its own" : "");
 }
+// The tables' set layout is part of every pipeline layout (vka_pso.c layout_slow): made before the first of them, by the boot hold's prewarm (vka_pso_prepare) or by the first
+// submission's vka_tex_prepare, whichever comes first. A pipeline layout made before it would lack the set for the whole run
+void vka_bindless_up(void) { static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, bindless_make); }
 VkDescriptorSet vka_bindless_set(void) { return g_set; }
 VkDescriptorSetLayout vka_bindless_layout(void) { return g_dsl; }
 VkDescriptorSetLayout vka_pfb_layout(void) { return atomic_load(&g_pfb) > 0 ? g_pfb_dsl : VK_NULL_HANDLE; }
@@ -3980,7 +3982,7 @@ void vka_tex_prep_parts(char *b, size_t n, double frames) {   // the pace log: s
 
 void vka_tex_prepare(VkCommandBuffer cb) {
     uint64_t pp_t = now_ns();
-    bindless_init();
+    vka_bindless_up();
     pool_use(1);   // the re-uploads below read guest storage: no pool is finalized (and unmapped) under them. Taken before g_tmu, as write_tex does
     pthread_mutex_lock(&g_tmu);
     g_pp.n++; pp_t = pp_mark(&g_pp.lock_ns, pp_t);

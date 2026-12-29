@@ -1367,4 +1367,14 @@
     <string name="game_fast_fp16_shader_math">Schnelle FP16-Shader-Berechnung</string>
     <string name="game_fp16_on_turnip_faster">16-Bit-Halbpräzision auf Turnip: schnellere Shader-Berechnung, weniger Hitze</string>
     <string name="game_fp16_default_precision">Standardpräzision</string>
+    <string name="game_shaders_title">Shader werden vorbereitet</string>
+    <string name="game_shaders_count">%1$s von %2$s</string>
+    <string name="game_shaders_seconds_left">Noch etwa %1$d s</string>
+    <string name="game_shaders_minutes_left">Noch etwa %1$d min</string>
+    <string name="game_shaders_almost_done">Fast fertig</string>
+    <string name="game_shaders_time_unknown">Restzeit wird berechnet…</string>
+    <string name="game_shaders_starting">Spiel wird gestartet…</string>
+    <string name="game_shaders_note">Die Shader, die dieses Spiel bisher gebraucht hat, werden jetzt erstellt, damit sie es beim Spielen nicht ausbremsen. So lange dauert es nur beim ersten Mal und nach einem Wechsel des GPU-Treibers.</string>
+    <string name="game_shaders_skip_note">„Überspringen“ startet das Spiel sofort; der Rest wird beim Spielen erstellt.</string>
+    <string name="game_stopping">Spiel wird beendet…</string>
 </resources>
