@@ -1381,7 +1381,7 @@
     <string name="game_shaders_note">Bu oyunun daha önce ihtiyaç duyduğu gölgelendiriciler, siz oynarken oyunu yavaşlatmasın diye şimdi oluşturuluyor. Yalnızca ilk seferde ve GPU sürücüsü değiştikten sonra bu kadar uzun sürer.</string>
     <string name="game_shaders_skip_note">Atla, oyunu hemen başlatır; kalanlar siz oynarken oluşturulur.</string>
     <string name="game_stopping">Oyun durduruluyor…</string>
-    <string name="game_step_down">Telefon yavaşlayınca çözünürlüğü düşür</string>
+    <string name="game_step_down">Otomatik düşük çözün.</string>
     <string name="game_step_down_on">Telefon kendi hızını düşürür ve oyun yavaş çalışırsa sonraki başlatma bir alt çözünürlüğü kullanır</string>
     <string name="game_step_down_off">Çözünürlük ayarladığınız gibi kalır</string>
     <string name="game_step_down_done">Telefon kendini yavaşlattı. Sonraki başlatma %1$s kullanır.</string>

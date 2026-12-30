@@ -1388,7 +1388,7 @@
     <string name="game_shaders_note">Gli shader di cui questo gioco ha già avuto bisogno vengono creati ora, così non lo rallentano mentre giochi. Ci vuole così tanto solo la prima volta e dopo un cambio del driver GPU.</string>
     <string name="game_shaders_skip_note">Salta avvia subito il gioco; il resto viene creato mentre giochi.</string>
     <string name="game_stopping">Arresto del gioco…</string>
-    <string name="game_step_down">Abbassa la risoluzione se il telefono rallenta</string>
+    <string name="game_step_down">Risoluzione auto bassa</string>
     <string name="game_step_down_on">Se il telefono riduce la sua velocità e il gioco va piano, il prossimo avvio usa la risoluzione inferiore successiva</string>
     <string name="game_step_down_off">La risoluzione resta come l’hai impostata</string>
     <string name="game_step_down_done">Il telefono ha ridotto la sua velocità. Il prossimo avvio usa %1$s.</string>

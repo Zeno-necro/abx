@@ -1388,7 +1388,7 @@
     <string name="game_shaders_note">Les shaders dont ce jeu a déjà eu besoin sont créés maintenant, pour ne pas le ralentir pendant que vous jouez. C\'est aussi long seulement la première fois et après un changement de pilote GPU.</string>
     <string name="game_shaders_skip_note">Passer lance le jeu tout de suite ; le reste est créé pendant que vous jouez.</string>
     <string name="game_stopping">Arrêt du jeu…</string>
-    <string name="game_step_down">Baisser la résolution si le téléphone ralentit</string>
+    <string name="game_step_down">Baisse auto résolution</string>
     <string name="game_step_down_on">Si le téléphone réduit sa vitesse et que le jeu est lent, le prochain démarrage utilise la résolution inférieure</string>
     <string name="game_step_down_off">La résolution reste telle que vous l’avez choisie</string>
     <string name="game_step_down_done">Le téléphone a réduit sa vitesse. Le prochain démarrage utilise %1$s.</string>

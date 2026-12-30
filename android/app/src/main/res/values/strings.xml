@@ -1465,7 +1465,7 @@
     <string name="game_shaders_note">The shaders this game needed before are built now, so that they don\'t slow it down while you play. It takes this long only the first time and after a change of the GPU driver.</string>
     <string name="game_shaders_skip_note">Skip starts the game now; the rest is built while you play.</string>
     <string name="game_stopping">Stopping the game…</string>
-    <string name="game_step_down">Lower resolution when the phone slows down</string>
+    <string name="game_step_down">Auto lower resolution</string>
     <string name="game_step_down_on">If the phone lowers its own speed and the game runs slowly, the next start uses the next lower resolution</string>
     <string name="game_step_down_off">The resolution stays as you set it</string>
     <string name="game_step_down_done">The phone slowed itself down. The next start uses %1$s.</string>

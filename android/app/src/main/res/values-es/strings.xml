@@ -1388,7 +1388,7 @@
     <string name="game_shaders_note">Los shaders que este juego ha necesitado antes se crean ahora, para que no lo ralenticen mientras juegas. Solo tarda tanto la primera vez y después de cambiar el controlador de GPU.</string>
     <string name="game_shaders_skip_note">Omitir inicia el juego ya; el resto se crea mientras juegas.</string>
     <string name="game_stopping">Deteniendo el juego…</string>
-    <string name="game_step_down">Bajar la resolución si el teléfono se ralentiza</string>
+    <string name="game_step_down">Bajar resolución auto</string>
     <string name="game_step_down_on">Si el teléfono reduce su velocidad y el juego va lento, el próximo inicio usa la siguiente resolución más baja</string>
     <string name="game_step_down_off">La resolución se queda como la elegiste</string>
     <string name="game_step_down_done">El teléfono redujo su velocidad. El próximo inicio usa %1$s.</string>

@@ -1381,7 +1381,7 @@
     <string name="game_shaders_note">Die Shader, die dieses Spiel bisher gebraucht hat, werden jetzt erstellt, damit sie es beim Spielen nicht ausbremsen. So lange dauert es nur beim ersten Mal und nach einem Wechsel des GPU-Treibers.</string>
     <string name="game_shaders_skip_note">„Überspringen“ startet das Spiel sofort; der Rest wird beim Spielen erstellt.</string>
     <string name="game_stopping">Spiel wird beendet…</string>
-    <string name="game_step_down">Niedrigere Auflösung, wenn das Handy langsamer wird</string>
+    <string name="game_step_down">Auflösung auto senken</string>
     <string name="game_step_down_on">Drosselt sich das Handy und läuft das Spiel langsam, nutzt der nächste Start die nächstniedrigere Auflösung</string>
     <string name="game_step_down_off">Die Auflösung bleibt, wie du sie eingestellt hast</string>
     <string name="game_step_down_done">Das Handy hat sich gedrosselt. Der nächste Start nutzt %1$s.</string>

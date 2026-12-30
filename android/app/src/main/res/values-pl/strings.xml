@@ -1395,7 +1395,7 @@
     <string name="game_shaders_note">Shadery, których ta gra wcześniej potrzebowała, powstają teraz, żeby nie spowalniały jej w trakcie grania. Tak długo trwa to tylko za pierwszym razem i po zmianie sterownika GPU.</string>
     <string name="game_shaders_skip_note">Pomiń uruchamia grę od razu; reszta powstaje w trakcie grania.</string>
     <string name="game_stopping">Zatrzymywanie gry…</string>
-    <string name="game_step_down">Niższa rozdzielczość, gdy telefon zwalnia</string>
+    <string name="game_step_down">Auto niższa rozdz.</string>
     <string name="game_step_down_on">Gdy telefon sam zwolni, a gra działa wolno, następne uruchomienie użyje kolejnej niższej rozdzielczości</string>
     <string name="game_step_down_off">Rozdzielczość pozostaje taka, jak ustawiono</string>
     <string name="game_step_down_done">Telefon sam zwolnił. Następne uruchomienie użyje %1$s.</string>
