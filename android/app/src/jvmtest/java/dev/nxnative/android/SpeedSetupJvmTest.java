@@ -11,6 +11,9 @@ import java.util.Map;
 public final class SpeedSetupJvmTest {
     private static void check(boolean c, String what) { if (!c) throw new AssertionError(what); }
 
+    /** How often n looks, 5 s apart, ask for the step */
+    private static int steps(StepDown s, int n, float fps, int cap, float gpu, float cpu) { int k = 0; for (int i = 0; i < n; i++) if (s.look(5, fps, cap, gpu, cpu)) k++; return k; }
+
     public static void main(String[] args) {
         List<ResPresets.Preset> ps = ResPresets.parse("standard|Standard|1920x1080|default|0|0|0|open;performance|Performance|1280x720|default|0|0|0|open;own|Own|original|default|0|0|0|open;"
                 + "low|480p|848x480|fixed|480|848|480|open;low432|432p|768x432|fixed|432|768|432|open;low360|360p|640x360|fixed|360|640|360|open");
@@ -42,6 +45,24 @@ public final class SpeedSetupJvmTest {
         // Mario Kart World's own row
         SpeedSetup m = SpeedSetup.parse(args[0]);
         check(m != null && m.fps == 60 && "low".equals(m.set.get(Recommend.RES_PRESET)) && "60".equals(m.set.get(Recommend.FPS_CAP)) && m.offers.equals(List.of("DM_MKW_HIDE_MAP")), args[0]);
+
+        // StepDown: the next lower height the host sets at the start, for Mario Kart World alone
+        String mkw = "0400C3F00006E000";
+        String[][] down = {{"standard", "low"}, {"performance", "low"}, {"low", "low432"}, {"low432", "low360"}, {"low360", null}, {ResPresets.ADVANCED, null}, {"", null}};
+        for (String[] d : down) { ResPresets.Preset n = StepDown.next(mkw, ps, d[0]); check(d[1] == null ? n == null : n != null && n.id.equals(d[1]), d[0] + " steps down to " + n); }
+        check(StepDown.offered(mkw, ps) && !StepDown.offered("0400486024DEC000", ps) && StepDown.next("0400486024DEC000", ps, "standard") == null, "no other game");
+        // The Galaxy S10 of its class comment: at 14 of 30 fps with its cores at 1708 of 2419 MHz and 40 ms of GPU, after a minute and once
+        check(steps(new StepDown(), 11, 14, 30, 40, 0.706f) == 0, "not within 55 s");
+        check(steps(new StepDown(), 100, 14, 30, 40, 0.706f) == 1, "once");
+        check(steps(new StepDown(), 100, 14, 30, -1, 0.706f) == 1, "the GPU's time not known");
+        check(steps(new StepDown(), 100, 28, 30, 30, 0.706f) == 0, "held back, but at the cap");
+        check(steps(new StepDown(), 100, 14, 30, 40, 1) == 0 && steps(new StepDown(), 100, 14, 30, 40, Float.NaN) == 0, "slow for another reason");
+        check(steps(new StepDown(), 100, 14, 30, 12, 0.706f) == 0, "the GPU is not what holds it");
+        check(steps(new StepDown(), 100, 40, 0, 20, 0.7f) == 1, "no cap: against 60");
+        StepDown sd = new StepDown();
+        int n = 0;
+        for (int i = 0; i < 20; i++) n += steps(sd, 6, 14, 30, 40, 0.7f) + steps(sd, 6, 29, 30, 30, 0.7f);
+        check(n == 0, "short slow stretches with good ones between them");
         System.out.println("ok");
     }
 }

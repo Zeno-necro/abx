@@ -44,7 +44,7 @@ import java.util.concurrent.Executors;
  * <p>The throttle dot, worst of three readings:
  * <ul>
  * <li>red: thermal status MODERATE or worse (PowerManager.getCurrentThermalStatus() >= 2), or thermal headroom >= 1.0 (getThermalHeadroom(10): 1.0 is SEVERE, where the system
- *     throttles hard), or the main CPU cluster capped below 65 % of its top clock;</li>
+ *     throttles hard), or the main CPU cluster (the largest above 70 % of the phone's top clock) capped below 65 % of its top clock;</li>
  * <li>yellow: thermal status LIGHT (1), or headroom >= 0.85 (the PNM-N49 sits at 0.69-0.75 with full clocks), or the main cluster capped below 85 %;</li>
  * <li>green otherwise; grey when nothing could be read.</li>
  * </ul>
@@ -169,9 +169,16 @@ final class Overlay {
         charging = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL || b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
     }
 
+    /** The performance cores' highest allowed clock now as a share of their top one; NaN when it cannot be read (StepDown) */
+    float coresShare() { readCpu(); return mainCap(); }
+
+    /** The cluster with the most cores, but not the small cores: four of them come first on a Galaxy S10 (4 + 3 + 1), which are not held back when the other four are */
     private float mainCap() {
         if (clusters == null || clusters.isEmpty()) return Float.NaN;
+        long top = 0;
+        for (Cluster c : clusters) top = Math.max(top, c.maxKHz);
         Cluster k = clusters.get(0);
+        for (Cluster c : clusters) if (c.maxKHz * 10 >= top * 7) { k = c; break; }
         return k.capKHz > 0 ? (float) k.capKHz / k.maxKHz : Float.NaN;
     }
 

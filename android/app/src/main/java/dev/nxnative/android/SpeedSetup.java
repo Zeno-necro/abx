@@ -66,7 +66,7 @@ final class SpeedSetup {
     }
 
     /** The lines a preset draws: its own scene's, or up to its window's with the game's own palette (a window that is the game's own: the most) */
-    private static int lines(ResPresets.Preset p) {
+    static int lines(ResPresets.Preset p) {
         if (p.overlay()) return p.height;
         try { return Integer.parseInt(p.window.substring(p.window.indexOf('x') + 1).trim()); } catch (NumberFormatException e) { return Integer.MAX_VALUE; }
     }

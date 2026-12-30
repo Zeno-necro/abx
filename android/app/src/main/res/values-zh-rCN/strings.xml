@@ -1374,4 +1374,8 @@
     <string name="game_shaders_note">现在构建这款游戏以前用到的着色器，避免游玩时变慢。只有第一次以及更换 GPU 驱动后才需要这么久。</string>
     <string name="game_shaders_skip_note">“跳过”会立即启动游戏；其余的在游玩时构建。</string>
     <string name="game_stopping">正在停止游戏…</string>
+    <string name="game_step_down">手机降速时降低分辨率</string>
+    <string name="game_step_down_on">如果手机自行降速且游戏运行缓慢，下次启动将使用低一档的分辨率</string>
+    <string name="game_step_down_off">分辨率保持你的设置</string>
+    <string name="game_step_down_done">手机已自行降速。下次启动将使用 %1$s。</string>
 </resources>

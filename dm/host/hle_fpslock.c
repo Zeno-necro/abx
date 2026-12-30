@@ -723,6 +723,9 @@ int dm_fps_cap_get(void) {
     int t = (dm_fps_state || dm_fps_lock_engine() || dm_fps_lock_floor()) ? dm_fps_target() : 0;
     return l > 0 && (!t || l < t) ? l : t;
 }
+// The same cap for a game whose frames are whole steps that the host counts (a profile's fps_steps row: Mario Kart World), 0 for every other: such a game never picks a longer
+// interval from how long its frames take. Only once main is loaded: it looks for the limiters, once (vka_dev.c vka_gpu_floor asks while it records)
+int dm_fps_steps_cap(void) { return steps_row() ? dm_fps_cap_get() : 0; }
 // Whether the game's speed follows its measured frame rate (the rewriter gated sead's controller in this main, DM_FPS_DECOUPLE not 0): frame generation's pacer then takes any base rate
 // above its floor (a slower base does not slow the game), where a game held by the limiter alone steps as it would at that rate
 int nxhost_fps_decoupled(void) {

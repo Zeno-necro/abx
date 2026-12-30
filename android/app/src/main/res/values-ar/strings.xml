@@ -1409,4 +1409,8 @@
     <string name="game_shaders_note">تُبنى الآن المُظلِّلات التي احتاجتها هذه اللعبة من قبل، كي لا تبطئها أثناء اللعب. لا يستغرق ذلك كل هذا الوقت إلا في المرة الأولى وبعد تغيير تعريف GPU.</string>
     <string name="game_shaders_skip_note">«تخطٍّ» يبدأ اللعبة الآن؛ ويُبنى الباقي أثناء اللعب.</string>
     <string name="game_stopping">جارٍ إيقاف اللعبة…</string>
+    <string name="game_step_down">خفض الدقة عندما يبطئ الهاتف</string>
+    <string name="game_step_down_on">إذا خفّض الهاتف سرعته وأصبحت اللعبة بطيئة، يستخدم التشغيل التالي الدقة الأدنى التالية</string>
+    <string name="game_step_down_off">تبقى الدقة كما ضبطتها</string>
+    <string name="game_step_down_done">خفّض الهاتف سرعته. سيستخدم التشغيل التالي %1$s.</string>
 </resources>

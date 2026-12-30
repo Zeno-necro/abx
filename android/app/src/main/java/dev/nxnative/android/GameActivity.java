@@ -429,6 +429,23 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         h.postDelayed(gone, 20000);
     }
 
+    private static final StepDown step = new StepDown();   // one a process: a run steps down once, also when its screen is made anew
+    private static String runChoice = "";   // the Resolution this run started with
+    private int stepTicks;
+    /** Every 5 s, whether the overlay is on or not: a phone that has slowed itself down gets the next lower Resolution at the next start (StepDown). A choice made since the start stays */
+    private void stepDown() {
+        String id = titleId();
+        ResPresets.Preset p = StepDown.next(id, ResPresets.presets(Profile.of(id)), runChoice);
+        if (p == null || !Prefs.stepDown(this, id)) return;
+        float[] r = new float[6];
+        if (!Native.fps(r)) return;   // no picture for 2.5 s: a load
+        float cpu = stats.coresShare();
+        if (!step.look(5, r[0], Prefs.fpsCap(this, id), r[5], cpu) || !runChoice.equals(Prefs.resolutionChoice(this, id))) return;
+        Prefs.resPreset(this, id, p.id);
+        Native.note(String.format(java.util.Locale.ROOT, "[nxlaunch] resolution %s from the next start: the phone holds its performance cores at %.0f %% of their top clock and the game ran at %.0f fps (GPU %.1f ms) (Game settings, Performance)", p.id, cpu * 100, r[0], r[5]));
+        android.widget.Toast.makeText(this, Tx.s(R.string.game_step_down_done, p.label), android.widget.Toast.LENGTH_LONG).show();
+    }
+
     /**
      * The overlay, twice a second: top right the frame rate and the other items that are on (Overlay), top left the build tag; nothing is read while it is off. Both go to
      * the host's present, which draws them into the game's images (Overlay.Block, redrawn only when the text changed), so the window over the SurfaceView stays still; the
@@ -436,6 +453,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
      */
     private void fpsTick() {
         if (stopped || paused) { ui.postDelayed(this::fpsTick, 2000); return; }   // nothing to show: no readings (thermal, battery, the host's counters) while suspended
+        if (++stepTicks % 10 == 0) stepDown();
         boolean on = overlayOn();
         CharSequence t = on ? stats.tick() : null, g = on && Prefs.overlayItem(this, "tag") ? tag.getText() : null;
         boolean host = tagBlock.host(g) & fpsBlock.host(t);   // both every time: a block that is off empties its corner
@@ -886,6 +904,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             List<ResPresets.Preset> resPresets = ResPresets.presets(sceneProf);
             String sceneNote = null;
             String sceneName = Prefs.startScene(this, id);
+            runChoice = Prefs.resolutionChoice(this, id);
             ResPresets.Preset rp = ResPresets.of(resPresets, sceneName);
             if (rp != null) {   // a preset with a scene of its own: its overlay is named by its id
                 File ov = SceneRes.overlay(pack.scenes, packDir, rp.id);

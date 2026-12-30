@@ -60,14 +60,15 @@ int main(void) {
     // Short waits (2 ms) are left alone
     { gap g[40]; for (int i = 0; i < 40; i++) g[i] = (gap){T + (uint64_t)(500 + 50 * i) * MS, T + (uint64_t)(502 + 50 * i) * MS, 'R'};
       sim_init(&s); run(&s, g, 40, T + 4000 * MS); CHECK(!s.moves, "2 ms waits: %d moves", s.moves); }
-    // Its core is gone for good: two short stays, then longer ones, up to half a minute; it stands a few ms at each return
+    // Its core is gone for good: two short stays, then a second each; it stands a few ms at each return. Then the core is there again: it is back on it within the second
     { gap g = {T + 500 * MS, T + 400000 * MS, 'R'}; sim_init(&s); run(&s, &g, 1, T + 60000 * MS);
-      CHECK(s.moves == 6 && s.worst <= 7 * MS, "a minute without its core: %d moves, stood %llu us at most", s.moves, (unsigned long long)(s.worst / US));
-      CHECK(s.g.stay > VKG_LONG_NS && s.g.stay <= VKG_MAX_NS, "a long stay: %llu ms", (unsigned long long)(s.g.stay / MS));
-      int m = s.moves; run(&s, &g, 1, T + 360000 * MS); CHECK(s.moves - m <= 11, "five more minutes: %d moves", s.moves - m); }
+      CHECK(s.moves >= 55 && s.moves <= 62 && s.worst <= 7 * MS, "a minute without its core: %d moves, stood %llu us at most", s.moves, (unsigned long long)(s.worst / US));
+      CHECK(s.g.stay == VKG_LONG_NS, "the longer stay: %llu ms", (unsigned long long)(s.g.stay / MS));
+      int m = s.moves; run(&s, &g, 1, T + 360000 * MS); CHECK(s.moves - m <= 305 && s.g.stay == VKG_LONG_NS, "five more minutes: %d moves, stay %llu ms", s.moves - m, (unsigned long long)(s.g.stay / MS));
+      run(&s, &g, 1, T + 402000 * MS); CHECK(!s.away && s.backs == s.moves && s.back_at <= T + 401100 * MS, "the core is there again: back %lld ms later", (long long)(s.back_at / MS) - (long long)((T + 400000 * MS) / MS)); }
     // Rare ones, each a minute and more apart: the short stay every time
     { gap g[5]; for (int i = 0; i < 5; i++) g[i] = (gap){T + (uint64_t)(500 + 70000 * i) * MS, T + (uint64_t)(900 + 70000 * i) * MS, 'R'};
-      sim_init(&s); run(&s, g, 5, T + 360000 * MS); CHECK(s.moves == 5 && s.g.stay == VKG_STAY_NS && !s.g.lng, "rare ones: %d moves, stay %llu ms", s.moves, (unsigned long long)(s.g.stay / MS)); }
+      sim_init(&s); run(&s, g, 5, T + 360000 * MS); CHECK(s.moves == 5 && s.g.stay == VKG_STAY_NS, "rare ones: %d moves, stay %llu ms", s.moves, (unsigned long long)(s.g.stay / MS)); }
     // A move that was refused is not asked again in the same stall; one that could not go back tries again
     { vka_guard g; memset(&g, 0, sizeof g); uint64_t t = T; int asked = 0; vkg_step(&g, t, 1, 5 * MS);
       for (int i = 0; i < 100; i++) { t += MS; int a = vkg_step(&g, t, 1, 5 * MS); if (a == VKG_LOOK) a = vkg_state(&g, t, 'R'); asked += a == VKG_MOVE; }

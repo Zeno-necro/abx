@@ -1374,4 +1374,8 @@
     <string name="game_shaders_note">이 게임에 필요했던 셰이더를 지금 만들어 플레이 중에 느려지지 않게 해요. 처음 시작할 때와 GPU 드라이버를 바꾼 뒤에만 이만큼 걸려요.</string>
     <string name="game_shaders_skip_note">건너뛰면 게임이 바로 시작되고, 나머지는 플레이하는 동안 만들어져요.</string>
     <string name="game_stopping">게임을 중지하고 있어요…</string>
+    <string name="game_step_down">휴대전화가 느려지면 해상도 낮추기</string>
+    <string name="game_step_down_on">휴대전화가 스스로 속도를 낮추고 게임이 느리면 다음 시작 때 한 단계 낮은 해상도를 사용합니다</string>
+    <string name="game_step_down_off">해상도는 설정한 그대로 유지됩니다</string>
+    <string name="game_step_down_done">휴대전화가 스스로 속도를 낮췄습니다. 다음 시작은 %1$s을(를) 사용합니다.</string>
 </resources>

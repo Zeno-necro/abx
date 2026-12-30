@@ -3,8 +3,10 @@
 // it (heat, core control). A thread that may run nowhere else then waits until the core is given back. In a Mario Kart World race on an AYN Thor the recording of single
 // frames took 100 to 345 ms with 13 to 16 ms of CPU time in it, ready to run and without a core for most of the rest. So while a recording runs its thread's CPU time is
 // looked at every other millisecond: ready to run and no CPU time for about 4 ms, and the thread goes to the other performance cores; it comes back between two
-// recordings half a second later, and from the third move within ten seconds on it stays away longer each time. A thread that sleeps (a lock, the GPU) or waits for
-// storage stays where it is: another core would not help it; those stalls are only counted, for the log.
+// recordings half a second later, and from the third move within ten seconds on a second later. Never longer: with stays that doubled up to half a minute (0.3.9) the thread
+// was off the fast core for most of the race on that phone, where a draw took it 9 to 10 us instead of 5.6. When the core is gone for good it stands for a few ms at each
+// return, one late frame a second at most. A thread that sleeps (a lock, the GPU) or waits for storage stays where it is: another core would not help it; those stalls
+// are only counted, for the log.
 // Pure (the caller gives the time, the CPU time and the thread's state): dm/host/tests/t_android_guard.c
 #ifndef VKA_GUARD_H
 #define VKA_GUARD_H
@@ -15,17 +17,15 @@ enum { VKG_READY = 0, VKG_DISK, VKG_ASLEEP, VKG_KINDS };              // what a 
 #define VKG_STILL_NS    3000000ull   // standing still for this long within one recording: a stall, the state is read
 #define VKG_SURE_NS     1000000ull   // still ready to run this much later: moved
 #define VKG_STAY_NS   500000000ull   // how long it stays on the other cores (the longest time without its core in that race: 331 ms)
-#define VKG_LONG_NS  5000000000ull   // and from the VKG_NEVth move within VKG_SPAN_NS on, doubled each time up to VKG_MAX_NS
+#define VKG_LONG_NS  1000000000ull   // and from the VKG_NEVth move within VKG_SPAN_NS on
 #define VKG_SPAN_NS 10000000000ull
-#define VKG_MAX_NS  30000000000ull
-#define VKG_CALM_NS 60000000000ull   // this long without a move: the short stay again
 enum { VKG_NEV = 3 };
 typedef struct {
     uint64_t rec, cpu, t;              // the recording looked at (an odd number while one runs), the thread's CPU time when it last ran, and when that was
     uint64_t ready;                    // since when the stall going on has been seen ready to run (0: not)
     int stall, kind, tried;            // a stall goes on, what it is, a move was asked for (at most one a stall)
     uint64_t moved, stay;              // when it was moved (0: it is on its own cores), for how long
-    uint64_t ev[VKG_NEV]; unsigned nev; uint64_t lng, last;   // the last moves; the next stay once they are long (0: short ones), the last move
+    uint64_t ev[VKG_NEV]; unsigned nev;                       // the last moves
     uint32_t n[VKG_KINDS]; uint64_t longest[VKG_KINDS];       // stalls that ended, by kind, and the longest (the caller takes them for its log and clears them)
 } vka_guard;
 
@@ -52,10 +52,8 @@ static inline int vkg_state(vka_guard *g, uint64_t now, char s) {
 }
 // It was moved
 static inline void vkg_moved(vka_guard *g, uint64_t now) {
-    if (g->last && now - g->last >= VKG_CALM_NS) { g->lng = 0; g->nev = 0; }
-    int many = g->lng || (g->nev >= VKG_NEV - 1 && now - g->ev[(g->nev - (VKG_NEV - 1)) % VKG_NEV] < VKG_SPAN_NS);
-    g->ev[g->nev++ % VKG_NEV] = now; g->last = g->moved = now; g->stay = VKG_STAY_NS;
-    if (many) { g->stay = g->lng ? g->lng : VKG_LONG_NS; g->lng = g->stay * 2 > VKG_MAX_NS ? VKG_MAX_NS : g->stay * 2; }
+    int many = g->nev >= VKG_NEV - 1 && now - g->ev[(g->nev - (VKG_NEV - 1)) % VKG_NEV] < VKG_SPAN_NS;
+    g->ev[g->nev++ % VKG_NEV] = now; g->moved = now; g->stay = many ? VKG_LONG_NS : VKG_STAY_NS;
 }
 // It is back on its own cores; or could not go (they are still paused): later
 static inline void vkg_back(vka_guard *g) { g->moved = 0; }

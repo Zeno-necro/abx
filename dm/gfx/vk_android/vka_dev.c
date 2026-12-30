@@ -1607,7 +1607,14 @@ static void floor_set_(int s, int tail, int again) {   // again: send it even if
 // completion, so the two always pair: before 2026-11-03 every completed submission with draws took one off, also those committed before a live switch to mode 2 or whose
 // end failed, and the floor could drop with a counted submission still on the GPU
 static int floor_mode(void) { return V.perf_hint || g_kg_n ? VKA_ENV("DM_VK_GPU_FLOOR_AUTO", 0) : -1; }
-static int floor_top(void) { int s = VKA_ENV("DM_VK_GPU_FLOOR", 100); return s < 0 ? 0 : s > 100 ? 100 : s; }
+// The floor when DM_VK_GPU_FLOOR is not set: the highest clock; under DM_PERF_EXP the driver's governor for a game of counted steps held at 30 fps or below (dm_fps_steps_cap:
+// Mario Kart World). There the full clock only heats the phone: a Galaxy S10 (Adreno 640) held 27 to 29 fps for a minute or two, then cut its GPU from 585 to 427 MHz and its
+// cores by a third and stayed at 14 (0.3.9; that the floor is what heated it is not proven). Before 0.3.9 Turnip's own calls undid the floor, so the governor is what such a
+// phone had. Not for a game that picks its interval from its frame times: it would stay at its slowest (vka_floor_period_ns). Set by vka_gpu_floor, while the game records:
+// the cap must not be asked for before main is loaded, and vka_floor_adpf runs when the device is made
+__attribute__((weak)) int dm_fps_steps_cap(void) { return 0; }
+static _Atomic int g_floor_dflt = 100;
+static int floor_top(void) { int s = VKA_ENV("DM_VK_GPU_FLOOR", -1); return s < 0 ? atomic_load_explicit(&g_floor_dflt, memory_order_relaxed) : s > 100 ? 100 : s; }
 // The floor without VK_QCOM_queue_perf_hint and without the KGSL constraint above (a driver that is not on KGSL, or DM_VK_GPU_FLOOR_KGSL=0): the ADPF session (vka_perf.c) reports each frame's span (recording start to the GPU end of
 // its last submission) with its GPU time against the shortest period, so the system raises the clocks the frame's work runs on when the frame takes longer than the period
 // the game could run at. Before 2026-11-05 there was no floor at all there: on Turnip DKB stayed at 20 fps with 33-36 ms of GPU time a frame, as the system driver did with
@@ -1622,8 +1629,11 @@ void vka_floor_done(int counted) {     // the completion thread, that submission
     if (floor_mode() == 2) floor_set_(floor_top(), 1, 0);
 }
 void vka_gpu_floor(void) {
+    int cap = VKA_ENV("DM_PERF_EXP", 0) ? dm_fps_steps_cap() : 0, dflt = cap > 0 && cap <= 30 ? 0 : 100;
+    if (atomic_exchange_explicit(&g_floor_dflt, dflt, memory_order_relaxed) != dflt && VKA_ENV("DM_VK_GPU_FLOOR", -1) < 0)
+        VLOG("GPU clock floor: %s", dflt ? "the highest clock again" : "the driver's governor at a cap of 30 fps or below (DM_VK_GPU_FLOOR=100: the highest clock)");
     int mode = floor_mode(); if (mode < 0 || mode == 2) return;
-    int s = VKA_ENV("DM_VK_GPU_FLOOR", 100); if (s < 0) s = 0; if (s > 100) s = 100;
+    int s = floor_top();
     uint64_t vka_frame(void);
     uint64_t f = vka_frame();
     if (mode == 1) s = floor_auto(s, f);
